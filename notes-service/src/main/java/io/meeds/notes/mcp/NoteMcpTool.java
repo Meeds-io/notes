@@ -236,9 +236,6 @@ public class NoteMcpTool implements McpToolPlugin {
       throw new IllegalAccessException(NOTE_EDIT_DENIED);
     }
     Page targetNote = getNoteById(targetParentNoteId);
-    if (!noteService.canEditNote(targetNote, currentUserAclIdentity.getUserId())) {
-      throw new IllegalAccessException(NOTE_EDIT_DENIED);
-    }
     WikiPageParams currentLocationParams = new WikiPageParams(note.getWikiType(), note.getWikiOwner(), note.getName());
     WikiPageParams newLocationParams = new WikiPageParams(targetNote.getWikiType(),
                                                           targetNote.getWikiOwner(),
