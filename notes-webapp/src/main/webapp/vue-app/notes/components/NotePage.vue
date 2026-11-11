@@ -402,6 +402,7 @@
     <note-editor-metadata-drawer
       ref="metadataDrawer"
       :has-featured-image="storedHasFeaturedImage"
+      :read-only="!note.canManage"
       @metadata-updated="saveMetadata" />
     <note-publication-target-drawer />
     <note-publication-drawer
