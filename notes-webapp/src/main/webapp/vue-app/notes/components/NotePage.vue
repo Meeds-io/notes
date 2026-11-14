@@ -405,6 +405,7 @@
       :has-featured-image="storedHasFeaturedImage"
       :read-only="!note.canManage"
       fill-from-content
+      :space-id="note.spaceId || spaceId"
       @metadata-updated="saveMetadata" />
     <note-publication-target-drawer />
     <note-publication-drawer
