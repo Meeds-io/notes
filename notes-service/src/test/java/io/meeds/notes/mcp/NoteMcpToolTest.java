@@ -1530,8 +1530,8 @@ public class NoteMcpToolTest {
     runWithStaticMocks(() -> tool.setNoteCover(NOTE_ID, null, PNG_1PX, null, null, "cover", "  es_ES  ", null));
 
     verify(noteService).saveNoteMetadata(captor.capture(), eq("es_ES"), eq(42L));
-    // the translation's OWN file is replaced in place, as for a plain "es_ES"
-    assertEquals(Long.valueOf(600L), captor.getValue().getFeaturedImage().getId());
+    // an upload names no existing file: the service writes a new one
+    assertNull(captor.getValue().getFeaturedImage().getId());
     verify(esNote).setLang("es_ES");
   }
 
