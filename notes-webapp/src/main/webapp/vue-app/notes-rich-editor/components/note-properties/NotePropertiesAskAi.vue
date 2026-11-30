@@ -315,8 +315,9 @@ export default {
     /**
      * Reads, for a note, what « Check my properties » receives from the
      * screen: the summary as typed, whether a featured image is set, and the
-     * required values the add-ons count as missing for the note's page
-     * (none for a note never saved). An article's place has no such request,
+     * required values the add-ons count as missing for the note's page, or
+     * that they could not be counted (a note never saved that forms reach,
+     * a failed read). An article's place has no such request,
      * so an article gets none.
      *
      * @returns {Promise<object>} the facts as prompt values, empty for an

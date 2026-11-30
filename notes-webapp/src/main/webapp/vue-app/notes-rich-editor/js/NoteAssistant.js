@@ -169,6 +169,9 @@ const PROPERTIES_CHECK_TIMEOUT = 5000;
 /** What a check prompt receives for a value it could not read. */
 export const PROPERTIES_CHECK_UNREADABLE = '(could not be read)';
 
+/** What a check prompt receives for values an add-on cannot count before the note's first save. */
+export const PROPERTIES_CHECK_NOT_SAVED = '(not checked before the note is saved)';
+
 /**
  * Tells whether a note's Properties hold a featured image, as they are on
  * screen: a saved image not marked for removal, or a new one uploaded and
@@ -224,14 +227,16 @@ export function readPropertiesMissing(params) {
  *          Properties as on screen
  * @param {object} params what the add-ons get: {note, pageId, spaceId}
  * @returns {Promise<object>} {note_summary, featured_image,
- *          missing_required_fields}, as the prompt reads them
+ *          missing_required_fields}, as the prompt reads them; a list the
+ *          add-ons could not give reads « not checked before the note is
+ *          saved » for a note never saved, « could not be read » otherwise
  */
 export async function buildPropertiesCheckParams(note, params) {
   const summary = (note?.properties?.summary || '').trim();
   const missing = await readPropertiesMissing(params);
   let missingText;
   if (missing === null) {
-    missingText = PROPERTIES_CHECK_UNREADABLE;
+    missingText = params?.pageId ? PROPERTIES_CHECK_UNREADABLE : PROPERTIES_CHECK_NOT_SAVED;
   } else if (missing.length) {
     missingText = missing.map(line => `- ${line}`).join('\n');
   } else {
