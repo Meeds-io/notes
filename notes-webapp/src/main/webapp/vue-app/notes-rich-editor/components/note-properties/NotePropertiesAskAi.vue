@@ -43,12 +43,15 @@
 <script>
 import {
   PROPERTIES_KINDS,
-  buildPropertiesCheckParams,
+  defineCheckParams,
   getArticleObjectId,
   getBindings,
   isSpaceSharedWithAssistant,
   openAssistant
 } from '../../js/NoteAssistant.js';
+
+/** What the add-ons dispatch on the document once a value they count changed, as for the Properties' badge. */
+const PROPERTIES_BADGE_UPDATED_EVENT = 'notes-properties-badge-updated';
 
 /**
  * Reads a file as a data URL.
@@ -124,6 +127,7 @@ export default {
     bindings: [],
     load: 0,
     opening: false,
+    refreshCheck: null,
   }),
   computed: {
     /**
@@ -241,12 +245,23 @@ export default {
     },
   },
   /**
-   * Reads what the assistant offers when the header is first shown.
+   * Reads what the assistant offers when the header is first shown, and
+   * listens to the changes of the values the add-ons count, so that the
+   * check of an open chat reads them again.
    *
    * @returns {void}
    */
   created() {
     this.loadBindings();
+    document.addEventListener(PROPERTIES_BADGE_UPDATED_EVENT, this.refreshCheckFacts);
+  },
+  /**
+   * Stops listening to the changes of the values the add-ons count.
+   *
+   * @returns {void}
+   */
+  beforeDestroy() {
+    document.removeEventListener(PROPERTIES_BADGE_UPDATED_EVENT, this.refreshCheckFacts);
   },
   methods: {
     /**
@@ -281,7 +296,7 @@ export default {
      * only, the requests keeping the current space, or none. The page id
      * reaches the prompts as {note_id}, or {news_id} and {article_id} for an
      * article, empty for content never saved; for a note, the facts « Check
-     * my properties » reads too ({@link checkParams}). Tells the drawer once
+     * my properties » reads too ({@link defineCheckFacts}). Tells the drawer once
      * the chat is open.
      *
      * @returns {Promise<void>} resolved once the chat is open, or could not be
@@ -292,7 +307,8 @@ export default {
       }
       this.opening = true;
       try {
-        const params = {...this.params, ...(await this.checkParams())};
+        const params = {...this.params};
+        this.refreshCheck = await this.defineCheckFacts(params);
         await openAssistant({
           uxBindings: this.bindings,
           properties: {
@@ -313,25 +329,36 @@ export default {
       }
     },
     /**
-     * Reads, for a note, what « Check my properties » receives from the
-     * screen: the summary as typed, whether a featured image is set, and the
+     * Adds, for a note, what « Check my properties » receives from the screen
+     * to the values the chat's requests get: the summary as typed and
+     * whether a featured image is set, read at each request, and the
      * required values the add-ons count as missing for the note's page, or
      * that they could not be counted (a note never saved that forms reach,
-     * a failed read). An article's place has no such request,
-     * so an article gets none.
+     * a failed read), read now and again when they change. An article's
+     * place has no such request, so an article gets none.
      *
-     * @returns {Promise<object>} the facts as prompt values, empty for an
-     *          article
+     * @param {object} params the values the chat's requests get
+     * @returns {Promise<function|null>} what reads the missing values again;
+     *          null for an article
      */
-    checkParams() {
+    defineCheckFacts(params) {
       if (this.kind !== 'notes') {
-        return Promise.resolve({});
+        return Promise.resolve(null);
       }
-      return buildPropertiesCheckParams(this.note, {
+      return defineCheckParams(params, () => this.note, () => ({
         note: this.note,
         pageId: this.pageId,
         spaceId: this.spaceId,
-      });
+      }));
+    },
+    /**
+     * Reads again the required values the add-ons count as missing, for the
+     * check of the chat last opened, once one of them changed.
+     *
+     * @returns {void}
+     */
+    refreshCheckFacts() {
+      this.refreshCheck?.().catch(() => null);
     },
     /**
      * Opens an image the assistant made in the featured image's crop window,

@@ -217,39 +217,64 @@ export function readPropertiesMissing(params) {
 }
 
 /**
- * Builds the facts « Check my properties » receives, read from the screen:
- * the summary being typed, whether a featured image is set, and the
- * required values the add-ons count as missing, so that the assistant only
- * judges whether the summary still matches the note.
+ * Turns what the add-ons answered into the list « Check my properties »
+ * reads: one line per missing value, « (none) », or, when they could not
+ * tell, « not checked before the note is saved » for a note never saved
+ * whose values an add-on cannot count yet, « could not be read » for a
+ * failed read or a saved note's values an add-on cannot count.
  *
- * @param {object} note the note as the Properties drawer holds it, its
- *          Properties as on screen
  * @param {object} params what the add-ons get: {note, pageId, spaceId}
- * @returns {Promise<object>} {note_summary, featured_image,
- *          missing_required_fields}, as the prompt reads them; the list
- *          reads « could not be read » when an add-on failed or did not
- *          answer, or could not count the values of a saved note, and « not
- *          checked before the note is saved » when an add-on could not count
- *          those of a note never saved
+ * @returns {Promise<string>} the list, as the prompt reads it
  */
-export async function buildPropertiesCheckParams(note, params) {
-  const summary = (note?.properties?.summary || '').trim();
+export async function readPropertiesMissingText(params) {
   const missing = await readPropertiesMissing(params);
-  let missingText;
   if (missing.failed || (missing.notCounted && params?.pageId)) {
-    missingText = PROPERTIES_CHECK_UNREADABLE;
+    return PROPERTIES_CHECK_UNREADABLE;
   } else if (missing.notCounted) {
-    missingText = PROPERTIES_CHECK_NOT_SAVED;
+    return PROPERTIES_CHECK_NOT_SAVED;
   } else if (missing.lines.length) {
-    missingText = missing.lines.map(line => `- ${line}`).join('\n');
+    return missing.lines.map(line => `- ${line}`).join('\n');
   } else {
-    missingText = '(none)';
+    return '(none)';
   }
-  return {
-    note_summary: summary || '(none)',
-    featured_image: hasFeaturedImageSet(note?.properties) ? 'set' : 'missing',
-    missing_required_fields: missingText,
-  };
+}
+
+/**
+ * Adds to the values the requests of a chat receive the facts « Check my
+ * properties » reads from the screen, so that the assistant only judges
+ * whether the summary still matches the note: the summary being typed and
+ * whether a featured image is set, read each time a request is sent, so an
+ * edit made while the chat stays open is seen; and the required values the
+ * add-ons count as missing, as last read. They are getters on the very
+ * object the chat keeps and reads at each request, never copies.
+ *
+ * @param {object} target the values the chat's requests receive
+ * @param {function(): object} noteOf gives the note as the Properties
+ *          drawer holds it now, its Properties as on screen
+ * @param {function(): object} addOnParamsOf gives what the add-ons get now:
+ *          {note, pageId, spaceId}
+ * @returns {Promise<function(): Promise<void>>} once the list is first read,
+ *          a function that reads it again, for the chat's next request
+ */
+export async function defineCheckParams(target, noteOf, addOnParamsOf) {
+  const facts = {missing: await readPropertiesMissingText(addOnParamsOf())};
+  Object.defineProperties(target, {
+    note_summary: {
+      enumerable: true,
+      get: () => (noteOf()?.properties?.summary || '').trim() || '(none)',
+    },
+    featured_image: {
+      enumerable: true,
+      get: () => (hasFeaturedImageSet(noteOf()?.properties) ? 'set' : 'missing'),
+    },
+    missing_required_fields: {
+      enumerable: true,
+      get: () => facts.missing,
+    },
+  });
+  return () => readPropertiesMissingText(addOnParamsOf()).then(text => {
+    facts.missing = text;
+  });
 }
 
 /**

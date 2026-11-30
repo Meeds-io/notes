@@ -154,8 +154,10 @@ class NoteUxBindingsTest {
                                                      .resolveSibling("components")
                                                      .resolve("note-properties")
                                                      .resolve("NotePropertiesAskAi.vue"));
-    assertTrue(askAi.contains("{...this.params, ...(await this.checkParams())}"),
+    assertTrue(askAi.contains("this.refreshCheck = await this.defineCheckFacts(params);"),
                "« Ask AI » hands every request of the place the check's facts");
+    assertTrue(opener.contains("Object.defineProperties(target"),
+               "the facts are getters on the object the chat keeps, read at each request");
   }
 
   /**
