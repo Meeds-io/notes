@@ -29,6 +29,8 @@ import org.exoplatform.services.log.Log;
 import org.exoplatform.social.core.identity.model.Identity;
 import org.exoplatform.social.metadata.model.MetadataItem;
 
+import io.meeds.social.search.model.SearchFieldMatches;
+
 @Data
 public class SearchResult {
   private static Log                        log = ExoLogger.getLogger(SearchResult.class);
@@ -63,6 +65,20 @@ public class SearchResult {
 
   protected String                          lang;
 
+  /**
+   * The search index document id of the hit: the page id for a note's
+   * original language, {@code <pageId>-<lang>} for a translation. A search
+   * contributor's match line is attached by this id, so that it lands on the
+   * document the contributed id matched.
+   */
+  protected String                          documentId;
+
+  /** What matched in a search contributor's data, null when nothing did. */
+  protected SearchFieldMatches              fieldMatches;
+
+  /**
+   * Builds an empty search result.
+   */
   public SearchResult() {
   }
 

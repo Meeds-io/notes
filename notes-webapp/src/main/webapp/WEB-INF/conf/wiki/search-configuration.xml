@@ -41,7 +41,7 @@
               <string>notes</string>
             </field>
             <field name="uri">
-              <string><![CDATA[/portal/rest/notes/contextsearch?limit={limit}&keyword={keyword}]]></string>
+              <string><![CDATA[/portal/rest/notes/contextsearch?limit={limit}&keyword={keyword}&fieldMatches=true]]></string>
             </field>
             <field name="enabled">
               <boolean>${exo.search.wiki.enabled:true}</boolean>
