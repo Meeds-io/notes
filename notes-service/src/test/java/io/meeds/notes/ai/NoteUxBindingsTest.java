@@ -150,6 +150,12 @@ class NoteUxBindingsTest {
       assertEquals(1, count(texts, "{" + fact + "}"), "the check names {" + fact + "} once");
       assertTrue(opener.contains(fact + ":"), "the Properties give the check its " + fact);
     }
+    String askAi = Files.readString(PROPERTIES_OPENER.getParent()
+                                                     .resolveSibling("components")
+                                                     .resolve("note-properties")
+                                                     .resolve("NotePropertiesAskAi.vue"));
+    assertTrue(askAi.contains("{...this.params, ...(await this.checkParams())}"),
+               "« Ask AI » hands every request of the place the check's facts");
   }
 
   /**

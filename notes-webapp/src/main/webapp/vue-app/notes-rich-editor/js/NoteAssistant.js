@@ -156,7 +156,9 @@ export async function isSpaceSharedWithAssistant(spaceId) {
  * its Properties, such as Forms' empty required fields: each registers
  * `{id, missing(params)}` under `NotesPropertiesDrawer` / `properties-check`,
  * where `missing` answers a promise of lines, one per missing value, read
- * from the add-on's own server count, never guessed.
+ * from the add-on's own server count, never guessed, or of null when the
+ * add-on cannot tell, such as for a note never saved whose values it holds
+ * in the page only.
  */
 export const PROPERTIES_CHECK_APP = 'NotesPropertiesDrawer';
 export const PROPERTIES_CHECK_TYPE = 'properties-check';
@@ -186,8 +188,9 @@ export function hasFeaturedImageSet(properties) {
  *
  * @param {object} params what the add-ons get: {note, pageId, spaceId}
  * @returns {Promise<Array<string>|null>} every line the add-ons answered, in
- *          their order; null when one of them failed or did not answer in
- *          time, so that the prompt says the list could not be read
+ *          their order; null when one of them failed, did not answer in
+ *          time or could not tell, so that the prompt says the list could
+ *          not be read
  */
 export function readPropertiesMissing(params) {
   const extensions = (extensionRegistry.loadExtensions(PROPERTIES_CHECK_APP, PROPERTIES_CHECK_TYPE) || [])
@@ -201,7 +204,12 @@ export function readPropertiesMissing(params) {
   });
   const answers = Promise.all(extensions.map(extension => Promise.resolve().then(() => extension.missing(params))));
   return Promise.race([answers, timeout])
-    .then(lists => lists.flatMap(lines => (Array.isArray(lines) ? lines : [])).filter(line => line && String(line).trim()))
+    .then(lists => {
+      if (lists.some(lines => lines === null)) {
+        return null;
+      }
+      return lists.flatMap(lines => (Array.isArray(lines) ? lines : [])).filter(line => line && String(line).trim());
+    })
     .catch(() => null)
     .finally(() => window.clearTimeout(timer));
 }
