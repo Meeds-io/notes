@@ -152,6 +152,149 @@ export async function isSpaceSharedWithAssistant(spaceId) {
 }
 
 /**
+ * The extension point of the add-ons that tell what a note still misses in
+ * its Properties, such as Forms' empty required fields: each registers
+ * `{id, missing(params)}` under `NotesPropertiesDrawer` / `properties-check`,
+ * where `missing` answers a promise of lines, one per missing value, read
+ * from the add-on's own server count, never guessed, or of null when the
+ * add-on cannot tell, such as for a note never saved whose values it holds
+ * in the page only.
+ */
+export const PROPERTIES_CHECK_APP = 'NotesPropertiesDrawer';
+export const PROPERTIES_CHECK_TYPE = 'properties-check';
+
+/** How long the check waits for the add-ons before it says it could not read them. */
+const PROPERTIES_CHECK_TIMEOUT = 5000;
+
+/** What a check prompt receives for a value it could not read. */
+export const PROPERTIES_CHECK_UNREADABLE = '(could not be read)';
+
+/** What a check prompt receives for values an add-on cannot count before the note's first save. */
+export const PROPERTIES_CHECK_NOT_SAVED = '(not checked before the note is saved)';
+
+/**
+ * Tells whether a note's Properties hold a featured image, as they are on
+ * screen: a saved image not marked for removal, or a new one uploaded and
+ * not saved yet.
+ *
+ * @param {object} properties the Properties as the drawer holds them
+ * @returns {boolean} whether a featured image is set
+ */
+export function hasFeaturedImageSet(properties) {
+  const featuredImage = properties?.featuredImage;
+  return !!(featuredImage?.id || featuredImage?.uploadId) && !featuredImage?.toDelete;
+}
+
+/**
+ * Asks every add-on registered at the check's extension point what the note
+ * still misses, at most {@link PROPERTIES_CHECK_TIMEOUT} ms.
+ *
+ * @param {object} params what the add-ons get: {note, pageId, spaceId}
+ * @returns {Promise<object>} {lines, notCounted, failed}: every line the
+ *          add-ons answered, in their order; notCounted when one of them
+ *          answered that it cannot tell (null); failed when one of them
+ *          failed or did not answer in time, the lines then empty
+ */
+export function readPropertiesMissing(params) {
+  const extensions = (extensionRegistry.loadExtensions(PROPERTIES_CHECK_APP, PROPERTIES_CHECK_TYPE) || [])
+    .filter(extension => typeof extension?.missing === 'function');
+  if (!extensions.length) {
+    return Promise.resolve({lines: [], notCounted: false, failed: false});
+  }
+  let timer;
+  const timeout = new Promise((_resolve, reject) => {
+    timer = window.setTimeout(() => reject(new Error('timeout')), PROPERTIES_CHECK_TIMEOUT);
+  });
+  const answers = Promise.all(extensions.map(extension => Promise.resolve().then(() => extension.missing(params))));
+  return Promise.race([answers, timeout])
+    .then(lists => ({
+      lines: lists.flatMap(lines => (Array.isArray(lines) ? lines : [])).filter(line => line && String(line).trim()),
+      notCounted: lists.some(lines => lines === null),
+      failed: false,
+    }))
+    .catch(() => ({lines: [], notCounted: false, failed: true}))
+    .finally(() => window.clearTimeout(timer));
+}
+
+/**
+ * Turns what the add-ons answered into the list « Check my properties »
+ * reads: one line per missing value, « (none) », or, when they could not
+ * tell, « not checked before the note is saved » for a note never saved
+ * whose values an add-on cannot count yet, « could not be read » for a
+ * failed read or a saved note's values an add-on cannot count.
+ *
+ * @param {object} params what the add-ons get: {note, pageId, spaceId}
+ * @returns {Promise<string>} the list, as the prompt reads it
+ */
+export async function readPropertiesMissingText(params) {
+  const missing = await readPropertiesMissing(params);
+  if (missing.failed || (missing.notCounted && params?.pageId)) {
+    return PROPERTIES_CHECK_UNREADABLE;
+  } else if (missing.notCounted) {
+    return PROPERTIES_CHECK_NOT_SAVED;
+  } else if (missing.lines.length) {
+    return missing.lines.map(line => `- ${line}`).join('\n');
+  } else {
+    return '(none)';
+  }
+}
+
+/**
+ * Adds to the values the requests of a chat receive the facts « Check my
+ * properties » reads from the screen, so that the assistant only judges
+ * whether the summary still matches the note: the summary being typed and
+ * whether a featured image is set, read each time a request is sent, so an
+ * edit made while the chat stays open is seen; and the required values the
+ * add-ons count as missing, as last read. They are getters on the very
+ * object the chat keeps and reads at each request, never copies. The list
+ * is read at once; of the reads made one after another, the first one
+ * included, only the latest applies.
+ *
+ * @param {object} target the values the chat's requests receive
+ * @param {function(): object} noteOf gives the note as the Properties
+ *          drawer holds it now, its Properties as on screen
+ * @param {function(): object} addOnParamsOf gives what the add-ons get now:
+ *          {note, pageId, spaceId}
+ * @returns {object} {refresh, ready}: refresh reads the list again, for the
+ *          chat's next request; ready settles once the latest read started
+ *          before it ends has answered, so the list is never the placeholder
+ */
+export function defineCheckParams(target, noteOf, addOnParamsOf) {
+  const facts = {missing: PROPERTIES_CHECK_UNREADABLE, request: 0, latest: null};
+  Object.defineProperties(target, {
+    note_summary: {
+      enumerable: true,
+      get: () => (noteOf()?.properties?.summary || '').trim() || '(none)',
+    },
+    featured_image: {
+      enumerable: true,
+      get: () => (hasFeaturedImageSet(noteOf()?.properties) ? 'set' : 'missing'),
+    },
+    missing_required_fields: {
+      enumerable: true,
+      get: () => facts.missing,
+    },
+  });
+  const refresh = () => {
+    const request = ++facts.request;
+    facts.latest = readPropertiesMissingText(addOnParamsOf()).then(text => {
+      // only the latest read applies: an older one answering last is dropped
+      if (request === facts.request) {
+        facts.missing = text;
+      }
+    });
+    return facts.latest;
+  };
+  refresh();
+  // settles once the latest read answered, whatever read started meanwhile
+  const ready = () => {
+    const request = facts.request;
+    return facts.latest.then(() => (request === facts.request ? null : ready()));
+  };
+  return {refresh, ready: ready()};
+}
+
+/**
  * Opens the assistant with the given options.
  *
  * @param {object} options the chat's options: its bindings, the object it
