@@ -28,6 +28,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -105,6 +106,46 @@ class NoteServiceImplFieldMatchesTest {
     assertEquals(30, request.getValue().limit());
     assertEquals(Locale.FRENCH, request.getValue().locale());
     assertEquals(List.of("12", "13"), data.getContributedIds());
+  }
+
+  /**
+   * A large offset, or the unbounded default limit, never sizes the
+   * contributors' search: they are asked for at most the most ids the service
+   * keeps.
+   */
+  @Test
+  void aLargeOffsetOrTheDefaultLimitNeverSizesTheContributorsSearch() {
+    SearchMatchService searchMatchService = mock(SearchMatchService.class);
+    WikiSearchData data = searchData("acme");
+    data.setOffset(2000000000L);
+    data.setLimit(10);
+    NoteServiceImpl.collectFieldMatches(data, searchMatchService);
+
+    WikiSearchData unbounded = searchData("acme");
+    NoteServiceImpl.collectFieldMatches(unbounded, searchMatchService);
+
+    ArgumentCaptor<SearchMatchRequest> request = ArgumentCaptor.forClass(SearchMatchRequest.class);
+    verify(searchMatchService, times(2)).collect(eq("notes"), request.capture(), eq(List.of()));
+    assertEquals(List.of(SearchMatchService.MAX_CONTRIBUTED, SearchMatchService.MAX_CONTRIBUTED),
+                 request.getAllValues().stream().map(SearchMatchRequest::limit).toList());
+  }
+
+  /**
+   * An empty page (offset and limit 0) still asks the contributors for one id,
+   * never for none.
+   */
+  @Test
+  void anEmptyPageAsksTheContributorsForOneId() {
+    SearchMatchService searchMatchService = mock(SearchMatchService.class);
+    WikiSearchData data = searchData("acme");
+    data.setOffset(0);
+    data.setLimit(0);
+
+    NoteServiceImpl.collectFieldMatches(data, searchMatchService);
+
+    ArgumentCaptor<SearchMatchRequest> request = ArgumentCaptor.forClass(SearchMatchRequest.class);
+    verify(searchMatchService).collect(eq("notes"), request.capture(), eq(List.of()));
+    assertEquals(1, request.getValue().limit());
   }
 
   /**

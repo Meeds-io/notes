@@ -1371,7 +1371,7 @@ public class NotesRestService implements ResourceContainer {
                                      @Parameter(description = "Sort order (asc or desc)")
                                      @QueryParam("sortDirection")
                                      String sortDirection,
-                                     @Parameter(description = "Whether the search also returns the notes whose form values match the keyword, with what matched; the response is then never stored by a cache", required = false)
+                                     @Parameter(description = "Whether the search also returns the notes whose form values match the keyword, with what matched; the response is then never stored by a cache. The matched set grows with limit, up to 1000 contributed notes, so page by growing limit", required = false)
                                      @QueryParam("fieldMatches")
                                      boolean fieldMatches) throws Exception {
     limit = limit > 0 ? limit : RestUtils.getLimit(uriInfo);

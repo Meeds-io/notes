@@ -1490,6 +1490,13 @@ public class NoteServiceImpl implements NoteService {
    * is asked when the search does not ask for field matches, has no keyword,
    * filters the notes tree, or has no viewer.
    *
+   * The contributors are asked for the page's end ({@code offset + limit}),
+   * capped at {@link SearchMatchService#MAX_CONTRIBUTED}, the most ids the
+   * service keeps, and at least 1: a client-chosen offset or limit, or the
+   * unbounded default limit, never sizes a contributor's search. The
+   * contributed set therefore depends on the page asked, so offset paging is
+   * not stable with form-value matches: a caller grows the limit instead.
+   *
    * @param data the search data, given the contributed ids
    * @param searchMatchService the service merging the contributors, may be null
    * @return what the contributors found, {@link SearchMatches#EMPTY} when
@@ -1506,11 +1513,12 @@ public class NoteServiceImpl implements NoteService {
                                                             .filter(StringUtils::isNumeric)
                                                             .map(Long::parseLong)
                                                             .toList();
-    long limit = data.getOffset() + data.getLimit();
+    long pageEnd = data.getOffset() + data.getLimit();
     SearchMatchRequest request = new SearchMatchRequest(data.getViewer(),
                                                         data.getKeyword().trim(),
                                                         spaceIds,
-                                                        (int) Math.min(limit, Integer.MAX_VALUE),
+                                                        (int) Math.min(Math.max(pageEnd, 1),
+                                                                       SearchMatchService.MAX_CONTRIBUTED),
                                                         data.getLocale() == null ? Locale.ENGLISH : data.getLocale());
     SearchMatches searchMatches = searchMatchService.collect(NOTES_SEARCH_CONTENT_TYPE, request, List.of());
     if (searchMatches == null || searchMatches.ids() == null || searchMatches.ids().isEmpty()) {
