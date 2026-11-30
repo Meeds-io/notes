@@ -461,8 +461,9 @@ public class NotePageViewService {
   }
 
   /**
-   * Checks whether the file is an attachment of a note page: a note owned by
-   * the system and holding the content of a note page setting.
+   * Checks whether the file is an attachment of a note page: a note, not
+   * deleted, owned by the system and holding the content of a note page
+   * setting.
    */
   private boolean isPageNoteAttachment(String notePageId, String fileId) {
     if (StringUtils.isBlank(notePageId)
@@ -473,6 +474,7 @@ public class NotePageViewService {
     try {
       Page notePage = noteService.getNoteById(notePageId);
       return notePage != null
+          && !notePage.isDeleted()
           && StringUtils.equals(notePage.getOwner(), IdentityConstants.SYSTEM)
           && cmsService.isSettingNameExists(CMS_CONTENT_TYPE, notePage.getName());
     } catch (WikiException e) {
@@ -531,13 +533,16 @@ public class NotePageViewService {
   }
 
   /**
-   * @return whether the user may view the note and the file is one of its
-   *         attachments
+   * @return whether the note is not deleted, the user may view it and the file
+   *         is one of its attachments
    */
   private boolean isReadableAttachment(String pageId, String fileId, Identity userAclIdentity) {
     try {
       Page note = noteService.getNoteById(pageId);
-      return note != null && noteService.canViewNote(note, userAclIdentity.getUserId()) && isAttachment(pageId, fileId);
+      return note != null
+          && !note.isDeleted()
+          && noteService.canViewNote(note, userAclIdentity.getUserId())
+          && isAttachment(pageId, fileId);
     } catch (WikiException e) {
       LOG.debug("Note {} named by an imported content could not be read for {}", pageId, userAclIdentity.getUserId(), e);
       return false;
