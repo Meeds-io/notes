@@ -190,16 +190,16 @@ export function hasFeaturedImageSet(properties) {
  * still misses, at most {@link PROPERTIES_CHECK_TIMEOUT} ms.
  *
  * @param {object} params what the add-ons get: {note, pageId, spaceId}
- * @returns {Promise<Array<string>|null>} every line the add-ons answered, in
- *          their order; null when one of them failed, did not answer in
- *          time or could not tell, so that the prompt says the list could
- *          not be read
+ * @returns {Promise<object>} {lines, notCounted, failed}: every line the
+ *          add-ons answered, in their order; notCounted when one of them
+ *          answered that it cannot tell (null); failed when one of them
+ *          failed or did not answer in time, the lines then empty
  */
 export function readPropertiesMissing(params) {
   const extensions = (extensionRegistry.loadExtensions(PROPERTIES_CHECK_APP, PROPERTIES_CHECK_TYPE) || [])
     .filter(extension => typeof extension?.missing === 'function');
   if (!extensions.length) {
-    return Promise.resolve([]);
+    return Promise.resolve({lines: [], notCounted: false, failed: false});
   }
   let timer;
   const timeout = new Promise((_resolve, reject) => {
@@ -207,13 +207,12 @@ export function readPropertiesMissing(params) {
   });
   const answers = Promise.all(extensions.map(extension => Promise.resolve().then(() => extension.missing(params))));
   return Promise.race([answers, timeout])
-    .then(lists => {
-      if (lists.some(lines => lines === null)) {
-        return null;
-      }
-      return lists.flatMap(lines => (Array.isArray(lines) ? lines : [])).filter(line => line && String(line).trim());
-    })
-    .catch(() => null)
+    .then(lists => ({
+      lines: lists.flatMap(lines => (Array.isArray(lines) ? lines : [])).filter(line => line && String(line).trim()),
+      notCounted: lists.some(lines => lines === null),
+      failed: false,
+    }))
+    .catch(() => ({lines: [], notCounted: false, failed: true}))
     .finally(() => window.clearTimeout(timer));
 }
 
@@ -227,18 +226,22 @@ export function readPropertiesMissing(params) {
  *          Properties as on screen
  * @param {object} params what the add-ons get: {note, pageId, spaceId}
  * @returns {Promise<object>} {note_summary, featured_image,
- *          missing_required_fields}, as the prompt reads them; a list the
- *          add-ons could not give reads « not checked before the note is
- *          saved » for a note never saved, « could not be read » otherwise
+ *          missing_required_fields}, as the prompt reads them; the list
+ *          reads « could not be read » when an add-on failed or did not
+ *          answer, or could not count the values of a saved note, and « not
+ *          checked before the note is saved » when an add-on could not count
+ *          those of a note never saved
  */
 export async function buildPropertiesCheckParams(note, params) {
   const summary = (note?.properties?.summary || '').trim();
   const missing = await readPropertiesMissing(params);
   let missingText;
-  if (missing === null) {
-    missingText = params?.pageId ? PROPERTIES_CHECK_UNREADABLE : PROPERTIES_CHECK_NOT_SAVED;
-  } else if (missing.length) {
-    missingText = missing.map(line => `- ${line}`).join('\n');
+  if (missing.failed || (missing.notCounted && params?.pageId)) {
+    missingText = PROPERTIES_CHECK_UNREADABLE;
+  } else if (missing.notCounted) {
+    missingText = PROPERTIES_CHECK_NOT_SAVED;
+  } else if (missing.lines.length) {
+    missingText = missing.lines.map(line => `- ${line}`).join('\n');
   } else {
     missingText = '(none)';
   }
