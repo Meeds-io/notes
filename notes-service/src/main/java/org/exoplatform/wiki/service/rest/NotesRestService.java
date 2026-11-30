@@ -163,8 +163,18 @@ public class NotesRestService implements ResourceContainer {
   
   private static final String         DRAFTS_NOTE_TYPE            = "drafts";
 
+  /**
+   * The cache control of a search carrying form-value matches: those values
+   * reach only the viewers the forms rights allow, so no cache may keep the
+   * response.
+   */
+  private static final CacheControl   FIELD_MATCHES_CACHE_CONTROL = new CacheControl();
+
   static {
     ILLUSTRATION_CACHE_CONTROL.setMaxAge(CACHE_DURATION_SECONDS);
+    FIELD_MATCHES_CACHE_CONTROL.setNoCache(true);
+    FIELD_MATCHES_CACHE_CONTROL.setNoStore(true);
+    FIELD_MATCHES_CACHE_CONTROL.setPrivate(true);
   }
   
 
@@ -1320,6 +1330,15 @@ public class NotesRestService implements ResourceContainer {
    * @param keyword Word to search
    * @param wikiType It can be a Portal, Group, User type of wiki
    * @param wikiOwner Is the owner of the wiki
+   * @param favorites whether only the user's favorite notes are searched
+   * @param tagNames the tag names a note must carry one of
+   * @param spaceIds the spaces the search is restricted to
+   * @param isNotesTreeFilter whether the search filters the notes tree
+   * @param sortField the field to sort by
+   * @param sortDirection the sort direction, asc or desc
+   * @param fieldMatches whether the search also returns the notes a search
+   *          contributor found by their form values, each with what matched;
+   *          the response is then answered {@code no-store, private}
    * @return List of title
    * @throws Exception if an error occured
    */
@@ -1351,7 +1370,10 @@ public class NotesRestService implements ResourceContainer {
                                      String sortField,
                                      @Parameter(description = "Sort order (asc or desc)")
                                      @QueryParam("sortDirection")
-                                     String sortDirection ) throws Exception {
+                                     String sortDirection,
+                                     @Parameter(description = "Whether the search also returns the notes whose form values match the keyword, with what matched; the response is then never stored by a cache", required = false)
+                                     @QueryParam("fieldMatches")
+                                     boolean fieldMatches) throws Exception {
     limit = limit > 0 ? limit : RestUtils.getLimit(uriInfo);
     try {
       keyword = keyword.toLowerCase();
@@ -1368,6 +1390,11 @@ public class NotesRestService implements ResourceContainer {
       }
       data.setSortField(sortField);
       data.setSortDirection(sortDirection);
+      if (fieldMatches) {
+        data.setFieldMatches(true);
+        data.setViewer(currentIdentity);
+        data.setLocale(LocalizationFilter.getCurrentLocale());
+      }
       List<SearchResult> results = noteService.search(data).getAll();
       List<NoteSearchResult> noteSearchResults = new ArrayList<>();
       for (SearchResult searchResult : results) {
@@ -1419,10 +1446,15 @@ public class NotesRestService implements ResourceContainer {
               && pageVersion.getProperties() != null ? pageVersion.getProperties().getSummary()
                                                      : page.getProperties() != null ? page.getProperties().getSummary() : null;
           noteSearchResult.setSummary(summary);
+          if (fieldMatches) {
+            noteSearchResult.setFieldMatches(searchResult.getFieldMatches());
+          }
           noteSearchResults.add(noteSearchResult);
         }
       }
-      return Response.ok(new BeanToJsons(noteSearchResults), MediaType.APPLICATION_JSON).cacheControl(cc).build();
+      return Response.ok(new BeanToJsons(noteSearchResults), MediaType.APPLICATION_JSON)
+                     .cacheControl(fieldMatches ? FIELD_MATCHES_CACHE_CONTROL : cc)
+                     .build();
     } catch (Exception e) {
       LOG.error("Error when search notes", e);
       return Response.serverError().build();

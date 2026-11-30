@@ -48,6 +48,7 @@ import org.exoplatform.social.core.identity.provider.SpaceIdentityProvider;
 import org.exoplatform.social.core.manager.IdentityManager;
 import org.exoplatform.social.core.space.model.Space;
 import org.exoplatform.social.core.space.spi.SpaceService;
+import org.exoplatform.social.core.storage.impl.StorageUtils;
 import org.exoplatform.social.metadata.favorite.FavoriteService;
 import org.exoplatform.wiki.service.search.SearchResult;
 import org.exoplatform.wiki.service.search.SearchResultType;
@@ -62,6 +63,21 @@ public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConne
 
   private static final String        SEARCH_QUERY_FILE_PATH_PARAM            = "query.file.path";
 
+  /** The property of {@code constructor.params} holding the contributed ids' boost. */
+  public static final String         CONTRIBUTED_BOOST_PROPERTY              = "contributedBoost";
+
+  /** The contributed ids' boost when none is configured or the value is invalid. */
+  public static final double         DEFAULT_CONTRIBUTED_BOOST               = 1.0d;
+
+  /** The smallest boost accepted for contributed ids. */
+  public static final double         MIN_CONTRIBUTED_BOOST                   = 0.1d;
+
+  /** The largest boost accepted for contributed ids. */
+  public static final double         MAX_CONTRIBUTED_BOOST                   = 10d;
+
+  /** The sort direction used when none, or one other than asc or desc, is given. */
+  public static final String         DEFAULT_SORT_DIRECTION                  = "desc";
+
   private final IdentityManager      identityManager;
 
   private final ConfigurationManager configurationManager;
@@ -72,12 +88,45 @@ public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConne
 
   private String                     searchQueryFilePath;
 
+  private double                     contributedBoost                        = DEFAULT_CONTRIBUTED_BOOST;
+
   public static final String         SEARCH_QUERY_TERM                       = """
       ,"must":{
         "query_string":{
           "fields": ["name","title","content","comment"],
           "default_operator": "AND",
           "query": "@term@"
+        }
+      }
+      """;
+
+  /**
+   * The term clause when a search contributor found notes by their form
+   * values: the searched text or the contributed note ids, at least one of
+   * them. It sits under {@code must}, in the {@code bool} whose {@code filter}
+   * holds the permissions and the favorites, and never in the outer
+   * {@code should} of the tags: a contributed note is returned only when the
+   * viewer may read it and it carries a selected tag.
+   */
+  public static final String         SEARCH_QUERY_TERM_WITH_CONTRIBUTED_IDS  = """
+      ,"must":{
+        "bool":{
+          "should": [
+            {
+              "query_string":{
+                "fields": ["name","title","content","comment"],
+                "default_operator": "AND",
+                "query": "@term@"
+              }
+            },
+            {
+              "ids":{
+                "values": [@contributed_ids@],
+                "boost": @contributed_boost@
+              }
+            }
+          ],
+          "minimum_should_match": 1
         }
       }
       """;
@@ -113,6 +162,18 @@ public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConne
           "_score"
       """;
 
+  /**
+   * Reads the search query template path and the contributed ids' boost from
+   * the connector's init params.
+   *
+   * @param configurationManager reads the query template
+   * @param initParams {@code query.file.path} and {@code constructor.params}
+   *          ({@code index}, {@code type}, {@code searchFields},
+   *          {@value #CONTRIBUTED_BOOST_PROPERTY})
+   * @param client the search index client
+   * @param identityManager resolves the viewer's and the spaces' identities
+   * @param spaceService lists the viewer's spaces
+   */
   public WikiElasticSearchServiceConnector(ConfigurationManager configurationManager,
                                            InitParams initParams,
                                            ElasticSearchingClient client,
@@ -123,6 +184,9 @@ public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConne
     this.identityManager = identityManager;
     this.spaceService = spaceService;
     PropertiesParam param = initParams.getPropertiesParam("constructor.params");
+    if (param != null) {
+      this.contributedBoost = parseContributedBoost(param.getProperty(CONTRIBUTED_BOOST_PROPERTY));
+    }
     if (initParams.containsKey(SEARCH_QUERY_FILE_PATH_PARAM)) {
       searchQueryFilePath = initParams.getValueParam(SEARCH_QUERY_FILE_PATH_PARAM).getValue();
       try {
@@ -133,6 +197,11 @@ public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConne
     }
   }
 
+  /**
+   * The source fields a search hit returns.
+   *
+   * @return the fields, as a JSON list's content
+   */
   @Override
   protected String getSourceFields() {
 
@@ -156,10 +225,62 @@ public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConne
     return StringUtils.join(sourceFields, ",");
   }
 
+  /**
+   * Searches the notes the user may read.
+   *
+   * @param searchedText the searched text
+   * @param wikiSearchData the search filters, and the contributed note ids
+   * @return the matching notes
+   */
   public List<SearchResult> searchWiki(String searchedText, WikiSearchData wikiSearchData) {
       return filteredWikiSearch(searchedText, wikiSearchData);
   }
 
+  /**
+   * Reads the contributed notes' boost: a number from
+   * {@link #MIN_CONTRIBUTED_BOOST} to {@link #MAX_CONTRIBUTED_BOOST}; an unset
+   * value gives the default, and an invalid one the default and a warning.
+   *
+   * @param value the property's value
+   * @return the boost
+   */
+  static double parseContributedBoost(String value) {
+    if (StringUtils.isBlank(value)) {
+      return DEFAULT_CONTRIBUTED_BOOST;
+    }
+    try {
+      double boost = Double.parseDouble(value.trim());
+      if (boost >= MIN_CONTRIBUTED_BOOST && boost <= MAX_CONTRIBUTED_BOOST) {
+        return boost;
+      }
+    } catch (NumberFormatException e) {
+      // falls through to the warning
+    }
+    LOG.warn("Property exo.search.notes.contributed.boost '{}' is not a number from {} to {}, the default {} is used",
+             value,
+             MIN_CONTRIBUTED_BOOST,
+             MAX_CONTRIBUTED_BOOST,
+             DEFAULT_CONTRIBUTED_BOOST);
+    return DEFAULT_CONTRIBUTED_BOOST;
+  }
+
+  /**
+   * The contributed notes' boost.
+   *
+   * @return the boost
+   */
+  public double getContributedBoost() {
+    return contributedBoost;
+  }
+
+  /**
+   * Searches the notes of the viewer's spaces and their own, restricted to the
+   * selected spaces when some are.
+   *
+   * @param query the searched text
+   * @param wikiSearchData the search filters, and the contributed note ids
+   * @return the matching notes, empty when no selected space is the viewer's
+   */
   protected List<SearchResult> filteredWikiSearch(String query, WikiSearchData wikiSearchData) {
     Set<String> ids = getUserSpaceIds(wikiSearchData.getUserId(), wikiSearchData.getWikiOwner());
     if (!CollectionUtils.isEmpty(wikiSearchData.getSpaceIds())) {
@@ -174,6 +295,13 @@ public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConne
     return buildWikiResult(jsonResponse);
   }
 
+  /**
+   * The tags clause: an outer {@code should} of which at least one selected tag
+   * must match, each tag name written as a JSON string value.
+   *
+   * @param values the selected tag names
+   * @return the clause, with its leading comma, or empty when none is selected
+   */
   private String buildTagsQueryStatement(List<String> values) {
     if (CollectionUtils.isEmpty(values)) {
       return "";
@@ -182,7 +310,7 @@ public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConne
             .map(value -> new StringBuilder().append("{\"term\": {\n")
                     .append("            \"metadatas.tags.metadataName.keyword\": {\n")
                     .append("              \"value\": \"")
-                    .append(value)
+                    .append(StorageUtils.escapeJsonValue(value))
                     .append("\",\n")
                     .append("              \"case_insensitive\":true\n")
                     .append("            }\n")
@@ -196,60 +324,105 @@ public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConne
             .toString();
   }
 
-  private String buildTermQuery(String termQuery, boolean isNotesTreeFilter) {
+  /**
+   * The term clause. With the notes tree filter, each word is a wildcard on the
+   * title, and the contributed ids are never added; otherwise the words, each
+   * with a trailing wildcard, are a {@code query_string}, or, when a search
+   * contributor found notes, that query or the contributed ids. Every value is
+   * written as a JSON string value.
+   *
+   * @param termQuery the searched text, its special characters removed
+   * @param isNotesTreeFilter whether the search filters the notes tree
+   * @param contributedIds the contributed note ids, empty for none
+   * @return the clause, with its leading comma, or empty when the text is blank
+   */
+  private String buildTermQuery(String termQuery, boolean isNotesTreeFilter, List<String> contributedIds) {
     if (StringUtils.isBlank(termQuery)) {
       return "";
     }
-
-    termQuery = removeSpecialCharacters(termQuery);
     if (isNotesTreeFilter) {
-      termQuery = termQuery.trim().replaceAll("\\s+", " ");
-      List<String> listTermQuery = List.of(termQuery.split(" "));
-      if (listTermQuery.size() == 0) {
+      List<String> wildcardQueries = Arrays.stream(termQuery.trim().split("\\s+"))
+                                           .filter(StringUtils::isNotBlank)
+                                           .map(word -> StorageUtils.fillQueryTemplate(WILDCARD_QUERY,
+                                                                                       Map.of("term",
+                                                                                              StorageUtils.escapeJsonValue(word))))
+                                           .toList();
+      if (wildcardQueries.isEmpty()) {
         return "";
       }
-      String allWildcardQuery = "";
-      String termWildcardQuery = WILDCARD_QUERY.replace("@term@",listTermQuery.get(0));
-      allWildcardQuery = allWildcardQuery.concat(termWildcardQuery);
-      if (listTermQuery.size() > 1) {
-        int index = 0;
-        for(String term : listTermQuery) {
-          if (index > 0){
-            termWildcardQuery = WILDCARD_QUERY.replace("@term@", term);
-            allWildcardQuery = allWildcardQuery.concat(",").concat(termWildcardQuery);
-          }
-          index++;
-        };
-      }
-      return SEARCH_QUERY_TERM_FOR_NOTES_APPLICATION.replace("@wildcard_query@", allWildcardQuery);
-    } else {
-    List<String> termsQuery = Arrays.stream(termQuery.split(" ")).filter(StringUtils::isNotBlank).map(word -> {
-      word = word.trim();
-      word = word + "*";
-      return word;
-    }).toList();
-      return SEARCH_QUERY_TERM.replace("@term@", StringUtils.join(termsQuery, " "));
+      return StorageUtils.fillQueryTemplate(SEARCH_QUERY_TERM_FOR_NOTES_APPLICATION,
+                                            Map.of("wildcard_query", StringUtils.join(wildcardQueries, ",")));
     }
+    List<String> termsQuery = Arrays.stream(termQuery.split(" "))
+                                    .filter(StringUtils::isNotBlank)
+                                    .map(word -> word.trim() + "*")
+                                    .toList();
+    String term = StorageUtils.escapeJsonValue(StringUtils.join(termsQuery, " "));
+    String contributedIdsValues = buildContributedIdsValues(contributedIds);
+    if (contributedIdsValues.isEmpty()) {
+      return StorageUtils.fillQueryTemplate(SEARCH_QUERY_TERM, Map.of("term", term));
+    }
+    return StorageUtils.fillQueryTemplate(SEARCH_QUERY_TERM_WITH_CONTRIBUTED_IDS,
+                                          Map.of("term",
+                                                 term,
+                                                 "contributed_ids",
+                                                 contributedIdsValues,
+                                                 "contributed_boost",
+                                                 String.valueOf(contributedBoost)));
   }
-  
-  private String buildQueryStatement(Set<String> calendarOwnersOfUser,
-                                     String term,
-                                     WikiSearchData wikiSearchData) {
-    term = removeSpecialCharacters(term);
+
+  /**
+   * The contributed ids as the values of an {@code ids} query, each written as
+   * a JSON string through {@link StorageUtils#escapeJsonValue(String)}, a
+   * second gate after the search-match service's id grammar.
+   *
+   * @param contributedIds the contributed note ids
+   * @return the values, comma separated, or empty when there is none
+   */
+  private String buildContributedIdsValues(List<String> contributedIds) {
+    if (CollectionUtils.isEmpty(contributedIds)) {
+      return "";
+    }
+    return contributedIds.stream()
+                         .filter(StringUtils::isNotBlank)
+                         .map(id -> "\"" + StorageUtils.escapeJsonValue(id) + "\"")
+                         .collect(Collectors.joining(","));
+  }
+
+  /**
+   * Fills the search query template in one pass: a value is never scanned
+   * again, so a placeholder's name typed in the term or a tag stays text.
+   *
+   * @param calendarOwnersOfUser the identity ids whose notes the viewer may read
+   * @param term the searched text
+   * @param wikiSearchData the search filters, and the contributed note ids
+   * @return the query
+   */
+  String buildQueryStatement(Set<String> calendarOwnersOfUser,
+                             String term,
+                             WikiSearchData wikiSearchData) {
+    term = term == null ? null : removeSpecialCharacters(term);
     Map<String, List<String>> metadataFilters = buildMetadataFilter(wikiSearchData.isFavorites(), wikiSearchData.getUserId());
     String metadataQuery = buildMetadataQueryStatement(metadataFilters);
     String tagsQuery = buildTagsQueryStatement(wikiSearchData.getTagNames());
-    String termsQuery = buildTermQuery(term, wikiSearchData.isNotesTreeFilter());
+    String termsQuery = buildTermQuery(term, wikiSearchData.isNotesTreeFilter(), wikiSearchData.getContributedIds());
     String sortQuery = buildSortQueryStatement(wikiSearchData);
-    return retrieveSearchQuery().replace("@term_query@", termsQuery)
-                                .replace("@metadatas_query@", metadataQuery)
-                                .replace("@tags_query@", tagsQuery)
-                                .replace("@permissions@", StringUtils.join(calendarOwnersOfUser, ","))
-                                .replace("@sortQuery@", sortQuery)
-                                .replace("@offset@", String.valueOf(wikiSearchData.getOffset()))
-                                .replace("@limit@", String.valueOf(wikiSearchData.getLimit()));
+    Map<String, String> values = new HashMap<>();
+    values.put("term_query", termsQuery);
+    values.put("metadatas_query", metadataQuery);
+    values.put("tags_query", tagsQuery);
+    values.put("permissions", StringUtils.join(calendarOwnersOfUser, ","));
+    values.put("sortQuery", sortQuery);
+    values.put("offset", String.valueOf(wikiSearchData.getOffset()));
+    values.put("limit", String.valueOf(wikiSearchData.getLimit()));
+    return StorageUtils.fillQueryTemplate(retrieveSearchQuery(), values);
   }
 
+  /**
+   * The search query template, read once, or at each call in development mode.
+   *
+   * @return the template
+   */
   private String retrieveSearchQuery() {
     if (StringUtils.isBlank(this.searchQuery) || PropertyManager.isDevelopping()) {
       try {
@@ -262,16 +435,27 @@ public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConne
     return this.searchQuery;
   }
 
+  /**
+   * Removes the accents of the searched text and its doubled single quotes.
+   * The text keeps the query escaping {@code SearchData} gave it, and is
+   * escaped for JSON once, where it is written into the query.
+   *
+   * @param string the searched text
+   * @return the text without accents
+   */
   private String removeSpecialCharacters(String string) {
     string = Normalizer.normalize(string, Normalizer.Form.NFD);
     string = string.replaceAll("[\\p{InCombiningDiacriticalMarks}]", "");
-    string = string.replace("''", "'");
-    if (!string.contains("\"\\")) {
-      string = string.replace("\\-", "\\\"\\\\-\\\"");
-    }
-    return string;
+    return string.replace("''", "'");
   }
 
+  /**
+   * Maps the search response's hits to search results, each with its index
+   * document id.
+   *
+   * @param jsonResponse the search response
+   * @return the results, in the hits' order
+   */
   protected List<SearchResult> buildWikiResult(String jsonResponse) {
 
     List<SearchResult> wikiResults = new ArrayList<>();
@@ -301,6 +485,7 @@ public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConne
       String wikiOwner = (String) hitSource.get("wikiOwner");
       String owner = (String) hitSource.get("owner");
       String id = (String) hitSource.get("id");
+      Object documentId = ((JSONObject) jsonHit).get("_id");
 
       Calendar createdDate = Calendar.getInstance();
       createdDate.setTimeInMillis(Long.parseLong((String) hitSource.get("createdDate")));
@@ -339,6 +524,7 @@ public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConne
         wikiSearchResult.setId(Long.parseLong(id));
       }
       wikiSearchResult.setLang(lang);
+      wikiSearchResult.setDocumentId(documentId == null ? null : String.valueOf(documentId));
       wikiSearchResult.setWikiType(wikiType);
       wikiSearchResult.setWikiOwner(wikiOwner);
       wikiSearchResult.setPageName(pageName);
@@ -375,6 +561,14 @@ public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConne
 
   }
 
+  /**
+   * The identity ids whose notes the viewer may read: their member spaces', or
+   * the given notebook's space only, and their own.
+   *
+   * @param userId the viewer's user name
+   * @param wikiOwner the notebook owner group id, null for every space
+   * @return the identity ids
+   */
   protected Set<String> getUserSpaceIds(String userId, String wikiOwner) {
     if (StringUtils.isEmpty(userId)) {
       throw new IllegalStateException("No Identity found: userId is empty");
@@ -407,10 +601,21 @@ public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConne
 
   }
 
+  /**
+   * Replaces the search query template.
+   *
+   * @param searchQuery the template
+   */
   public void setSearchQuery(String searchQuery){
     this.searchQuery=searchQuery;
   }
 
+  /**
+   * The metadata filters, one {@code terms} clause per metadata type.
+   *
+   * @param metadataFilters the metadata names, by metadata type
+   * @return the clauses, each followed by a comma
+   */
   private String buildMetadataQueryStatement(Map<String, List<String>> metadataFilters) {
     StringBuilder metadataQuerySB = new StringBuilder();
     Set<Map.Entry<String, List<String>>> metadataFilterEntries = metadataFilters.entrySet();
@@ -425,6 +630,13 @@ public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConne
     return metadataQuerySB.toString();
   }
 
+  /**
+   * The metadata filters of the search: the viewer's favorites when asked.
+   *
+   * @param isFavorites whether only the viewer's favorites are searched
+   * @param userId the viewer's user name
+   * @return the metadata names, by metadata type
+   */
   private Map<String, List<String>> buildMetadataFilter(boolean isFavorites, String userId) {
     Identity viewerIdentity = identityManager.getOrCreateIdentity(OrganizationIdentityProvider.NAME, userId);
     Map<String, List<String>> metadataFilters = new HashMap<>();
@@ -434,17 +646,40 @@ public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConne
     return metadataFilters;
   }
 
+  /**
+   * The sort: by relevance, or by last update for the {@code date} field, in
+   * the given direction when it is {@code asc} or {@code desc}, else
+   * {@value #DEFAULT_SORT_DIRECTION}. The direction is never written as given.
+   *
+   * @param wikiSearchData the search filters
+   * @return the sort clauses
+   */
   private String buildSortQueryStatement(WikiSearchData wikiSearchData) {
     String sortFiled = wikiSearchData.getSortField();
-    String sortDirection = wikiSearchData.getSortDirection();
-
     if (StringUtils.isBlank(sortFiled)) {
       return DEFAULT_SORTING_QUERY;
     }
     return switch (sortFiled) {
-      case "date" -> SORTING_QUERY.replace("@sortField@", "lastUpdatedDate").replace("@sortOrder@", sortDirection);
+      case "date" -> StorageUtils.fillQueryTemplate(SORTING_QUERY,
+                                                    Map.of("sortField",
+                                                           "lastUpdatedDate",
+                                                           "sortOrder",
+                                                           toSortDirection(wikiSearchData.getSortDirection())));
       default -> DEFAULT_SORTING_QUERY;
     };
+  }
+
+  /**
+   * The sort direction, read against its whitelist.
+   *
+   * @param sortDirection the requested direction
+   * @return {@code asc} or {@code desc}
+   */
+  static String toSortDirection(String sortDirection) {
+    if (StringUtils.equalsIgnoreCase(sortDirection, "asc")) {
+      return "asc";
+    }
+    return DEFAULT_SORT_DIRECTION;
   }
 
 }
