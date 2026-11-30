@@ -95,6 +95,9 @@
                 class="pt-2 text-body-2 text-sub-title text-truncate">
                 {{ $t('notes.search.noContent') }}
               </div>
+              <search-field-matches
+                :field-matches="fieldMatches"
+                class="stretched-link-above" />
             </v-list-item-subtitle>
           </v-list-item-content>
         </v-list-item>
@@ -176,6 +179,9 @@ export default {
     },
     wikiUpdateDate() {
       return this.result?.updateDate;
+    },
+    fieldMatches() {
+      return this.result?.fieldMatches || null;
     },
     spaceUrl() {
       if (!this.space?.id) {

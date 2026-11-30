@@ -30,6 +30,15 @@
 
   <properties>
     <exo.test.coverage.ratio>0.49</exo.test.coverage.ratio>
+    <!--
+      The *IT classes run the notes search query against a real engine,
+      under the parent's run-its profile only:
+        mvn verify -Prun-its                      (Testcontainers engine)
+        mvn verify -Prun-its -Des.url=http://127.0.0.1:9200   (an engine you already have;
+                                                  the suite uses its own it_notes* index names)
+      Testcontainers' version is managed by the Spring Boot BOM.
+    -->
+    <es.testcontainer.image>docker.elastic.co/elasticsearch/elasticsearch:9.3.4</es.testcontainer.image>
   </properties>
 
   <dependencies>
@@ -81,6 +90,12 @@
       <scope>test</scope>
       <type>test-jar</type>
     </dependency>
+    <!-- Runs the notes search query against a real engine (*IT, run-its profile) -->
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers-elasticsearch</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 
   <build>
@@ -99,6 +114,15 @@
           <excludes>
             <exclude>**/IT*.java</exclude>
           </excludes>
+        </configuration>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-failsafe-plugin</artifactId>
+        <configuration>
+          <systemPropertyVariables>
+            <es.testcontainer.image>${es.testcontainer.image}</es.testcontainer.image>
+          </systemPropertyVariables>
         </configuration>
       </plugin>
       <plugin>

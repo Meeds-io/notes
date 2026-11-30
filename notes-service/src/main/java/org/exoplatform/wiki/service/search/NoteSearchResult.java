@@ -23,6 +23,8 @@ import lombok.NoArgsConstructor;
 import org.exoplatform.social.metadata.model.MetadataItem;
 import org.exoplatform.social.rest.entity.IdentityEntity;
 
+import io.meeds.social.search.model.SearchFieldMatches;
+
 import java.util.List;
 import java.util.Map;
 
@@ -60,5 +62,8 @@ public class NoteSearchResult {
   private String                          summary;
 
   private String                          content;
+
+  /** What matched in a search contributor's data, null when nothing did. */
+  private SearchFieldMatches              fieldMatches;
 
 }
