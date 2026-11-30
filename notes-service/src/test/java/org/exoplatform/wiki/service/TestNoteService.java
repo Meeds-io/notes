@@ -2315,6 +2315,18 @@ public class TestNoteService extends BaseTest {
     systemNote.setTitle("movePageNote");
     systemNote.setOwner(IdentityConstants.SYSTEM);
     Page pageNote = storage.createPage(portalWiki, portalWiki.getWikiHome(), systemNote);
+    // the note holds a site page's content: a CMS setting of the site's notebook names it
+    PageKey pageKey = new PageKey(PortalConfig.PORTAL_TYPE, PORTAL_NAME, "movePageNotePage");
+    getContainer().getComponentInstanceOfType(LayoutService.class)
+                  .save(new PageContext(pageKey,
+                                        new PageState("movePageNotePage",
+                                                      null,
+                                                      false,
+                                                      null,
+                                                      Collections.singletonList(UserACL.EVERYONE),
+                                                      "*:" + SpaceUtils.PLATFORM_PUBLISHER_GROUP)));
+    getContainer().getComponentInstanceOfType(CMSService.class)
+                  .saveSettingName(NotePageViewService.CMS_CONTENT_TYPE, pageNote.getName(), pageKey.format(), 0L, getIdentityId("root"));
     IdentityRegistry identityRegistry = getContainer().getComponentInstanceOfType(IdentityRegistry.class);
     Identity editor = new Identity("movePageNoteEditor",
                                    Arrays.asList(new MembershipEntry(SpaceUtils.PLATFORM_PUBLISHER_GROUP, SpaceUtils.PUBLISHER)));
