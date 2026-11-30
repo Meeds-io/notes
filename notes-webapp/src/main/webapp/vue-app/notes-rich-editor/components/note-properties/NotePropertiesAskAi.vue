@@ -308,7 +308,9 @@ export default {
       this.opening = true;
       try {
         const params = {...this.params};
-        this.refreshCheck = await this.defineCheckFacts(params);
+        const check = this.defineCheckFacts(params);
+        this.refreshCheck = check?.refresh || null;
+        await check?.ready;
         await openAssistant({
           uxBindings: this.bindings,
           properties: {
@@ -338,12 +340,12 @@ export default {
      * place has no such request, so an article gets none.
      *
      * @param {object} params the values the chat's requests get
-     * @returns {Promise<function|null>} what reads the missing values again;
-     *          null for an article
+     * @returns {object} {refresh, ready}: what reads the missing values
+     *          again, and the first read's end; null for an article
      */
     defineCheckFacts(params) {
       if (this.kind !== 'notes') {
-        return Promise.resolve(null);
+        return null;
       }
       return defineCheckParams(params, () => this.note, () => ({
         note: this.note,

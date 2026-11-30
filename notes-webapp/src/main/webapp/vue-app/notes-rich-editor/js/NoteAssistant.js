@@ -246,19 +246,20 @@ export async function readPropertiesMissingText(params) {
  * whether a featured image is set, read each time a request is sent, so an
  * edit made while the chat stays open is seen; and the required values the
  * add-ons count as missing, as last read. They are getters on the very
- * object the chat keeps and reads at each request, never copies.
+ * object the chat keeps and reads at each request, never copies. The list
+ * is read at once; of the reads made one after another, the first one
+ * included, only the latest applies.
  *
  * @param {object} target the values the chat's requests receive
  * @param {function(): object} noteOf gives the note as the Properties
  *          drawer holds it now, its Properties as on screen
  * @param {function(): object} addOnParamsOf gives what the add-ons get now:
  *          {note, pageId, spaceId}
- * @returns {Promise<function(): Promise<void>>} once the list is first read,
- *          a function that reads it again, for the chat's next request; of
- *          reads made one after another, only the latest applies
+ * @returns {object} {refresh, ready}: refresh reads the list again, for the
+ *          chat's next request; ready settles once the first read answered
  */
-export async function defineCheckParams(target, noteOf, addOnParamsOf) {
-  const facts = {missing: await readPropertiesMissingText(addOnParamsOf()), request: 0};
+export function defineCheckParams(target, noteOf, addOnParamsOf) {
+  const facts = {missing: PROPERTIES_CHECK_UNREADABLE, request: 0};
   Object.defineProperties(target, {
     note_summary: {
       enumerable: true,
@@ -273,7 +274,7 @@ export async function defineCheckParams(target, noteOf, addOnParamsOf) {
       get: () => facts.missing,
     },
   });
-  return () => {
+  const refresh = () => {
     const request = ++facts.request;
     return readPropertiesMissingText(addOnParamsOf()).then(text => {
       // only the latest read applies: an older one answering last is dropped
@@ -282,6 +283,7 @@ export async function defineCheckParams(target, noteOf, addOnParamsOf) {
       }
     });
   };
+  return {refresh, ready: refresh()};
 }
 
 /**
