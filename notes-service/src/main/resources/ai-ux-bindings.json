@@ -28,6 +28,22 @@
         "*:/platform/users"
       ],
       "order": 20
+    },
+    {
+      "nameId": "Note-Check",
+      "version": "1-exo-94371",
+      "applicationId": "notes",
+      "extensionId": "notes-properties",
+      "agentNameId": "COMPLETION",
+      "enabled": true,
+      "icon": "fas fa-clipboard-check",
+      "permissions": [
+        "*:/platform/users"
+      ],
+      "toolNames": [
+        "get_note"
+      ],
+      "order": 30
     }
   ]
 }
