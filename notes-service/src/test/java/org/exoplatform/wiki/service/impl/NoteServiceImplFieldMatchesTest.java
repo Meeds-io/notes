@@ -26,21 +26,40 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.MockedStatic;
 
+import org.exoplatform.commons.file.services.FileService;
+import org.exoplatform.commons.utils.ObjectPageList;
+import org.exoplatform.container.ExoContainerContext;
+import org.exoplatform.portal.config.UserACL;
+import org.exoplatform.portal.mop.service.LayoutService;
+import org.exoplatform.services.listener.ListenerService;
+import org.exoplatform.services.resources.LocaleConfigService;
 import org.exoplatform.services.security.Identity;
+import org.exoplatform.services.thumbnail.ImageThumbnailService;
+import org.exoplatform.social.attachment.AttachmentService;
+import org.exoplatform.social.core.manager.IdentityManager;
+import org.exoplatform.social.core.space.spi.SpaceService;
+import org.exoplatform.social.metadata.MetadataService;
+import org.exoplatform.upload.UploadService;
+import org.exoplatform.wiki.service.WikiService;
 import org.exoplatform.wiki.service.search.SearchResult;
 import org.exoplatform.wiki.service.search.WikiSearchData;
+import org.exoplatform.wiki.storage.NoteDataStorage;
 
+import io.meeds.social.cms.service.CMSService;
 import io.meeds.social.search.model.SearchFieldMatch;
 import io.meeds.social.search.model.SearchFieldMatches;
 import io.meeds.social.search.model.SearchMatchRequest;
@@ -146,6 +165,48 @@ class NoteServiceImplFieldMatchesTest {
     assertNull(translation.getFieldMatches());
     assertNull(otherNoteWithSameVersionId.getFieldMatches());
     assertNull(unmatched.getFieldMatches());
+  }
+
+  /**
+   * The notes search asks the contributors before it queries the index, so
+   * that the query carries their ids, and attaches their line to the returned
+   * note the contributed id names. Its mutants are either call removed, or the
+   * index queried first.
+   */
+  @Test
+  void shouldAskTheContributorsBeforeQueryingTheIndexAndAttachTheirLine() throws Exception {
+    SearchMatchService searchMatchService = mock(SearchMatchService.class);
+    when(searchMatchService.collect(eq("notes"), any(), anyList())).thenReturn(new SearchMatches(List.of("12"),
+                                                                                                  Map.of("12", LINE)));
+    NoteDataStorage dataStorage = mock(NoteDataStorage.class);
+    SearchResult hit = result("12", 12L);
+    List<List<String>> idsAtQuery = new ArrayList<>();
+    when(dataStorage.search(any())).thenAnswer(invocation -> {
+      idsAtQuery.add(((WikiSearchData) invocation.getArgument(0)).getContributedIds());
+      return new ObjectPageList<>(new ArrayList<>(List.of(hit)), 1);
+    });
+    NoteServiceImpl noteService = new NoteServiceImpl(dataStorage,
+                                                      mock(WikiService.class),
+                                                      mock(IdentityManager.class),
+                                                      mock(SpaceService.class),
+                                                      mock(CMSService.class),
+                                                      mock(ListenerService.class),
+                                                      mock(LocaleConfigService.class),
+                                                      mock(FileService.class),
+                                                      mock(UploadService.class),
+                                                      mock(MetadataService.class),
+                                                      mock(ImageThumbnailService.class),
+                                                      mock(AttachmentService.class),
+                                                      mock(LayoutService.class),
+                                                      mock(UserACL.class));
+    try (MockedStatic<ExoContainerContext> container = mockStatic(ExoContainerContext.class)) {
+      container.when(() -> ExoContainerContext.getService(SearchMatchService.class)).thenReturn(searchMatchService);
+
+      List<SearchResult> results = noteService.search(searchData("acme")).getAll();
+
+      assertEquals(List.of(List.of("12")), idsAtQuery);
+      assertSame(LINE, results.get(0).getFieldMatches());
+    }
   }
 
   /**

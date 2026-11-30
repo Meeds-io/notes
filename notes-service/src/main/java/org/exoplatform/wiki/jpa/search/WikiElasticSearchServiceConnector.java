@@ -58,11 +58,6 @@ import io.meeds.notes.legacy.search.es.ElasticSearchServiceConnector;
 
 public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConnector {
 
-  private static final Log           LOG                                     =
-                                         ExoLogger.getLogger(WikiElasticSearchServiceConnector.class);
-
-  private static final String        SEARCH_QUERY_FILE_PATH_PARAM            = "query.file.path";
-
   /** The property of {@code constructor.params} holding the contributed ids' boost. */
   public static final String         CONTRIBUTED_BOOST_PROPERTY              = "contributedBoost";
 
@@ -77,28 +72,6 @@ public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConne
 
   /** The sort direction used when none, or one other than asc or desc, is given. */
   public static final String         DEFAULT_SORT_DIRECTION                  = "desc";
-
-  private final IdentityManager      identityManager;
-
-  private final ConfigurationManager configurationManager;
-
-  private final SpaceService         spaceService;
-
-  private String                     searchQuery;
-
-  private String                     searchQueryFilePath;
-
-  private double                     contributedBoost                        = DEFAULT_CONTRIBUTED_BOOST;
-
-  public static final String         SEARCH_QUERY_TERM                       = """
-      ,"must":{
-        "query_string":{
-          "fields": ["name","title","content","comment"],
-          "default_operator": "AND",
-          "query": "@term@"
-        }
-      }
-      """;
 
   /**
    * The term clause when a search contributor found notes by their form
@@ -127,6 +100,39 @@ public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConne
             }
           ],
           "minimum_should_match": 1
+        }
+      }
+      """;
+
+  private static final Log           LOG                                     =
+                                         ExoLogger.getLogger(WikiElasticSearchServiceConnector.class);
+
+  private static final String        SEARCH_QUERY_FILE_PATH_PARAM            = "query.file.path";
+
+  /** A hyphen as {@code SearchData} escapes it for query_string. */
+  private static final String        ESCAPED_HYPHEN                          = "\\-";
+
+  /** An escaped hyphen quoted, which query_string reads as a word separator. */
+  private static final String        QUOTED_ESCAPED_HYPHEN                   = "\"\\-\"";
+
+  private final IdentityManager      identityManager;
+
+  private final ConfigurationManager configurationManager;
+
+  private final SpaceService         spaceService;
+
+  private String                     searchQuery;
+
+  private String                     searchQueryFilePath;
+
+  private double                     contributedBoost                        = DEFAULT_CONTRIBUTED_BOOST;
+
+  public static final String         SEARCH_QUERY_TERM                       = """
+      ,"must":{
+        "query_string":{
+          "fields": ["name","title","content","comment"],
+          "default_operator": "AND",
+          "query": "@term@"
         }
       }
       """;
@@ -436,17 +442,21 @@ public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConne
   }
 
   /**
-   * Removes the accents of the searched text and its doubled single quotes.
-   * The text keeps the query escaping {@code SearchData} gave it, and is
-   * escaped for JSON once, where it is written into the query.
+   * Removes the accents of the searched text and its doubled single quotes,
+   * and quotes each escaped hyphen ({@code \-}, as {@code SearchData}
+   * escapes a typed {@code -}) so that query_string splits the word around it:
+   * {@code wi\-fi} becomes {@code wi"\-"fi}, found as {@code wi} and
+   * {@code fi}, as the standard analyzer indexed it. The text is escaped for
+   * JSON once, where it is written into the query.
    *
    * @param string the searched text
-   * @return the text without accents
+   * @return the text to turn into query_string words
    */
   private String removeSpecialCharacters(String string) {
     string = Normalizer.normalize(string, Normalizer.Form.NFD);
     string = string.replaceAll("[\\p{InCombiningDiacriticalMarks}]", "");
-    return string.replace("''", "'");
+    string = string.replace("''", "'");
+    return string.replace(ESCAPED_HYPHEN, QUOTED_ESCAPED_HYPHEN);
   }
 
   /**

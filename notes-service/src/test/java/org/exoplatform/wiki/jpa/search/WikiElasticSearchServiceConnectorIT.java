@@ -92,6 +92,9 @@ public class WikiElasticSearchServiceConnectorIT extends AbstractElasticsearchIT
   /** A note of the viewer carrying the tag, without the searched word. */
   private static final String     TAGGED_NOTE       = "4";
 
+  /** A note of the viewer holding a hyphenated word. */
+  private static final String     HYPHEN_NOTE       = "6";
+
   private static final String     TAG               = "blue";
 
   private static final HttpClient HTTP_CLIENT       = HttpClient.newHttpClient();
@@ -114,6 +117,7 @@ public class WikiElasticSearchServiceConnectorIT extends AbstractElasticsearchIT
     indexNote(VISIBLE_NOTE, VISIBLE_NOTE, "Pricing", "nothing here", VIEWER_IDENTITY, null);
     indexNote(HIDDEN_NOTE, HIDDEN_NOTE, "Secret", "nothing here", OTHER_IDENTITY, null);
     indexNote(TAGGED_NOTE, TAGGED_NOTE, "Colors", "nothing here", VIEWER_IDENTITY, TAG);
+    indexNote(HYPHEN_NOTE, HYPHEN_NOTE, "Network", "the wi-fi setup", VIEWER_IDENTITY, null);
     // A translation of the visible note: its own document, whose id field is
     // its version id
     indexNote(VISIBLE_NOTE + "-fr", "70", "Tarifs", "rien ici", VIEWER_IDENTITY, null);
@@ -216,6 +220,18 @@ public class WikiElasticSearchServiceConnectorIT extends AbstractElasticsearchIT
   }
 
   /**
+   * A hyphenated word is found as typed: the standard analyzer indexed its
+   * parts, and the query_string text quotes the escaped hyphen between them.
+   * Its mutant is the hyphen rewrite removed, which makes the word one
+   * unanalyzed prefix that matches no token.
+   */
+  @Test
+  void shouldFindAHyphenatedWord() throws Exception {
+    assertEquals(List.of(HYPHEN_NOTE), search("wi-fi", null, null));
+    assertEquals(List.of(HYPHEN_NOTE), search("wi-fi setup", null, null));
+  }
+
+  /**
    * Runs a search as the viewer and returns the hits' index document ids.
    *
    * @param term the searched text
@@ -230,7 +246,8 @@ public class WikiElasticSearchServiceConnectorIT extends AbstractElasticsearchIT
     if (tag != null) {
       data.setTagNames(List.of(tag));
     }
-    List<SearchResult> results = connector.searchWiki(term, data);
+    // The storage passes the searched text as SearchData escaped it
+    List<SearchResult> results = connector.searchWiki(data.getTitle(), data);
     assertEquals(200, lastStatus, () -> "The engine refused the query: " + lastResponse);
     return results.stream().map(SearchResult::getDocumentId).toList();
   }

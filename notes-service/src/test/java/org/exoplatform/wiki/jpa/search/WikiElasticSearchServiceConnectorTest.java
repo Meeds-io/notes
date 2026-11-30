@@ -20,6 +20,7 @@ package org.exoplatform.wiki.jpa.search;
 
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -274,6 +275,30 @@ public class WikiElasticSearchServiceConnectorTest extends AbstractKernelTest {
                      .path("value")
                      .asString());
     assertEquals("desc", json.path("sort").path(0).path("lastUpdatedDate").path("order").asString());
+  }
+
+  /**
+   * The searched text as {@code SearchData} escapes it for query_string
+   * ({@code acme-corp "x (y \} becomes {@code acme\-corp \"x \(y \\}) is
+   * escaped for JSON once: each escaped hyphen is quoted so that query_string
+   * splits the word, the other escapes are kept, and a strict parser reads the
+   * query_string text back. A typed {@code "} just before a hyphen does not
+   * turn the hyphen rewrite off.
+   */
+  @Test
+  public void shouldEscapeTheQueryStringTextForJsonOnce() throws Exception {
+    String escapedTerm = "acme\\-corp \\\"x \\(y \\\\";
+    WikiSearchData data = new WikiSearchData(escapedTerm, "__system");
+    data.setLimit(5);
+    JsonNode json = strictJson(sentStatement(escapedTerm, data));
+    assertEquals("acme\"\\-\"corp* \\\"x* \\(y* \\\\*",
+                 json.path("query").path("bool").path("must").path("query_string").path("query").asString());
+
+    reset(elasticSearchingClient);
+    String quoteBeforeHyphen = "a\\\"\\-b";
+    json = strictJson(sentStatement(quoteBeforeHyphen, new WikiSearchData(quoteBeforeHyphen, "__system")));
+    assertEquals("a\\\"\"\\-\"b*",
+                 json.path("query").path("bool").path("must").path("query_string").path("query").asString());
   }
 
   /**
