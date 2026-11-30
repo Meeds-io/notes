@@ -256,10 +256,11 @@ export async function readPropertiesMissingText(params) {
  * @param {function(): object} addOnParamsOf gives what the add-ons get now:
  *          {note, pageId, spaceId}
  * @returns {object} {refresh, ready}: refresh reads the list again, for the
- *          chat's next request; ready settles once the first read answered
+ *          chat's next request; ready settles once the latest read started
+ *          before it ends has answered, so the list is never the placeholder
  */
 export function defineCheckParams(target, noteOf, addOnParamsOf) {
-  const facts = {missing: PROPERTIES_CHECK_UNREADABLE, request: 0};
+  const facts = {missing: PROPERTIES_CHECK_UNREADABLE, request: 0, latest: null};
   Object.defineProperties(target, {
     note_summary: {
       enumerable: true,
@@ -276,14 +277,21 @@ export function defineCheckParams(target, noteOf, addOnParamsOf) {
   });
   const refresh = () => {
     const request = ++facts.request;
-    return readPropertiesMissingText(addOnParamsOf()).then(text => {
+    facts.latest = readPropertiesMissingText(addOnParamsOf()).then(text => {
       // only the latest read applies: an older one answering last is dropped
       if (request === facts.request) {
         facts.missing = text;
       }
     });
+    return facts.latest;
   };
-  return {refresh, ready: refresh()};
+  refresh();
+  // settles once the latest read answered, whatever read started meanwhile
+  const ready = () => {
+    const request = facts.request;
+    return facts.latest.then(() => (request === facts.request ? null : ready()));
+  };
+  return {refresh, ready: ready()};
 }
 
 /**
