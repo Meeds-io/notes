@@ -181,11 +181,13 @@ public interface NoteService {
    * @return "True" if moving the note is successful, or "false" if not.
    * @throws WikiException if an error occured
    * @throws IllegalAccessException if the user don't have edit rights on the
-   *           note or on its new parent
+   *           note, on its new parent, or may not edit its notebook or the
+   *           destination notebook
+   * @throws IllegalArgumentException with message
+   *           "notes.move.destination.isDescendant" if the destination is the
+   *           note itself or one of its descendants
    * @throws EntityNotFoundException if the the note to move or its new parent
    *           don't exist
-   * @throws IllegalArgumentException if the new parent is the note itself or
-   *           one of its sub-notes
    */
   boolean moveNote(WikiPageParams currentLocationParams,
                    WikiPageParams newLocationParams,
@@ -1061,10 +1063,14 @@ public interface NoteService {
    *          When its source parent differs from its target parent, the note
    *          moves under the target parent.
    * @param userIdentity user Identity
-   * @throws IllegalAccessException if the user don't have edit rights on the
-   *           note, or on the target parent it moves under
-   * @throws IllegalArgumentException if the target parent it moves under is
-   *           the note itself or one of its sub-notes
+   * @throws IllegalAccessException if the user may not edit the note or its
+   *           notebook, the target parent it moves under or the destination
+   *           notebook, or its target id list, or its source id list when the
+   *           note changes parent, holds notes of a notebook the user may not
+   *           edit
+   * @throws IllegalArgumentException with message
+   *           "notes.move.destination.isDescendant" if the new parent is the
+   *           note itself or one of its descendants
    */
   default void updateNotesPosition(NoteReorder noteReorder, Identity userIdentity) throws IllegalAccessException {
     throw new UnsupportedOperationException();
