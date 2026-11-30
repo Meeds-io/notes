@@ -209,6 +209,38 @@ public class NotePageViewServiceTest extends BaseTest { // NOSONAR
   }
 
   /**
+   * An import copies no file of a deleted note, even one the user could view
+   * before the deletion: the link keeps naming the deleted note. A mutant
+   * that drops the deleted check copies the file and rewrites the link.
+   */
+  public void testImportNotePageDataCopiesNoFileOfADeletedNote() throws Exception {
+    String sourceName = PAGE_NOTE_NAME_PREFIX + RANDOM.nextLong();
+    String targetName = PAGE_NOTE_NAME_PREFIX + RANDOM.nextLong();
+    String pageReference = createPage(PAGE_NAME_PREFIX + RANDOM.nextLong(), USERS_GROUP, USERS_GROUP);
+    cmsService.saveSettingName(NotePageViewService.CMS_CONTENT_TYPE, sourceName, pageReference, 0l, USER_IDENTITY_ID);
+    cmsService.saveSettingName(NotePageViewService.CMS_CONTENT_TYPE, targetName, pageReference, 0l, USER_IDENTITY_ID);
+    createUser(USERNAME);
+    createUser(INTERNAL_USERNAME);
+    org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+    org.exoplatform.services.security.Identity internalUser = registerInternalUser(INTERNAL_USERNAME);
+    long adminIdentityId = Long.parseLong(identityManager.getOrCreateUserIdentity(USERNAME).getId());
+
+    Page source = notePageViewService.saveNotePage(sourceName, "source", null, administrator);
+    String sourceId = source.getId();
+    String fileId = writeFile();
+    attachmentService.createAttachment(fileId, WikiPageAttachmentPlugin.OBJECT_TYPE, sourceId, null, adminIdentityId, Collections.emptyMap());
+    assertTrue(noteService.canViewNote(noteService.getNoteById(sourceId), INTERNAL_USERNAME));
+    noteService.deleteNote(source.getWikiType(), source.getWikiOwner(), source.getName());
+    assertTrue(noteService.getNoteById(sourceId).isDeleted());
+
+    String content = String.format("<p>d</p><img src=\"/wikiPage/%s/%s\">", sourceId, fileId);
+    Page target = notePageViewService.importNotePageData(targetName, new NotePageData(Map.of("", content)), internalUser);
+
+    assertEquals(content, target.getContent());
+    assertNull(attachmentService.getAttachment(WikiPageAttachmentPlugin.OBJECT_TYPE, target.getId(), fileId));
+  }
+
+  /**
    * A translation write creates the version of its language, in the stored
    * form of the code, and leaves the default content as stored; a second
    * write in that language updates the version. The mutant that writes the
@@ -567,6 +599,31 @@ public class NotePageViewServiceTest extends BaseTest { // NOSONAR
     assertTrue(targetContent.contains(imageTag(sourcePage.getId(), unattachedFileId)));
     assertTrue(targetContent.contains(imageTag(userNote.getId(), userNoteImageId)));
     assertTrue(targetContent.contains(imageTag(systemNote.getId(), systemNoteImageId)));
+  }
+
+  /**
+   * A page data save copies no file of a deleted note page: the link keeps
+   * naming the deleted note. A mutant that drops the deleted check copies the
+   * file and rewrites the link.
+   */
+  @SneakyThrows
+  public void testSavePageDataCopiesNoFileOfADeletedNotePage() {
+    AttachmentService attachmentService = getContainer().getComponentInstanceOfType(AttachmentService.class);
+    String pageReference = createPage(PAGE_NAME_PREFIX + RANDOM.nextLong(), USERS_GROUP, ADMINISTRATORS_GROUP);
+    String sourceName = PAGE_NOTE_NAME_PREFIX + Math.abs(RANDOM.nextLong());
+    cmsService.saveSettingName(NotePageViewService.CMS_CONTENT_TYPE, sourceName, pageReference, 0l, USER_IDENTITY_ID);
+    Page sourcePage = notePageViewService.saveNotePage(sourceName, "source", null, registerAdministratorUser(USERNAME));
+    String imageId = attachImage(attachmentService, sourcePage.getId());
+    noteService.deleteNote(sourcePage.getWikiType(), sourcePage.getWikiOwner(), sourcePage.getName());
+    assertTrue(noteService.getNoteById(sourcePage.getId()).isDeleted());
+
+    String content = imageTag(sourcePage.getId(), imageId);
+    String targetName = PAGE_NOTE_NAME_PREFIX + Math.abs(RANDOM.nextLong());
+    cmsService.saveSettingName(NotePageViewService.CMS_CONTENT_TYPE, targetName, pageReference, 0l, USER_IDENTITY_ID);
+    Page targetPage = notePageViewService.savePageData(targetName, new NotePageData(Map.of("", content)));
+
+    assertTrue(attachmentService.getAttachmentFileIds(WikiPageAttachmentPlugin.OBJECT_TYPE, targetPage.getId()).isEmpty());
+    assertEquals(content, noteService.getNoteById(targetPage.getId()).getContent());
   }
 
   private String imageTag(String noteId, String fileId) {

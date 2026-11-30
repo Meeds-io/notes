@@ -31,6 +31,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.apache.commons.collections4.CollectionUtils;
@@ -672,7 +673,8 @@ public class NoteMcpTool implements McpToolPlugin {
     List<NoteSearchHitModel> notes = results.stream()
                                             .limit(usedLimit)
                                             .map(SearchResult::getId)
-                                            .map(this::getNoteByIdNoException)
+                                            .map(this::getSearchHitNote)
+                                            .filter(Objects::nonNull)
                                             .map(note -> toNoteSearchHitModel(note, links, spaces))
                                             .toList();
     return new NoteSearchCollectionModel(notes, usedLimit, hasMore, hasMore ? nextOffset : null);
@@ -1446,9 +1448,17 @@ public class NoteMcpTool implements McpToolPlugin {
     return rootNote;
   }
 
+  /**
+   * The index drops a deleted note asynchronously: a hit whose note is deleted,
+   * or gone, is left out instead of failing the whole search.
+   */
   @SneakyThrows
-  private Page getNoteByIdNoException(long noteId) {
-    return getNoteById(noteId);
+  private Page getSearchHitNote(long noteId) {
+    try {
+      return getNoteById(noteId);
+    } catch (ObjectNotFoundException e) {
+      return null;
+    }
   }
 
   private Page getNoteById(long noteId) throws IllegalAccessException, ObjectNotFoundException {
@@ -1537,7 +1547,7 @@ public class NoteMcpTool implements McpToolPlugin {
                                                getCurrentUserAclIdentity(),
                                                null,
                                                lang);
-    if (note == null) {
+    if (note == null || note.isDeleted()) {
       throw new ObjectNotFoundException("Note with id %s doesn't exists".formatted(noteId));
     } else if (!noteService.canViewNote(note, getCurrentUserName())) {
       throw new IllegalAccessException("User can't access the note with id %s".formatted(noteId));
