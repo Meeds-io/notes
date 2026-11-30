@@ -121,7 +121,7 @@ public interface NoteService {
                   boolean broadcast) throws WikiException, IllegalAccessException;
 
   /**
-   * Deletes a note.
+   * Deletes a note and the notes below it, and removes their drafts.
    *
    * @param noteType It can be Portal, Group, or User.
    * @param noteOwner The NoteBook owner.
@@ -132,6 +132,8 @@ public interface NoteService {
   boolean deleteNote(String noteType, String noteOwner, String noteName) throws WikiException;
 
   /**
+   * Deletes a note and the notes below it, and removes their drafts.
+   *
    * @param noteId Page technical identifier
    */
   void deleteNote(String noteId);
