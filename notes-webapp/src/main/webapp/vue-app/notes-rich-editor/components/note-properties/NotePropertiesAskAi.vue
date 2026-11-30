@@ -43,6 +43,7 @@
 <script>
 import {
   PROPERTIES_KINDS,
+  buildPropertiesCheckParams,
   getArticleObjectId,
   getBindings,
   isSpaceSharedWithAssistant,
@@ -77,6 +78,9 @@ function readAsDataUrl(file) {
  * content as it is on screen, an article's published text in its view. A
  * text answer is inserted in the Summary field, through the drawer, and an
  * image answer opens the featured image's crop window; Save then saves them.
+ * For a note, the requests also get what « Check my properties » reads from
+ * the screen (EXO-94371): the summary being typed, whether a featured image
+ * is set, and the required values the add-ons count as missing.
  */
 export default {
   props: {
@@ -276,31 +280,57 @@ export default {
      * or article as its selected source, for the questions the user types
      * only, the requests keeping the current space, or none. The page id
      * reaches the prompts as {note_id}, or {news_id} and {article_id} for an
-     * article, empty for content never saved. Tells the drawer once the chat
-     * is open.
+     * article, empty for content never saved; for a note, the facts « Check
+     * my properties » reads too ({@link checkParams}). Tells the drawer once
+     * the chat is open.
      *
-     * @returns {void}
+     * @returns {Promise<void>} resolved once the chat is open, or could not be
      */
-    askAi() {
-      if (!this.hasNoteText) {
+    async askAi() {
+      if (!this.hasNoteText || this.opening) {
         return;
       }
       this.opening = true;
-      openAssistant({
-        uxBindings: this.bindings,
-        properties: {
-          objectType: this.place.objectType,
-          objectTitle: this.note?.title || this.$t('notes.untitled.title'),
-          objectContent: this.noteContent,
-          params: this.params,
-          sourceContentLink: this.sourceContentLink,
-        },
-        insertText: text => this.$emit('insert-text', text),
-        insertImage: this.insertImage,
-      })
-        .then(() => this.$emit('assistant-opened'))
-        .catch(() => this.$root.$emit('alert-message', this.$t('notes.metadata.assistant.error'), 'error'))
-        .finally(() => this.opening = false);
+      try {
+        const params = {...this.params, ...(await this.checkParams())};
+        await openAssistant({
+          uxBindings: this.bindings,
+          properties: {
+            objectType: this.place.objectType,
+            objectTitle: this.note?.title || this.$t('notes.untitled.title'),
+            objectContent: this.noteContent,
+            params,
+            sourceContentLink: this.sourceContentLink,
+          },
+          insertText: text => this.$emit('insert-text', text),
+          insertImage: this.insertImage,
+        });
+        this.$emit('assistant-opened');
+      } catch {
+        this.$root.$emit('alert-message', this.$t('notes.metadata.assistant.error'), 'error');
+      } finally {
+        this.opening = false;
+      }
+    },
+    /**
+     * Reads, for a note, what « Check my properties » receives from the
+     * screen: the summary as typed, whether a featured image is set, and the
+     * required values the add-ons count as missing for the note's page
+     * (none for a note never saved). An article's place has no such request,
+     * so an article gets none.
+     *
+     * @returns {Promise<object>} the facts as prompt values, empty for an
+     *          article
+     */
+    checkParams() {
+      if (this.kind !== 'notes') {
+        return Promise.resolve({});
+      }
+      return buildPropertiesCheckParams(this.note, {
+        note: this.note,
+        pageId: this.pageId,
+        spaceId: this.spaceId,
+      });
     },
     /**
      * Opens an image the assistant made in the featured image's crop window,

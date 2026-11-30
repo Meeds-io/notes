@@ -152,6 +152,91 @@ export async function isSpaceSharedWithAssistant(spaceId) {
 }
 
 /**
+ * The extension point of the add-ons that tell what a note still misses in
+ * its Properties, such as Forms' empty required fields: each registers
+ * `{id, missing(params)}` under `NotesPropertiesDrawer` / `properties-check`,
+ * where `missing` answers a promise of lines, one per missing value, read
+ * from the add-on's own server count, never guessed.
+ */
+export const PROPERTIES_CHECK_APP = 'NotesPropertiesDrawer';
+export const PROPERTIES_CHECK_TYPE = 'properties-check';
+
+/** How long the check waits for the add-ons before it says it could not read them. */
+const PROPERTIES_CHECK_TIMEOUT = 5000;
+
+/** What a check prompt receives for a value it could not read. */
+export const PROPERTIES_CHECK_UNREADABLE = '(could not be read)';
+
+/**
+ * Tells whether a note's Properties hold a featured image, as they are on
+ * screen: a saved image not marked for removal, or a new one uploaded and
+ * not saved yet.
+ *
+ * @param {object} properties the Properties as the drawer holds them
+ * @returns {boolean} whether a featured image is set
+ */
+export function hasFeaturedImageSet(properties) {
+  const featuredImage = properties?.featuredImage;
+  return !!(featuredImage?.id || featuredImage?.uploadId) && !featuredImage?.toDelete;
+}
+
+/**
+ * Asks every add-on registered at the check's extension point what the note
+ * still misses, at most {@link PROPERTIES_CHECK_TIMEOUT} ms.
+ *
+ * @param {object} params what the add-ons get: {note, pageId, spaceId}
+ * @returns {Promise<Array<string>|null>} every line the add-ons answered, in
+ *          their order; null when one of them failed or did not answer in
+ *          time, so that the prompt says the list could not be read
+ */
+export function readPropertiesMissing(params) {
+  const extensions = (extensionRegistry.loadExtensions(PROPERTIES_CHECK_APP, PROPERTIES_CHECK_TYPE) || [])
+    .filter(extension => typeof extension?.missing === 'function');
+  if (!extensions.length) {
+    return Promise.resolve([]);
+  }
+  let timer;
+  const timeout = new Promise((_resolve, reject) => {
+    timer = window.setTimeout(() => reject(new Error('timeout')), PROPERTIES_CHECK_TIMEOUT);
+  });
+  const answers = Promise.all(extensions.map(extension => Promise.resolve().then(() => extension.missing(params))));
+  return Promise.race([answers, timeout])
+    .then(lists => lists.flatMap(lines => (Array.isArray(lines) ? lines : [])).filter(line => line && String(line).trim()))
+    .catch(() => null)
+    .finally(() => window.clearTimeout(timer));
+}
+
+/**
+ * Builds the facts « Check my properties » receives, read from the screen:
+ * the summary being typed, whether a featured image is set, and the
+ * required values the add-ons count as missing, so that the assistant only
+ * judges whether the summary still matches the note.
+ *
+ * @param {object} note the note as the Properties drawer holds it, its
+ *          Properties as on screen
+ * @param {object} params what the add-ons get: {note, pageId, spaceId}
+ * @returns {Promise<object>} {note_summary, featured_image,
+ *          missing_required_fields}, as the prompt reads them
+ */
+export async function buildPropertiesCheckParams(note, params) {
+  const summary = (note?.properties?.summary || '').trim();
+  const missing = await readPropertiesMissing(params);
+  let missingText;
+  if (missing === null) {
+    missingText = PROPERTIES_CHECK_UNREADABLE;
+  } else if (missing.length) {
+    missingText = missing.map(line => `- ${line}`).join('\n');
+  } else {
+    missingText = '(none)';
+  }
+  return {
+    note_summary: summary || '(none)',
+    featured_image: hasFeaturedImageSet(note?.properties) ? 'set' : 'missing',
+    missing_required_fields: missingText,
+  };
+}
+
+/**
  * Opens the assistant with the given options.
  *
  * @param {object} options the chat's options: its bindings, the object it

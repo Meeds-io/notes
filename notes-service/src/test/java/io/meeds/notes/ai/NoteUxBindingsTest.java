@@ -40,7 +40,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The assistant entries Notes ships for a note's Properties (EXO-94358 for
- * the summary, EXO-94368 for the illustration): one
+ * the summary, EXO-94368 for the illustration, EXO-94371 for the check): one
  * place, whose every request is a chip of the Properties' « Ask AI », each
  * binding with its name and prompts in Notes' English bundle, and the place
  * in the AI administration. The Properties open the chat with the note's
@@ -84,7 +84,7 @@ class NoteUxBindingsTest {
 
     List<String> nameIds = new ArrayList<>();
     bindings.forEach(binding -> nameIds.add(binding.get("nameId").asString()));
-    assertEquals(List.of("Note-Summary", "Note-Illustration"), nameIds);
+    assertEquals(List.of("Note-Summary", "Note-Illustration", "Note-Check"), nameIds);
 
     JsonNode summary = bindings.get(0);
     assertEquals("2-exo-94358", summary.get("version").asString(), "EXO-94358: the summary entry's version, which a changed definition must change to be re-imported");
@@ -118,6 +118,38 @@ class NoteUxBindingsTest {
     assertTrue(illustration.get("enabled").asBoolean());
     assertEquals("[\"*:/platform/users\"]", illustration.get("permissions").toString());
     assertTrue(illustration.path("toolNames").isMissingNode(), "the image agent selects no tool");
+  }
+
+  /**
+   * The check entry (EXO-94371), at the Properties' place, on EVA, which
+   * answers alone: its one tool, {@code get_note}, is the turn's whole list,
+   * which also leaves out every specialist, so the entry reads nothing and
+   * writes nothing. Its prompts get the facts the Properties read from the
+   * screen, each once, under the names {@code NoteAssistant.js} gives them,
+   * so that the assistant never guesses which value is missing.
+   *
+   * @throws Exception when a definition cannot be read
+   */
+  @Test
+  void theCheckEntryIsReadOnlyOnEvaAndGetsTheScreensFacts() throws Exception {
+    JsonNode check = read("/ai-ux-bindings.json").get("bindings").get(2);
+    assertEquals("Note-Check", check.get("nameId").asString());
+    assertEquals("1-exo-94371", check.get("version").asString(), "EXO-94371 ships the check entry");
+    assertEquals("notes", check.get("applicationId").asString());
+    assertEquals("notes-properties", check.get("extensionId").asString());
+    assertEquals("COMPLETION", check.get("agentNameId").asString(), "EVA answers the check alone");
+    assertTrue(check.get("enabled").asBoolean());
+    assertEquals("[\"*:/platform/users\"]", check.get("permissions").toString());
+    assertEquals("[\"get_note\"]", check.get("toolNames").toString(), "an empty list would give EVA every tool and every specialist");
+
+    Properties bundle = load(CHAT_BUNDLE);
+    String texts = bundle.getProperty("AiAgentChat.uxBindings.Note-Check.promptTemplate") + "\n"
+        + bundle.getProperty("AiAgentChat.uxBindings.Note-Check.outputPromptTemplate");
+    String opener = Files.readString(PROPERTIES_OPENER);
+    for (String fact : List.of("note_summary", "featured_image", "missing_required_fields")) {
+      assertEquals(1, count(texts, "{" + fact + "}"), "the check names {" + fact + "} once");
+      assertTrue(opener.contains(fact + ":"), "the Properties give the check its " + fact);
+    }
   }
 
   /**
