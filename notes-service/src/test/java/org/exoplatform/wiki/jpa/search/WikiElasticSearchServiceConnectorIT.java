@@ -232,6 +232,18 @@ public class WikiElasticSearchServiceConnectorIT extends AbstractElasticsearchIT
   }
 
   /**
+   * A hyphen at the end of the text, as the live search sends it while the
+   * word is typed, or at its start, still finds the word's note and only it:
+   * the quoted escaped hyphen then stands beside a bare wildcard or before a
+   * prefix, shapes the engine must parse without matching every note.
+   */
+  @Test
+  void shouldFindAWordTypedWithATrailingOrLeadingHyphen() throws Exception {
+    assertEquals(List.of(HYPHEN_NOTE), search("wi-", null, null));
+    assertEquals(List.of(HYPHEN_NOTE), search("-fi", null, null));
+  }
+
+  /**
    * Runs a search as the viewer and returns the hits' index document ids.
    *
    * @param term the searched text
