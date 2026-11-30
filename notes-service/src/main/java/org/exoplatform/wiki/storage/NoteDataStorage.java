@@ -32,6 +32,7 @@ import java.util.Calendar;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiPredicate;
@@ -665,6 +666,24 @@ public class NoteDataStorage {
     return convertDraftPageEntitiesToDraftPages(draftPageDAO.findDraftPagesByTargetPage(pageId));
   }
 
+  /**
+   * Lists the drafts of a note and of every note below it that is not
+   * deleted: the drafts that edit one of these notes, and the drafts of a new
+   * note created under one of them.
+   *
+   * @param noteId the technical identifier of the note at the top of the tree
+   * @return the drafts, each once; empty when the note does not exist
+   */
+  public List<DraftPage> getDraftsOfNoteTree(String noteId) {
+    PageEntity pageEntity = pageDAO.find(Long.parseLong(noteId));
+    if (pageEntity == null) {
+      return Collections.emptyList();
+    }
+    Map<Long, DraftPageEntity> drafts = new LinkedHashMap<>();
+    collectDraftsOfNoteTree(pageEntity, drafts);
+    return convertDraftPageEntitiesToDraftPages(new ArrayList<>(drafts.values()));
+  }
+
   public DraftPage getDraft(WikiPageParams wikiPageParams) throws WikiException {
     DraftPage latestDraft = null;
 
@@ -1178,6 +1197,14 @@ public class NoteDataStorage {
           checkWikiAllowed(pageToUpdate.getWiki(), wikiCheck);
         }
       }
+    }
+  }
+
+  private void collectDraftsOfNoteTree(PageEntity pageEntity, Map<Long, DraftPageEntity> drafts) {
+    draftPageDAO.findDraftPagesByTargetPage(pageEntity.getId()).forEach(draft -> drafts.putIfAbsent(draft.getId(), draft));
+    draftPageDAO.findDraftPagesByParentPage(pageEntity.getId()).forEach(draft -> drafts.putIfAbsent(draft.getId(), draft));
+    for (PageEntity child : pageDAO.getChildrenPages(pageEntity)) {
+      collectDraftsOfNoteTree(child, drafts);
     }
   }
 

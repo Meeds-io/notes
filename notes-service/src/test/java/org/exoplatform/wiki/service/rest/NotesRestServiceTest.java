@@ -1188,6 +1188,54 @@ public class NotesRestServiceTest extends AbstractKernelTest {
   }
 
   @Test
+  public void testADraftOfADeletedNoteIsAnsweredAsMissingAndCanStillBeDropped() throws Exception {
+    Page parent = new Page("parent");
+    parent.setId("5");
+    Page deleted = new Page("deleted");
+    deleted.setId("12");
+    deleted.setDeleted(true);
+    when(identity.getUserId()).thenReturn("userId");
+    when(noteService.getNoteById("5", identity)).thenReturn(parent);
+    when(noteService.getNoteById("12", identity)).thenReturn(deleted);
+    when(noteService.getNoteById("12")).thenReturn(deleted);
+    // a draft that edits the deleted note, under a live parent
+    DraftPage draftOfTheNote = new DraftPage();
+    draftOfTheNote.setId("30");
+    draftOfTheNote.setParentPageId("5");
+    draftOfTheNote.setTargetPageId("12");
+    when(noteService.getDraftNoteById("30", "userId")).thenReturn(draftOfTheNote);
+    // a draft of a new note under the deleted note
+    DraftPage draftUnderTheNote = new DraftPage();
+    draftUnderTheNote.setId("31");
+    draftUnderTheNote.setParentPageId("12");
+    when(noteService.getDraftNoteById("31", "userId")).thenReturn(draftUnderTheNote);
+
+    assertEquals(Response.Status.NOT_FOUND.getStatusCode(), notesRestService.getDraftNoteById(30L, null).getStatus());
+    assertEquals(Response.Status.NOT_FOUND.getStatusCode(), notesRestService.getDraftNoteById(31L, null).getStatus());
+    verify(noteService, never()).getBreadCrumb(anyString(), anyString(), anyString(), anyString(), any(), anyBoolean());
+
+    // its author can still drop it
+    assertEquals(Response.Status.OK.getStatusCode(), notesRestService.deleteDraftNote("30").getStatus());
+    verify(noteService).removeDraftById("30");
+  }
+
+  @Test
+  public void testANoteDeleteRefusedForLackOfRightsRemovesNoDraft() throws Exception {
+    Page note = new Page("note");
+    note.setId("12");
+    note.setName("note");
+    note.setWikiType("group");
+    note.setWikiOwner("/spaces/team");
+    when(identity.getUserId()).thenReturn("userId");
+    when(noteService.getNoteById("12", identity)).thenReturn(note);
+    when(noteService.deleteNote("group", "/spaces/team", "note", identity)).thenThrow(new IllegalAccessException("no edit right"));
+
+    assertEquals(Response.Status.UNAUTHORIZED.getStatusCode(), notesRestService.deleteNoteById("12").getStatus());
+    verify(noteService, never()).removeDraftOfNote(any(WikiPageParams.class));
+    verify(noteService, never()).removeDraftOfNote(any(WikiPageParams.class), any());
+  }
+
+  @Test
   public void testRestoreAVersionOfADeletedNoteAnswersAsAMissingNote() throws Exception {
     Page note = new Page("note");
     note.setId("12");

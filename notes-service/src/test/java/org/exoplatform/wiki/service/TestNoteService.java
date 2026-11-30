@@ -1009,6 +1009,71 @@ public class TestNoteService extends BaseTest {
     assertNotNull(noteService.getPublishedVersionByPageIdAndLang(Long.valueOf(note.getId()), "en"));
   }
 
+  /**
+   * Deleting a note removes the drafts of the note and of every note below it,
+   * a draft of a new note under one of them included, and leaves the drafts of
+   * the other notes in place.
+   */
+  public void testDeletingANoteRemovesTheDraftsOfItsWholeTree() throws Exception {
+    startSessionAs("root");
+    Wiki portalWiki = getOrCreateWiki(wikiService, PortalConfig.PORTAL_TYPE, PORTAL_NAME);
+    Page parent = noteService.createNote(portalWiki, "Home", new Page("draftTreeParent", "draftTreeParent"), ROOT_IDENTITY);
+    Page child = noteService.createNote(portalWiki, parent.getName(), new Page("draftTreeChild", "draftTreeChild"), ROOT_IDENTITY);
+    Page sibling = noteService.createNote(portalWiki, "Home", new Page("draftTreeSibling", "draftTreeSibling"), ROOT_IDENTITY);
+    DraftPage draftOfParent = createDraftOf(parent);
+    DraftPage draftOfChild = createDraftOf(child);
+    DraftPage draftOfANewNoteUnderTheChild = createDraftOfANewNoteUnder(child);
+    DraftPage draftOfSibling = createDraftOf(sibling);
+
+    assertTrue(noteService.deleteNote(parent.getWikiType(), parent.getWikiOwner(), parent.getName(), ROOT_IDENTITY));
+    restartTransaction();
+
+    assertNull(noteService.getDraftNoteById(draftOfParent.getId()));
+    assertNull(noteService.getDraftNoteById(draftOfChild.getId()));
+    assertNull(noteService.getDraftNoteById(draftOfANewNoteUnderTheChild.getId()));
+    assertNotNull(noteService.getDraftNoteById(draftOfSibling.getId()));
+  }
+
+  /**
+   * The delete by id, which the assistant uses, removes the drafts of the note
+   * and of the notes below it as well.
+   */
+  public void testDeletingANoteByIdRemovesTheDraftsOfItsWholeTree() throws Exception {
+    startSessionAs("root");
+    Wiki portalWiki = getOrCreateWiki(wikiService, PortalConfig.PORTAL_TYPE, PORTAL_NAME);
+    Page parent = noteService.createNote(portalWiki, "Home", new Page("draftTreeByIdParent", "draftTreeByIdParent"), ROOT_IDENTITY);
+    Page child = noteService.createNote(portalWiki, parent.getName(), new Page("draftTreeByIdChild", "draftTreeByIdChild"), ROOT_IDENTITY);
+    DraftPage draftOfParent = createDraftOf(parent);
+    DraftPage draftOfChild = createDraftOf(child);
+
+    noteService.deleteNote(parent.getId());
+    restartTransaction();
+
+    assertNull(noteService.getDraftNoteById(draftOfParent.getId()));
+    assertNull(noteService.getDraftNoteById(draftOfChild.getId()));
+  }
+
+  private DraftPage createDraftOf(Page note) throws Exception {
+    DraftPage draft = new DraftPage();
+    draft.setTitle(note.getTitle() + " draft");
+    draft.setContent("draft content");
+    DraftPage created = noteService.createDraftForExistPage(draft, note, null, new Date().getTime(), "root");
+    assertNotNull(created);
+    return created;
+  }
+
+  private DraftPage createDraftOfANewNoteUnder(Page parent) throws Exception {
+    DraftPage draft = new DraftPage();
+    draft.setTitle("new note draft");
+    draft.setContent("draft content");
+    draft.setParentPageId(parent.getId());
+    draft.setWikiType(parent.getWikiType());
+    draft.setWikiOwner(parent.getWikiOwner());
+    DraftPage created = noteService.createDraftForNewPage(draft, new Date().getTime(), getIdentityId("root"));
+    assertNotNull(created);
+    return created;
+  }
+
   public void testRemoveOrphanDraftPagesByParentPage() throws Exception {
     startSessionAs("root");
     Wiki portalWiki = getOrCreateWiki(wikiService, PortalConfig.GROUP_TYPE, USERS_GROUP);

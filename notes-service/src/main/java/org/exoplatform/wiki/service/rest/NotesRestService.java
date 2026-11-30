@@ -455,7 +455,7 @@ public class NotesRestService implements ResourceContainer {
         return Response.status(Response.Status.BAD_REQUEST).build();
       }
       Page parentPage = noteService.getNoteById(draftNote.getParentPageId(), identity);
-      if (parentPage == null) {
+      if (parentPage == null || parentPage.isDeleted() || isTargetNoteDeleted(draftNote)) {
         return Response.status(Response.Status.NOT_FOUND).build();
       }
       draftNote.setContent(sanitizeAndSubstituteMentions(draftNote.getContent(), lang));
@@ -1049,13 +1049,7 @@ public class NotesRestService implements ResourceContainer {
       if (note == null || note.isDeleted()) {
         return Response.status(Response.Status.BAD_REQUEST).build();
       }
-      String noteName = note.getName();
-      // remove draft note
-      if (!Utils.ANONYM_IDENTITY.equals(identity.getUserId())) {
-        WikiPageParams noteParams = new WikiPageParams(note.getWikiType(), note.getWikiOwner(), noteName);
-        noteService.removeDraftOfNote(noteParams);
-      }
-      noteService.deleteNote(note.getWikiType(), note.getWikiOwner(), noteName, identity);
+      noteService.deleteNote(note.getWikiType(), note.getWikiOwner(), note.getName(), identity);
       return Response.ok().build();
     } catch (IllegalAccessException e) {
       LOG.debug("User does not have delete permissions on the note {}", noteId, e);
@@ -1707,6 +1701,21 @@ public class NotesRestService implements ResourceContainer {
 
   private long featuredImageId(NoteFeaturedImage featuredImage) {
     return featuredImage == null || featuredImage.getId() == null ? 0L : featuredImage.getId();
+  }
+
+  /**
+   * Tells whether the note a draft edits is deleted: the draft of a deleted
+   * note is answered as missing. A draft of a new note edits none.
+   *
+   * @param draftNote the draft
+   * @return true when the draft edits a note that is deleted or gone
+   */
+  private boolean isTargetNoteDeleted(DraftPage draftNote) {
+    if (StringUtils.isBlank(draftNote.getTargetPageId())) {
+      return false;
+    }
+    Page targetNote = noteService.getNoteById(draftNote.getTargetPageId());
+    return targetNote == null || targetNote.isDeleted();
   }
 
   private Response unreadableLangResponse() {

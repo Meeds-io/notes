@@ -415,6 +415,7 @@ public class NoteServiceImpl implements NoteService {
 
   @Override
   public void deleteNote(String noteId) {
+    removeDraftsOfNoteTree(noteId);
     dataStorage.deletePage(noteId);
   }
 
@@ -427,6 +428,10 @@ public class NoteServiceImpl implements NoteService {
       return false;
     }
 
+    Page note = getNoteOfNoteBookByName(wikiType, wikiOwner, noteName);
+    if (note != null) {
+      removeDraftsOfNoteTree(note.getId());
+    }
     dataStorage.deletePage(wikiType, wikiOwner, noteName);
     return true;
   }
@@ -1045,6 +1050,23 @@ public class NoteServiceImpl implements NoteService {
   @Override
   public void removeDraft(String draftName) throws WikiException {
     dataStorage.deleteDraftByName(draftName);
+  }
+
+  /**
+   * Removes the drafts of a note and of every note below it, with their
+   * metadata, before the note is deleted: a deleted note keeps no draft.
+   *
+   * @param noteId the technical identifier of the note to delete
+   */
+  private void removeDraftsOfNoteTree(String noteId) {
+    for (DraftPage draftPage : dataStorage.getDraftsOfNoteTree(noteId)) {
+      try {
+        deleteNoteMetadataProperties(draftPage, draftPage.getLang(), NOTE_METADATA_DRAFT_PAGE_OBJECT_TYPE);
+      } catch (Exception e) {
+        log.error("Error while deleting the properties of the draft {} of the deleted note {}", draftPage.getId(), noteId, e);
+      }
+      dataStorage.deleteDraftById(draftPage.getId());
+    }
   }
 
   /**
