@@ -42,6 +42,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.ResourceBundle;
 
+import javax.ws.rs.core.CacheControl;
 import javax.ws.rs.core.HttpHeaders;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Request;
@@ -52,6 +53,7 @@ import javax.ws.rs.core.UriInfo;
 
 import org.gatein.api.EntityNotFoundException;
 import org.junit.After;
+import org.mockito.ArgumentCaptor;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -94,6 +96,7 @@ import org.exoplatform.wiki.service.WikiService;
 import org.exoplatform.wiki.service.impl.BeanToJsons;
 import org.exoplatform.wiki.service.search.NoteSearchResult;
 import org.exoplatform.wiki.service.search.SearchResult;
+import org.exoplatform.wiki.service.search.WikiSearchData;
 import org.exoplatform.wiki.tree.JsonNodeData;
 import org.exoplatform.wiki.utils.NoteConstants;
 import org.exoplatform.wiki.utils.Utils;
@@ -106,6 +109,8 @@ import io.meeds.notes.rest.model.FeaturedImageEntity;
 import io.meeds.notes.rest.model.NoteReorder;
 import io.meeds.notes.rest.model.PageEntity;
 import io.meeds.notes.rest.model.PagePropertiesEntity;
+import io.meeds.social.search.model.SearchFieldMatch;
+import io.meeds.social.search.model.SearchFieldMatches;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -970,8 +975,58 @@ public class NotesRestServiceTest extends AbstractKernelTest {
                                                                 anyString()))
                   .thenReturn(identityEntity);
 
-    Response response = notesRestService.searchData(uriInfo, "test", 10, "wikiType", "wikiOwner", true, new ArrayList<>(), null, false, null, null);
+    Response response = notesRestService.searchData(uriInfo, "test", 10, "wikiType", "wikiOwner", true, new ArrayList<>(), null, false, null, null, false);
     assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+  }
+
+  /**
+   * A search asking for field matches passes the session's identity as the
+   * viewer, copies the returned line onto its note, and answers
+   * {@code no-store, private}; without it, no viewer is passed, no line is
+   * copied and the response keeps its {@code no-cache, no-store} control.
+   */
+  @Test
+  public void testSearchDataWithFieldMatches() throws Exception {
+    UriInfo uriInfo = mock(UriInfo.class);
+    when(uriInfo.getPath()).thenReturn("uriPath");
+    when(identity.getUserId()).thenReturn("1");
+    SearchFieldMatches line = new SearchFieldMatches("fas fa-list", "Form values",
+                                                     List.of(new SearchFieldMatch("Client", "<mark>acme</mark>")), 0, null);
+    SearchResult searchResult = new SearchResult();
+    searchResult.setTitle("title");
+    searchResult.setCreatedDate(Calendar.getInstance());
+    searchResult.setUpdatedDate(Calendar.getInstance());
+    searchResult.setWikiType("group");
+    searchResult.setWikiOwner("spaces/space1");
+    searchResult.setPageName("note");
+    searchResult.setFieldMatches(line);
+    PageList<SearchResult> pageList = mock(PageList.class);
+    when(pageList.getAll()).thenReturn(List.of(searchResult));
+    ArgumentCaptor<WikiSearchData> searchData = ArgumentCaptor.forClass(WikiSearchData.class);
+    when(noteService.search(searchData.capture())).thenReturn(pageList);
+    Page page = new Page();
+    page.setId("100");
+    page.setUrl("/space/note/100");
+    when(noteService.getNoteOfNoteBookByName("group", "spaces/space1", "note", null, identity)).thenReturn(page);
+
+    Response response = notesRestService.searchData(uriInfo, "acme", 10, null, null, false, null, null, false, null, null, true);
+    assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+    assertTrue(searchData.getValue().isFieldMatches());
+    assertSame(identity, searchData.getValue().getViewer());
+    BeanToJsons<NoteSearchResult> entity = (BeanToJsons<NoteSearchResult>) response.getEntity();
+    assertSame(line, entity.getJsonList().get(0).getFieldMatches());
+    CacheControl cacheControl = (CacheControl) response.getMetadata().getFirst(HttpHeaders.CACHE_CONTROL);
+    assertTrue(cacheControl.isNoStore());
+    assertTrue(cacheControl.isPrivate());
+
+    response = notesRestService.searchData(uriInfo, "acme", 10, null, null, false, null, null, false, null, null, false);
+    assertFalse(searchData.getValue().isFieldMatches());
+    assertNull(searchData.getValue().getViewer());
+    entity = (BeanToJsons<NoteSearchResult>) response.getEntity();
+    assertNull(entity.getJsonList().get(0).getFieldMatches());
+    cacheControl = (CacheControl) response.getMetadata().getFirst(HttpHeaders.CACHE_CONTROL);
+    assertTrue(cacheControl.isNoStore());
+    assertFalse(cacheControl.isPrivate());
   }
 
   @Test
@@ -1038,7 +1093,8 @@ public class NotesRestServiceTest extends AbstractKernelTest {
                                                     null,
                                                     true,
                                                     null,
-                                                    null);
+                                                    null,
+                                                    false);
     assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
     BeanToJsons<NoteSearchResult> entity = (BeanToJsons<NoteSearchResult>) response.getEntity();
     assertEquals(2, entity.getJsonList().size());

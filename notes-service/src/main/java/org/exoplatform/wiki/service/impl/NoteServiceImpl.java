@@ -52,6 +52,7 @@ import org.exoplatform.commons.file.model.FileItem;
 import org.exoplatform.commons.file.services.FileService;
 import org.exoplatform.commons.file.services.FileStorageException;
 import org.exoplatform.commons.utils.ObjectPageList;
+import org.exoplatform.container.ExoContainerContext;
 import org.exoplatform.commons.utils.PageList;
 import org.exoplatform.portal.config.UserACL;
 import org.exoplatform.portal.config.model.PortalConfig;
@@ -110,12 +111,21 @@ import io.meeds.notes.plugin.NoteContentLinkPlugin;
 import io.meeds.notes.service.NotePageViewService;
 import io.meeds.social.cms.model.CMSSetting;
 import io.meeds.social.cms.service.CMSService;
+import io.meeds.social.search.model.SearchMatchRequest;
+import io.meeds.social.search.model.SearchMatches;
+import io.meeds.social.search.service.SearchMatchService;
 import io.meeds.social.html.model.HtmlProcessorContext;
 import io.meeds.social.html.utils.HtmlUtils;
 
 import lombok.SneakyThrows;
 
 public class NoteServiceImpl implements NoteService {
+
+  /**
+   * The unified-search content type of the notes section, which the notes
+   * search contributors declare.
+   */
+  public static final String                              NOTES_SEARCH_CONTENT_TYPE              = "notes";
 
   private static final String                             DRAFT_PAGE_ID_PROP_NAME                = "draftPageId";
 
@@ -198,6 +208,9 @@ public class NoteServiceImpl implements NoteService {
   private final SpaceService                              spaceService;
 
   private final CMSService                                cmsService;
+
+  /** The service merging the search contributors, looked up when a search runs. */
+  private SearchMatchService                              searchMatchService;
 
   private final ListenerService                           listenerService;
 
@@ -1535,7 +1548,9 @@ public class NoteServiceImpl implements NoteService {
   @Override
   public PageList<SearchResult> search(WikiSearchData data) throws WikiException {
     try {
+      SearchMatches searchMatches = collectFieldMatches(data, getSearchMatchService());
       PageList<SearchResult> result = dataStorage.search(data);
+      attachFieldMatches(result.getAll(), searchMatches);
 
       if ((data.getTitle() != null) && (data.getWikiType() != null)
           && (data.getWikiOwner() != null)
@@ -1566,6 +1581,82 @@ public class NoteServiceImpl implements NoteService {
       log.error("Cannot search on wiki " + data.getWikiType() + ":" + data.getWikiOwner() + " - Cause : " + e.getMessage(), e);
     }
     return new ObjectPageList<>(new ArrayList<SearchResult>(), 0);
+  }
+
+  /**
+   * Asks the notes search contributors, once, for the notes matching the
+   * keyword in their own data, and adds the ids they found to the search
+   * data, so that the query returns those of them the viewer may read. Nothing
+   * is asked when the search does not ask for field matches, has no keyword,
+   * filters the notes tree, or has no viewer.
+   *
+   * The contributors are asked for the page's end ({@code offset + limit}),
+   * capped at {@link SearchMatchService#MAX_CONTRIBUTED}, the most ids the
+   * service keeps, and at least 1: a client-chosen offset or limit, or the
+   * unbounded default limit, never sizes a contributor's search. The
+   * contributed set therefore depends on the page asked, so offset paging is
+   * not stable with form-value matches: a caller grows the limit instead.
+   *
+   * @param data the search data, given the contributed ids
+   * @param searchMatchService the service merging the contributors, may be null
+   * @return what the contributors found, {@link SearchMatches#EMPTY} when
+   *         nothing was asked or found
+   */
+  static SearchMatches collectFieldMatches(WikiSearchData data, SearchMatchService searchMatchService) {
+    if (searchMatchService == null || data == null || !data.isFieldMatches() || data.isNotesTreeFilter()
+        || StringUtils.isBlank(data.getKeyword()) || data.getViewer() == null) {
+      return SearchMatches.EMPTY;
+    }
+    List<Long> spaceIds = data.getSpaceIds() == null ? List.of()
+                                                      : data.getSpaceIds()
+                                                            .stream()
+                                                            .filter(StringUtils::isNumeric)
+                                                            .map(Long::parseLong)
+                                                            .toList();
+    long pageEnd = data.getOffset() + data.getLimit();
+    SearchMatchRequest request = new SearchMatchRequest(data.getViewer(),
+                                                        data.getKeyword().trim(),
+                                                        spaceIds,
+                                                        (int) Math.min(Math.max(pageEnd, 1),
+                                                                       SearchMatchService.MAX_CONTRIBUTED),
+                                                        data.getLocale() == null ? Locale.ENGLISH : data.getLocale());
+    SearchMatches searchMatches = searchMatchService.collect(NOTES_SEARCH_CONTENT_TYPE, request, List.of());
+    if (searchMatches == null || searchMatches.ids() == null || searchMatches.ids().isEmpty()) {
+      return SearchMatches.EMPTY;
+    }
+    data.setContributedIds(searchMatches.ids());
+    return searchMatches;
+  }
+
+  /**
+   * Attaches to each returned note what matched in a contributor's data, when
+   * its index document is the one a contributed id names: a translation found
+   * by its text gets nothing, and a note the query did not return gets
+   * nothing.
+   *
+   * @param results the returned notes
+   * @param searchMatches what the contributors found
+   */
+  static void attachFieldMatches(List<SearchResult> results, SearchMatches searchMatches) {
+    if (results == null || searchMatches == null || searchMatches.matches() == null || searchMatches.matches().isEmpty()) {
+      return;
+    }
+    results.stream()
+           .filter(result -> result != null && result.getDocumentId() != null)
+           .forEach(result -> result.setFieldMatches(searchMatches.matches().get(result.getDocumentId())));
+  }
+
+  /**
+   * The service merging the search contributors, looked up when a search runs,
+   * or null when it is not deployed.
+   *
+   * @return the service, or null
+   */
+  private SearchMatchService getSearchMatchService() {
+    if (searchMatchService == null) {
+      searchMatchService = ExoContainerContext.getService(SearchMatchService.class);
+    }
+    return searchMatchService;
   }
 
   /**

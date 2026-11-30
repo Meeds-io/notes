@@ -20,6 +20,7 @@ package org.exoplatform.wiki.jpa.search;
 
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -57,6 +58,8 @@ import org.exoplatform.wiki.utils.Utils;
 
 import io.meeds.social.search.SpaceSearchConnector;
 
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -238,6 +241,177 @@ public class WikiElasticSearchServiceConnectorTest extends AbstractKernelTest {
     String statement = sentStatement("pricing", data);
     JsonNode json = JsonMapper.builder().build().readTree(statement);
     assertTrue(json.path("sort").path(0).has("_score"));
+  }
+
+  /**
+   * The request is filled in one pass and every client value is written as a
+   * JSON string value: a term holding a quote, another placeholder's name and
+   * a trailing backslash, a tag holding a quote and a placeholder's name, and
+   * a sort direction holding a quote. A strict parser, refusing duplicate keys
+   * and trailing tokens, reads every value back verbatim and the page size
+   * unchanged. Its mutant is the chained {@code String#replace} fill, which
+   * rewrites the typed {@code @limit@}.
+   */
+  @Test
+  public void shouldWriteEveryClientValueAsJsonInOnePass() throws Exception {
+    String term = "acme \"x @limit@ y\\";
+    WikiSearchData data = new WikiSearchData(term, "__system");
+    data.setLimit(5);
+    data.setTagNames(List.of("t\"ag @offset@"));
+    data.setSortField("date");
+    data.setSortDirection("desc\"},\"x\":{\"");
+    JsonNode json = strictJson(sentStatement(term, data));
+    assertEquals("5", json.path("size").asString());
+    assertEquals("0", json.path("from").asString());
+    assertEquals("acme* \"x* @limit@* y\\*",
+                 json.path("query").path("bool").path("must").path("query_string").path("query").asString());
+    assertEquals("t\"ag @offset@",
+                 json.path("query")
+                     .path("bool")
+                     .path("should")
+                     .path(0)
+                     .path("term")
+                     .path("metadatas.tags.metadataName.keyword")
+                     .path("value")
+                     .asString());
+    assertEquals("desc", json.path("sort").path(0).path("lastUpdatedDate").path("order").asString());
+  }
+
+  /**
+   * The searched text as {@code SearchData} escapes it for query_string
+   * ({@code acme-corp "x (y \} becomes {@code acme\-corp \"x \(y \\}) is
+   * escaped for JSON once: each escaped hyphen is quoted so that query_string
+   * splits the word, the other escapes are kept, and a strict parser reads the
+   * query_string text back. A typed {@code "} just before a hyphen does not
+   * turn the hyphen rewrite off.
+   */
+  @Test
+  public void shouldEscapeTheQueryStringTextForJsonOnce() throws Exception {
+    String escapedTerm = "acme\\-corp \\\"x \\(y \\\\";
+    WikiSearchData data = new WikiSearchData(escapedTerm, "__system");
+    data.setLimit(5);
+    JsonNode json = strictJson(sentStatement(escapedTerm, data));
+    assertEquals("acme\"\\-\"corp* \\\"x* \\(y* \\\\*",
+                 json.path("query").path("bool").path("must").path("query_string").path("query").asString());
+
+    reset(elasticSearchingClient);
+    String quoteBeforeHyphen = "a\\\"\\-b";
+    json = strictJson(sentStatement(quoteBeforeHyphen, new WikiSearchData(quoteBeforeHyphen, "__system")));
+    assertEquals("a\\\"\"\\-\"b*",
+                 json.path("query").path("bool").path("must").path("query_string").path("query").asString());
+  }
+
+  /**
+   * With the notes tree filter, each word of the term is a title wildcard
+   * written as a JSON string value, in the same one-pass fill, and the
+   * contributed ids are never added.
+   */
+  @Test
+  public void shouldWriteTheTreeFilterTermAsJsonWithoutContributedIds() throws Exception {
+    String term = "acme \"x @limit@ y\\";
+    WikiSearchData data = new WikiSearchData(term, "__system");
+    data.setLimit(5);
+    data.setNotesTreeFilter(true);
+    data.setTagNames(List.of("t\"ag"));
+    data.setSortField("date");
+    data.setSortDirection("asc");
+    data.setContributedIds(List.of("12"));
+    String statement = sentStatement(term, data);
+    JsonNode json = strictJson(statement);
+    assertEquals("5", json.path("size").asString());
+    JsonNode must = json.path("query").path("bool").path("must");
+    assertEquals(4, must.size());
+    assertEquals("*acme*", must.path(0).path("wildcard").path("title").asString());
+    assertEquals("*\"x*", must.path(1).path("wildcard").path("title").asString());
+    assertEquals("*@limit@*", must.path(2).path("wildcard").path("title").asString());
+    assertEquals("*y\\*", must.path(3).path("wildcard").path("title").asString());
+    assertEquals("asc", json.path("sort").path(0).path("lastUpdatedDate").path("order").asString());
+    assertFalse(statement.contains("\"ids\""));
+  }
+
+  /**
+   * The contributed ids join the searched text inside the term clause, under
+   * {@code must}, at least one of the two matching, each id written as a JSON
+   * string; the outer {@code should} keeps the tags only, so a contributed
+   * note must still carry a selected tag.
+   */
+  @Test
+  public void shouldNestTheContributedIdsInTheTermClause() throws Exception {
+    WikiSearchData data = new WikiSearchData("acme", "__system");
+    data.setLimit(5);
+    data.setTagNames(List.of("tag"));
+    data.setContributedIds(List.of("12", "1\"3"));
+    JsonNode json = strictJson(sentStatement("acme", data));
+    JsonNode bool = json.path("query").path("bool");
+    JsonNode termClause = bool.path("must").path("bool");
+    assertEquals(1, termClause.path("minimum_should_match").asInt());
+    assertEquals("acme*", termClause.path("should").path(0).path("query_string").path("query").asString());
+    JsonNode ids = termClause.path("should").path(1).path("ids");
+    assertEquals(2, ids.path("values").size());
+    assertEquals("12", ids.path("values").path(0).asString());
+    assertEquals("1\"3", ids.path("values").path(1).asString());
+    assertEquals(1.0d, ids.path("boost").asDouble(), 0d);
+    assertEquals(1, bool.path("should").size());
+    assertTrue(bool.path("should").path(0).has("term"));
+    assertEquals(1, bool.path("minimum_should_match").asInt());
+    assertTrue(bool.path("filter").isArray());
+  }
+
+  /**
+   * With no contributed id the term clause is the searched text's alone, as
+   * before.
+   */
+  @Test
+  public void shouldKeepTheTermClauseWithoutContributedIds() throws Exception {
+    WikiSearchData data = new WikiSearchData("acme", "__system");
+    data.setContributedIds(List.of());
+    String statement = sentStatement("acme", data);
+    JsonNode json = strictJson(statement);
+    assertEquals("acme*", json.path("query").path("bool").path("must").path("query_string").path("query").asString());
+    assertFalse(statement.contains("\"ids\""));
+  }
+
+  /**
+   * The sort direction is read against its whitelist, whatever its case, and
+   * any other value, a missing one included, sorts by the latest first.
+   */
+  @Test
+  public void shouldReadTheSortDirectionAgainstItsWhitelist() {
+    assertEquals("asc", WikiElasticSearchServiceConnector.toSortDirection("asc"));
+    assertEquals("asc", WikiElasticSearchServiceConnector.toSortDirection("ASC"));
+    assertEquals("desc", WikiElasticSearchServiceConnector.toSortDirection("desc"));
+    assertEquals("desc", WikiElasticSearchServiceConnector.toSortDirection(null));
+    assertEquals("desc", WikiElasticSearchServiceConnector.toSortDirection("asc\"}"));
+  }
+
+  /**
+   * The contributed notes' boost is a number from 0.1 to 10; an unset,
+   * non-numeric or out-of-range value gives the default.
+   */
+  @Test
+  public void shouldReadTheContributedBoost() {
+    assertEquals(1.0d, WikiElasticSearchServiceConnector.parseContributedBoost(null), 0d);
+    assertEquals(2.5d, WikiElasticSearchServiceConnector.parseContributedBoost(" 2.5 "), 0d);
+    assertEquals(0.1d, WikiElasticSearchServiceConnector.parseContributedBoost("0.1"), 0d);
+    assertEquals(10d, WikiElasticSearchServiceConnector.parseContributedBoost("10"), 0d);
+    assertEquals(1.0d, WikiElasticSearchServiceConnector.parseContributedBoost("0.05"), 0d);
+    assertEquals(1.0d, WikiElasticSearchServiceConnector.parseContributedBoost("11"), 0d);
+    assertEquals(1.0d, WikiElasticSearchServiceConnector.parseContributedBoost("high"), 0d);
+  }
+
+  /**
+   * Parses a request as strictly as the engine: a duplicate key or a trailing
+   * token is refused.
+   *
+   * @param statement the request
+   * @return its tree
+   */
+  private JsonNode strictJson(String statement) {
+    return JsonMapper.builder()
+                     .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                     .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                     .build()
+                     .readTree(statement);
   }
 
 }
