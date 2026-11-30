@@ -20,20 +20,52 @@ package org.exoplatform.wiki.service.search;
 
 public class WikiSearchData extends SearchData {
 
+  /**
+   * Builds the search data of a page.
+   *
+   * @param title the searched title
+   * @param content the searched content
+   * @param wikiType the notebook type
+   * @param wikiOwner the notebook owner
+   * @param pageId the page id
+   */
   public WikiSearchData(String title, String content, String wikiType, String wikiOwner, String pageId) {
     super(title, content, wikiType, wikiOwner, pageId,null);
   }
 
+  /**
+   * Builds the search data of a page, with no searched text.
+   *
+   * @param wikiType the notebook type
+   * @param wikiOwner the notebook owner
+   * @param pageId the page id
+   */
   public WikiSearchData(String wikiType, String wikiOwner, String pageId) {
     this(null, null, wikiType, wikiOwner, pageId);
   }
 
+  /**
+   * Builds the search data of a notebook.
+   *
+   * @param title the searched title
+   * @param content the searched content
+   * @param wikiType the notebook type
+   * @param wikiOwner the notebook owner
+   */
   public WikiSearchData(String title, String content, String wikiType, String wikiOwner) {
     this(title, content, wikiType, wikiOwner, null);
   }
 
+  /**
+   * Builds the search data of a keyword search by a user, keeping the keyword
+   * as typed for the search contributors.
+   *
+   * @param content the keyword
+   * @param userId the user who searches
+   */
   public WikiSearchData(String content, String userId) {
     super(content, content, null, null,null, userId);
+    setKeyword(content);
   }
 
 }
