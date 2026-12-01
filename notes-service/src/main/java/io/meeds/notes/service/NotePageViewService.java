@@ -142,6 +142,19 @@ public class NotePageViewService {
     return isHideAllowed(name) && getHiddenApplicationService().isHidden(CMS_CONTENT_TYPE, name, username);
   }
 
+  /**
+   * @param name block setting name
+   * @param currentUserAclIdentity user reading the block
+   * @return true when the block allows hiding, the user may edit it and at
+   *         least one user hid it
+   */
+  public boolean isHiddenByUsers(String name, Identity currentUserAclIdentity) {
+    return currentUserAclIdentity != null
+           && isHideAllowed(name)
+           && cmsService.hasEditPermission(currentUserAclIdentity, CMS_CONTENT_TYPE, name)
+           && getHiddenApplicationService().isHiddenByUsers(CMS_CONTENT_TYPE, name);
+  }
+
   public Page getNotePage(String name, String lang, Identity currentUserAclIdentity) throws IllegalAccessException {
     CMSSetting setting = cmsService.getSetting(CMS_CONTENT_TYPE, name);
     if (setting == null) {
@@ -245,8 +258,33 @@ public class NotePageViewService {
                            String content,
                            String lang,
                            Identity currentUserAclIdentity) throws IllegalAccessException, ObjectNotFoundException {
+    return saveNotePage(name, content, lang, false, currentUserAclIdentity);
+  }
+
+  /**
+   * Saves the content of the block, then, when asked and while the block
+   * allows hiding, shows it again to every user who hid it
+   *
+   * @param name block setting name
+   * @param content the content to save
+   * @param lang the content language
+   * @param showAgain whether to show the block again to every user who hid it
+   * @param currentUserAclIdentity user saving the block
+   * @return the saved note
+   * @throws IllegalAccessException when the user can't edit the block
+   * @throws ObjectNotFoundException when the block doesn't exist
+   */
+  public Page saveNotePage(String name,
+                           String content,
+                           String lang,
+                           boolean showAgain,
+                           Identity currentUserAclIdentity) throws IllegalAccessException, ObjectNotFoundException {
     requireEditableSetting(name, currentUserAclIdentity);
-    return persistNotePage(name, content, lang, currentUserAclIdentity);
+    Page page = persistNotePage(name, content, lang, currentUserAclIdentity);
+    if (showAgain && isHideAllowed(name)) {
+      getHiddenApplicationService().clearHiddenChoices(CMS_CONTENT_TYPE, name);
+    }
+    return page;
   }
 
   /**
