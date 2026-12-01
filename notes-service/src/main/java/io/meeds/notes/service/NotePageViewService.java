@@ -280,11 +280,12 @@ public class NotePageViewService {
                            boolean showAgain,
                            Identity currentUserAclIdentity) throws IllegalAccessException, ObjectNotFoundException {
     requireEditableSetting(name, currentUserAclIdentity);
-    Page page = persistNotePage(name, content, lang, currentUserAclIdentity);
     if (showAgain && isHideAllowed(name)) {
+      // Before the content, as when turning the option off: a failure leaves
+      // it unsaved, and saving again with the same choice completes both
       getHiddenApplicationService().clearHiddenChoices(CMS_CONTENT_TYPE, name);
     }
-    return page;
+    return persistNotePage(name, content, lang, currentUserAclIdentity);
   }
 
   /**
