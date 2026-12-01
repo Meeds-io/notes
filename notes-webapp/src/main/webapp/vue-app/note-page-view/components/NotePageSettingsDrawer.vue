@@ -84,6 +84,7 @@ export default {
         .then(() => {
           // Turned off, the option shows the block again to every user
           this.$root.hidden = allowHide && this.$root.hidden;
+          this.$root.hiddenByUsers = allowHide && this.$root.hiddenByUsers;
           this.$root.allowHide = allowHide;
           this.close();
         })

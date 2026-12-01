@@ -152,9 +152,12 @@ public class NotePageViewRest implements ResourceContainer {
                                String content,
                                @Parameter(description = "User language", required = false)
                                @FormParam("lang")
-                               String lang) {
+                               String lang,
+                               @Parameter(description = "Whether to show the block again to every user who hid it", required = false)
+                               @FormParam("showAgain")
+                               boolean showAgain) {
     try {
-      notePageViewService.saveNotePage(name, content, lang, RestUtils.getCurrentUserAclIdentity());
+      notePageViewService.saveNotePage(name, content, lang, showAgain, RestUtils.getCurrentUserAclIdentity());
       return Response.noContent().build();
     } catch (IllegalAccessException e) {
       LOG.debug("Error saving note page content '{}' by user '{}'", name, RestUtils.getCurrentUser(), e);
