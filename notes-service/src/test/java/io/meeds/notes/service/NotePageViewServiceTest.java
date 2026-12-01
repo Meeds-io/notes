@@ -21,6 +21,7 @@ package io.meeds.notes.service;
 import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -469,6 +470,13 @@ public class NotePageViewServiceTest extends BaseTest { // NOSONAR
     assertTrue(service.isHiddenByUsers(pageNoteName, administrator));
     assertFalse("Only an editor is told that users hid it", service.isHiddenByUsers(pageNoteName, registerInternalUser("notEditor")));
     assertFalse(service.isHiddenByUsers(pageNoteName, null));
+
+    doThrow(new IllegalStateException("clear failed")).when(hiddenApplicationService)
+                                                       .clearHiddenChoices(NotePageViewService.CMS_CONTENT_TYPE, pageNoteName);
+    assertThrows(IllegalStateException.class, () -> service.saveNotePage(pageNoteName, "content 5", null, true, administrator));
+    assertEquals("A failed clear leaves the content unsaved, so that saving again completes both",
+                 "content 4",
+                 service.getNotePage(pageNoteName, null, administrator).getContent());
   }
 
   public void testGetNotePageWithAnonim() throws IllegalAccessException, ObjectAlreadyExistsException, ObjectNotFoundException {
