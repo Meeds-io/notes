@@ -32,7 +32,7 @@ if (extensionRegistry) {
 const lang = eXo.env.portal.language;
 const url = `/notes/i18n/locale.portlet.NotePageView?lang=${lang}`;
 
-export function init(appId, name, canEdit, allowHide, hidden) {
+export function init(appId, name, canEdit, allowHide, hidden, hiddenByUsers) {
   exoi18n.loadLanguageAsync(lang, url)
     .then(i18n => {
       Vue.createApp({
@@ -41,6 +41,7 @@ export function init(appId, name, canEdit, allowHide, hidden) {
           canEdit,
           allowHide: !!allowHide,
           hidden: !!hidden,
+          hiddenByUsers: !!hiddenByUsers,
           page: null,
           language: lang,
           defaultLanguage: 'en',
@@ -66,6 +67,18 @@ export function init(appId, name, canEdit, allowHide, hidden) {
           this.$on('notes-refresh', this.init);
         },
         methods: {
+          /**
+           * @param {object} dialog the show-hidden-application-dialog of the editor saving
+           * @returns {Promise<boolean>} whether to show the block again to the users who
+           *          hid it, null when the editor cancels the save
+           */
+          async askShowAgain(dialog) {
+            if (!this.canEdit || !this.allowHide || !this.hiddenByUsers) {
+              return false;
+            }
+            const answer = await dialog.open();
+            return answer === 'cancel' ? null : answer === 'yes';
+          },
           init() {
             this.loading = true;
             return this.$notePageViewService.getNotePage(this.name, this.language)
