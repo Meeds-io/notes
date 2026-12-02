@@ -89,6 +89,7 @@ public class PersonalNoteContentLinkPluginTest {
     assertNull(plugin.getContentTitle(NOTE_ID, null));
 
     assertNull(plugin.getContentTitle("x12", null));
+    assertNull(plugin.getContentTitle("99999999999999999999", Locale.FRENCH));
   }
 
   private Page note(String wikiType, String title) {

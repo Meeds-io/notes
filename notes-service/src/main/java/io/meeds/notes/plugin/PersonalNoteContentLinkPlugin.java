@@ -42,8 +42,9 @@ import jakarta.annotation.PostConstruct;
  * {@value PersonalNoteAclPlugin#OBJECT_TYPE} (EXO-94916), which the assistant
  * shows on the source its author selected. The type is hidden from the
  * editor's insert menu and its search finds nothing: a personal note is never
- * offered as a link in other content. The title is given out by the content
- * link service only once {@link PersonalNoteAclPlugin} let the caller view the
+ * offered as a link in other content. Read for a user, through
+ * {@code ContentLinkService#getLink(identifier, username)}, the title is
+ * given out only once {@link PersonalNoteAclPlugin} let that user view the
  * note, that is to its owner.
  */
 @Component
@@ -106,7 +107,7 @@ public class PersonalNoteContentLinkPlugin implements ContentLinkPlugin {
    */
   @Override
   public String getContentTitle(String objectId, Locale locale) {
-    if (!StringUtils.isNumeric(objectId)) {
+    if (!PersonalNoteAclPlugin.isNoteId(objectId)) {
       return null;
     }
     Page note = PersonalNoteAclPlugin.getPersonalNote(noteService, objectId);

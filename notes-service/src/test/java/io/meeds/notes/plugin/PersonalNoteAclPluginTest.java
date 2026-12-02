@@ -136,11 +136,14 @@ public class PersonalNoteAclPluginTest {
   }
 
   /**
-   * An id that is not a number names no note and reads nothing.
+   * An id that is not a number, or one beyond a {@code long}, names no note
+   * and reads nothing. Mutant: the range check removed (the read then fails
+   * on the id instead of answering as for an absent note).
    */
   @Test
   public void testAnIdOfAnotherShapeIsRefusedUnread() throws Exception {
     assertFalse(plugin.hasPermission("12 OR 1=1", AclPlugin.VIEW_PERMISSION_TYPE, OWNER_IDENTITY));
+    assertFalse(plugin.hasPermission("99999999999999999999", AclPlugin.VIEW_PERMISSION_TYPE, OWNER_IDENTITY));
     assertFalse(plugin.hasPermission(null, AclPlugin.VIEW_PERMISSION_TYPE, OWNER_IDENTITY));
     verify(noteService, never()).getNoteById(anyString());
   }

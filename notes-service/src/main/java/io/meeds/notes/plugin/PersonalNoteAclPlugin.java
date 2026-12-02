@@ -85,7 +85,7 @@ public class PersonalNoteAclPlugin implements AclPlugin {
     if (!VIEW_PERMISSION_TYPE.equals(permissionType)
         || identity == null
         || StringUtils.isBlank(identity.getUserId())
-        || !StringUtils.isNumeric(objectId)) {
+        || !isNoteId(objectId)) {
       return false;
     }
     Page note = getPersonalNote(noteService, objectId);
@@ -93,8 +93,26 @@ public class PersonalNoteAclPlugin implements AclPlugin {
   }
 
   /**
+   * @param objectId an object id, as the client sent it
+   * @return whether it is a note id: digits only, within a {@code long}, so
+   *         that an id of any other shape is refused unread, as an absent
+   *         note, rather than failing deeper in the read
+   */
+  static boolean isNoteId(String objectId) {
+    if (!StringUtils.isNumeric(objectId)) {
+      return false;
+    }
+    try {
+      Long.parseLong(objectId);
+      return true;
+    } catch (NumberFormatException e) {
+      return false;
+    }
+  }
+
+  /**
    * @param noteService the note service
-   * @param noteId a note id, digits only
+   * @param noteId a note id, as {@link #isNoteId(String)} accepts
    * @return the published note of a personal notebook with that id; null when
    *         it does not exist, is a draft or deleted, or belongs to any other
    *         notebook
