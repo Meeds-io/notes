@@ -197,6 +197,59 @@ public class TestNoteService extends BaseTest {
     assertNull(noteService.getNoteOfNoteBookByName(PortalConfig.USER_TYPE, "unknown", "Home"));
   }
 
+  /**
+   * A note of a personal notebook is read by the notebook's owner only:
+   * another user and a platform administrator are refused, by the notes'
+   * own read ({@code get_note} reads through it) and by the
+   * {@code personalNote} ACL plugin the assistant checks a selected source
+   * with (EXO-94916). A note of any other notebook is never a
+   * {@code personalNote}. Mutants: the owner comparison of the
+   * {@code user} branch of {@code canViewNote} or of the plugin replaced by
+   * an administrator's membership, the plugin's notebook-type check
+   * removed.
+   */
+  public void testPersonalNoteIsReadByItsOwnerOnly() throws Exception {
+    IdentityRegistry identityRegistry = getContainer().getComponentInstanceOfType(IdentityRegistry.class);
+    Identity owner = new Identity("personalowner", Arrays.asList(new MembershipEntry(USERS_GROUP, "member")));
+    Identity otherUser = new Identity("personalother", Arrays.asList(new MembershipEntry(USERS_GROUP, "member")));
+    Identity administrator = new Identity("personaladmin",
+                                          Arrays.asList(new MembershipEntry(USERS_GROUP, "*"),
+                                                        new MembershipEntry("/platform/administrators", "*")));
+    identityRegistry.register(owner);
+    identityRegistry.register(otherUser);
+    identityRegistry.register(administrator);
+
+    Wiki personalWiki = getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, owner.getUserId());
+    Page personalNote = noteService.createNote(personalWiki,
+                                               "Home",
+                                               new Page("testPersonalNoteIsReadByItsOwnerOnly", "Personal"),
+                                               owner);
+    Wiki groupWiki = getOrCreateWiki(wikiService, PortalConfig.GROUP_TYPE, USERS_GROUP);
+    Page groupNote = noteService.createNote(groupWiki,
+                                            "Home",
+                                            new Page("testPersonalNoteIsReadByItsOwnerOnly-group", "Group"),
+                                            ROOT_IDENTITY);
+
+    assertTrue(noteService.canViewNote(personalNote, owner.getUserId()));
+    assertFalse(noteService.canViewNote(personalNote, otherUser.getUserId()));
+    assertFalse(noteService.canViewNote(personalNote, administrator.getUserId()));
+    assertNotNull(noteService.getNoteById(personalNote.getId(), owner));
+    assertThrows(IllegalAccessException.class, () -> noteService.getNoteById(personalNote.getId(), otherUser));
+    assertThrows(IllegalAccessException.class, () -> noteService.getNoteById(personalNote.getId(), administrator));
+
+    io.meeds.notes.plugin.PersonalNoteAclPlugin aclPlugin = new io.meeds.notes.plugin.PersonalNoteAclPlugin();
+    Field noteServiceField = io.meeds.notes.plugin.PersonalNoteAclPlugin.class.getDeclaredField("noteService");
+    noteServiceField.setAccessible(true); // NOSONAR the plugin's field is injected by Spring
+    noteServiceField.set(aclPlugin, noteService);
+
+    assertTrue(aclPlugin.hasPermission(personalNote.getId(), "VIEW", owner));
+    assertFalse(aclPlugin.hasPermission(personalNote.getId(), "VIEW", otherUser));
+    assertFalse(aclPlugin.hasPermission(personalNote.getId(), "VIEW", administrator));
+    assertFalse(aclPlugin.hasPermission(personalNote.getId(), "EDIT", owner));
+    assertFalse(aclPlugin.hasPermission(groupNote.getId(), "VIEW", owner));
+    assertFalse(aclPlugin.hasPermission(groupNote.getId(), "VIEW", administrator));
+  }
+
   public void testCreatePageAndSubNote() throws WikiException, IllegalAccessException {
     Wiki wiki = new Wiki(PortalConfig.PORTAL_TYPE, PORTAL_NAME);
     Identity root = ROOT_IDENTITY;

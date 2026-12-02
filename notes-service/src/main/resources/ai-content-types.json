@@ -1,0 +1,10 @@
+{
+  "contentTypes": [
+    {
+      "contentType": "personalNote",
+      "toolName": "get_note",
+      "idParameter": "note_id",
+      "label": "personal note"
+    }
+  ]
+}
