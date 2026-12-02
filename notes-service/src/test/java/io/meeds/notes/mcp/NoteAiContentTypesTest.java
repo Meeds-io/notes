@@ -24,10 +24,18 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.InputStream;
+import java.util.HashSet;
+import java.util.Set;
 
 import org.junit.Test;
+import org.springframework.beans.factory.config.BeanDefinition;
+import org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider;
+import org.springframework.core.type.filter.AssignableTypeFilter;
 
 import io.meeds.notes.plugin.PersonalNoteAclPlugin;
+import io.meeds.portal.permlink.plugin.PermanentLinkPlugin;
+import io.meeds.portal.plugin.AclPlugin;
+import io.meeds.social.cms.plugin.ContentLinkPlugin;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -73,6 +81,43 @@ public class NoteAiContentTypesTest {
     assertEquals("noteId", NoteMcpTool.class.getMethod("getNote", long.class, String.class, Long.class, Integer.class, Long.class)
                                             .getParameters()[0]
                                             .getName());
+  }
+
+  /**
+   * Every content type notes declares as read by a tool has the three
+   * plugins the platform needs to resolve it as a source: an ACL plugin, a
+   * content link plugin, and a permanent link plugin, through which social's
+   * content links compute every link's address. A type missing one resolves
+   * to no source on a running server, for its owner too, while every unit
+   * test of the other two passes. Mutant: one of the three plugins deleted.
+   */
+  @Test
+  public void testEveryDeclaredTypeHasItsAclContentLinkAndPermanentLinkPlugins() throws Exception {
+    Set<String> aclTypes = new HashSet<>();
+    Set<String> contentLinkTypes = new HashSet<>();
+    Set<String> permanentLinkTypes = new HashSet<>();
+    ClassPathScanningCandidateComponentProvider scanner = new ClassPathScanningCandidateComponentProvider(true);
+    scanner.addIncludeFilter(new AssignableTypeFilter(AclPlugin.class));
+    scanner.addIncludeFilter(new AssignableTypeFilter(ContentLinkPlugin.class));
+    scanner.addIncludeFilter(new AssignableTypeFilter(PermanentLinkPlugin.class));
+    for (BeanDefinition definition : scanner.findCandidateComponents("io.meeds.notes")) {
+      Object plugin = Class.forName(definition.getBeanClassName()).getDeclaredConstructor().newInstance();
+      if (plugin instanceof AclPlugin aclPlugin) {
+        aclTypes.add(aclPlugin.getObjectType());
+      }
+      if (plugin instanceof ContentLinkPlugin contentLinkPlugin) {
+        contentLinkTypes.add(contentLinkPlugin.getObjectType());
+      }
+      if (plugin instanceof PermanentLinkPlugin permanentLinkPlugin) {
+        permanentLinkTypes.add(permanentLinkPlugin.getObjectType());
+      }
+    }
+    for (JsonNode contentType : read("ai-content-types.json").get("contentTypes")) {
+      String type = contentType.get("contentType").asString();
+      assertTrue("no ACL plugin for " + type, aclTypes.contains(type));
+      assertTrue("no content link plugin for " + type, contentLinkTypes.contains(type));
+      assertTrue("no permanent link plugin for " + type, permanentLinkTypes.contains(type));
+    }
   }
 
   private JsonNode read(String resource) throws Exception {
