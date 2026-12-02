@@ -52,6 +52,13 @@ public class PersonalNoteContentLinkPlugin implements ContentLinkPlugin {
 
   private static final String               TITLE_KEY = "contentLink.personalNote";
 
+  /**
+   * The one label of a link its reader may not view, whether the note is
+   * someone else's or does not exist: a refused link and a missing one must
+   * read the same, or the label would tell that the note exists.
+   */
+  private static final String               PRIVATE_TITLE_KEY = "contentLink.personalNote.private";
+
   private static final String               ICON      = "fa fa-clipboard";
 
   private static final String               COMMAND   = "personalNote";
@@ -61,7 +68,8 @@ public class PersonalNoteContentLinkPlugin implements ContentLinkPlugin {
                                                                                  ICON,
                                                                                  COMMAND,
                                                                                  false,
-                                                                                 true);
+                                                                                 true,
+                                                                                 PRIVATE_TITLE_KEY);
 
   @Autowired
   private ContentLinkPluginService          contentLinkPluginService;

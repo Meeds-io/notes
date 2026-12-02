@@ -50,8 +50,10 @@ public class PersonalNoteContentLinkPluginTest {
 
   /**
    * The type is hidden from the editor's insert menu and finds nothing, so a
-   * personal note is never offered as a link in other content. Mutants: the
-   * hidden flag dropped, a search wired to the notes search.
+   * personal note is never offered as a link in other content; and a link its
+   * reader may not view takes one private label, whether the note is someone
+   * else's or does not exist. Mutants: the hidden flag dropped, a search wired
+   * to the notes search, the private label dropped.
    */
   @Test
   public void testTheTypeIsHiddenAndFindsNothing() {
@@ -59,6 +61,7 @@ public class PersonalNoteContentLinkPluginTest {
     assertEquals(PersonalNoteAclPlugin.OBJECT_TYPE, extension.getObjectType());
     assertEquals(PersonalNoteAclPlugin.OBJECT_TYPE, plugin.getObjectType());
     assertTrue(extension.isHidden());
+    assertEquals("contentLink.personalNote.private", extension.getPrivateTitleKey());
     assertTrue(plugin.search("note", new Identity("alice"), Locale.ENGLISH, 0, 10).isEmpty());
   }
 
