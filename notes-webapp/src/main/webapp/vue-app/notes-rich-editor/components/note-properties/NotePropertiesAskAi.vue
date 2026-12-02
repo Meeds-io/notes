@@ -53,6 +53,9 @@ import {
 /** What the add-ons dispatch on the document once a value they count changed, as for the Properties' badge. */
 const PROPERTIES_BADGE_UPDATED_EVENT = 'notes-properties-badge-updated';
 
+/** The content type a personal note is read as by the assistant, declared in notes-service's ai-content-types.json (EXO-94916). */
+const PERSONAL_NOTE_OBJECT_TYPE = 'personalNote';
+
 /**
  * Reads a file as a data URL.
  *
@@ -167,11 +170,25 @@ export default {
      *          used by the questions the user types only: the note's page, or
      *          the article, the same for each of its translations; null for
      *          content never saved, and for an article's draft, which no
-     *          source reads
+     *          source reads. A note of a personal notebook is named as a
+     *          `personalNote` (EXO-94916), which the assistant reads with the
+     *          notes' own tool, for its owner only, and never indexes.
      */
     sourceContentLink() {
       const objectId = String((this.kind === 'news' ? getArticleObjectId(this.note) : this.pageId) || '');
-      return objectId && !objectId.startsWith('draft-') ? `${this.place.objectType}:${objectId}` : null;
+      if (!objectId || objectId.startsWith('draft-')) {
+        return null;
+      }
+      const objectType = this.isPersonalNote ? PERSONAL_NOTE_OBJECT_TYPE : this.place.objectType;
+      return `${objectType}:${objectId}`;
+    },
+    /**
+     * @returns {boolean} whether the note shown belongs to a personal
+     *          notebook: a note, never an article, whose notebook type is
+     *          `user`
+     */
+    isPersonalNote() {
+      return this.kind !== 'news' && String(this.note?.wikiType || '').toLowerCase() === 'user';
     },
     /**
      * @returns {boolean} whether « Ask AI » is offered: the bindings read
