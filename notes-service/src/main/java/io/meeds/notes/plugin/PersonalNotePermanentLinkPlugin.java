@@ -29,6 +29,7 @@ import org.exoplatform.services.security.Identity;
 import org.exoplatform.wiki.model.Page;
 import org.exoplatform.wiki.service.NoteService;
 
+import io.meeds.notes.util.PersonalNotesPath;
 import io.meeds.portal.permlink.model.PermanentLinkObject;
 import io.meeds.portal.permlink.plugin.PermanentLinkPlugin;
 import io.meeds.portal.permlink.service.PermanentLinkService;

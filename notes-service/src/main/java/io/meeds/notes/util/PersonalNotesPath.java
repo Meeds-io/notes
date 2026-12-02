@@ -16,7 +16,7 @@
  * along with this program; if not, write to the Free Software Foundation,
  * Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
  */
-package io.meeds.notes.plugin;
+package io.meeds.notes.util;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -50,8 +50,8 @@ public final class PersonalNotesPath {
 
   private static final SiteFilter PORTAL_SITES    = new SiteFilter(SiteType.PORTAL, null, null, true, true, true, true, 0, 0);
 
+  /** Static helpers only. */
   private PersonalNotesPath() {
-    // static helpers only
   }
 
   /**

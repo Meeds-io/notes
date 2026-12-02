@@ -31,6 +31,7 @@ import org.junit.Test;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider;
 import org.springframework.core.type.filter.AssignableTypeFilter;
+import org.springframework.stereotype.Component;
 
 import io.meeds.notes.plugin.PersonalNoteAclPlugin;
 import io.meeds.portal.permlink.plugin.PermanentLinkPlugin;
@@ -89,19 +90,25 @@ public class NoteAiContentTypesTest {
    * content link plugin, and a permanent link plugin, through which social's
    * content links compute every link's address. A type missing one resolves
    * to no source on a running server, for its owner too, while every unit
-   * test of the other two passes. Mutant: one of the three plugins deleted.
+   * test of the other two passes. Only a {@code @Component} counts, since
+   * nothing else is registered. Mutants: one of the three plugins deleted, or
+   * its {@code @Component} removed.
    */
   @Test
   public void testEveryDeclaredTypeHasItsAclContentLinkAndPermanentLinkPlugins() throws Exception {
     Set<String> aclTypes = new HashSet<>();
     Set<String> contentLinkTypes = new HashSet<>();
     Set<String> permanentLinkTypes = new HashSet<>();
-    ClassPathScanningCandidateComponentProvider scanner = new ClassPathScanningCandidateComponentProvider(true);
+    ClassPathScanningCandidateComponentProvider scanner = new ClassPathScanningCandidateComponentProvider(false);
     scanner.addIncludeFilter(new AssignableTypeFilter(AclPlugin.class));
     scanner.addIncludeFilter(new AssignableTypeFilter(ContentLinkPlugin.class));
     scanner.addIncludeFilter(new AssignableTypeFilter(PermanentLinkPlugin.class));
     for (BeanDefinition definition : scanner.findCandidateComponents("io.meeds.notes")) {
-      Object plugin = Class.forName(definition.getBeanClassName()).getDeclaredConstructor().newInstance();
+      Class<?> pluginClass = Class.forName(definition.getBeanClassName());
+      if (!pluginClass.isAnnotationPresent(Component.class)) {
+        continue;
+      }
+      Object plugin = pluginClass.getDeclaredConstructor().newInstance();
       if (plugin instanceof AclPlugin aclPlugin) {
         aclTypes.add(aclPlugin.getObjectType());
       }
