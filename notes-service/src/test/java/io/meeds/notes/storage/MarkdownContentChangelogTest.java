@@ -38,8 +38,8 @@ import liquibase.resource.ClassLoaderResourceAccessor;
  * HSQLDB, then rolls back its last changeset, to pin that
  * {@code 1.0.0-exo-96501-01} adds {@code MARKDOWN_CONTENT} to the page, version
  * and draft tables only, and that its rollback removes it. The MySQL-only
- * {@code 1.0.0-exo-96501-02} is skipped by Liquibase on HSQLDB and is checked on
- * a MySQL 8 database.
+ * {@code 1.0.0-exo-96501-02} is skipped by Liquibase on HSQLDB: this test does
+ * not run it, and its apply and rollback need a MySQL 8 database.
  */
 public class MarkdownContentChangelogTest {
 

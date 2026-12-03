@@ -2381,6 +2381,21 @@ public class NoteServiceImpl implements NoteService {
     return false;
   }
 
+  /**
+   * Tells whether an imported note changes the content of the stored note it
+   * updates. An import carries HTML only, so it never changes a Markdown note's
+   * content, whose HTML is the rendering of its source: comparing that
+   * rendering with the imported HTML would version an unchanged source
+   * (EXO-96501). A rich-text note compares its HTML, as before.
+   *
+   * @param storedNote the stored note the import updates
+   * @param importedNote the imported note
+   * @return true when the imported content differs from the stored one
+   */
+  private boolean isImportedContentChanged(Page storedNote, Page importedNote) {
+    return !isMarkdown(storedNote) && !storedNote.getContent().equals(importedNote.getContent());
+  }
+
   private void importNote(Page note,
                           Page parent,
                           Map<String, String> featuredImages,
@@ -2417,7 +2432,7 @@ public class NoteServiceImpl implements NoteService {
             targetNote = note_;
           }
           if (conflict.equals("update")) {
-            if (!note_2.getTitle().equals(note.getTitle()) || !note_2.getContent().equals(note.getContent())
+            if (!note_2.getTitle().equals(note.getTitle()) || isImportedContentChanged(note_2, note)
                 || !Objects.equals(note_2.getProperties(), note.getProperties())) {
               note_2.setTitle(note.getTitle());
               note_2 = updateNote(note_2, PageUpdateType.EDIT_PAGE_CONTENT, userIdentity);
@@ -2431,7 +2446,7 @@ public class NoteServiceImpl implements NoteService {
       if (StringUtils.isNotEmpty(conflict)
           && (conflict.equals("update") || conflict.equals("overwrite") || conflict.equals("replaceAll"))) {
         Page note_1 = getNoteOfNoteBookByName(wiki.getType(), wiki.getOwner(), note.getName());
-        if (!note.getContent().equals(note_1.getContent()) || !Objects.equals(note_1.getProperties(), note.getProperties())) {
+        if (isImportedContentChanged(note_1, note) || !Objects.equals(note_1.getProperties(), note.getProperties())) {
           note_1.setContent(note.getContent());
           note_1 = updateNote(note_1, PageUpdateType.EDIT_PAGE_CONTENT, userIdentity);
           createVersionOfNote(note_1, userIdentity.getUserId(), true);

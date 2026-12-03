@@ -24,10 +24,14 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.lang.reflect.Field;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.exoplatform.commons.file.model.FileItem;
 import org.exoplatform.commons.file.services.FileService;
@@ -611,6 +615,52 @@ public class TestMarkdownNoteService extends BaseTest {
    * @return the created note
    * @throws Exception when the service fails
    */
+
+  /**
+   * An import in update mode never changes a Markdown note's content, which
+   * changes through its source only: a tree holding a note of the same name
+   * with other HTML creates no version, and a new title versions the stored
+   * source, byte-identical (EXO-96501).
+   *
+   * @throws Exception when the service fails
+   */
+  public void testImportUpdateNeverVersionsTheHtmlOfAMarkdownNote() throws Exception {
+    Page created = createMarkdownNote("mdImport", SOURCE_V1);
+    Page stored = noteService.getNoteById(created.getId());
+    int versions = dataStorage.getVersionsOfPage(stored).size();
+
+    noteService.importNotes(List.of(writeImportFile("mdImport", "<p>another rendering</p>")), portalWiki.getWikiHome(), "update", ROOT);
+
+    assertEquals(versions, dataStorage.getVersionsOfPage(stored).size());
+    assertEquals(SOURCE_V1, noteService.getNoteById(created.getId()).getMarkdownContent());
+    assertEquals(NoteMarkdownRenderer.render(SOURCE_V1), noteService.getNoteById(created.getId()).getContent());
+
+    noteService.importNotes(List.of(writeImportFile("New title", "<p>another rendering</p>")), portalWiki.getWikiHome(), "update", ROOT);
+
+    List<PageVersion> after = dataStorage.getVersionsOfPage(stored);
+    assertEquals(versions + 1, after.size());
+    assertEquals(SOURCE_V1, dataStorage.getPublishedVersionByPageIdAndLang(Long.valueOf(created.getId()), null).getMarkdownContent());
+    assertEquals(SOURCE_V1, noteService.getNoteById(created.getId()).getMarkdownContent());
+  }
+
+  /**
+   * Writes an export file holding one note named mdImport, as an import reads it.
+   *
+   * @param title the imported note's title
+   * @param content the imported note's HTML
+   * @return the file's path
+   * @throws Exception when the file cannot be written
+   */
+  private String writeImportFile(String title, String content) throws Exception {
+    File file = File.createTempFile("notesExport_md", ".json");
+    file.deleteOnExit();
+    Page imported = new Page("mdImport", title);
+    imported.setContent(content);
+    new ObjectMapper().writeValue(file,
+                                  Map.of("version", 1, "exportDate", 0, "notes", List.of(Map.of("name", imported.getName(), "title", imported.getTitle(), "content", imported.getContent()))));
+    return file.getPath();
+  }
+
   private Page createMarkdownNote(String name, String source) throws Exception {
     Page note = new Page(name, name);
     note.setSyntax(NoteConstants.MARKDOWN_SYNTAX);
