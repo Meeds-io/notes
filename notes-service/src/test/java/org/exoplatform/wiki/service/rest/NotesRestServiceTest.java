@@ -1562,8 +1562,14 @@ public class NotesRestServiceTest extends AbstractKernelTest {
     when(noteBookService.getWikiByTypeAndOwner("group", "/spaces/test")).thenReturn(new Wiki("group", "/spaces/test"));
     when(noteService.getNoteOfNoteBookByName("group", "/spaces/test", "1", identity, "source")).thenReturn(note);
 
-    Response byId = notesRestService.getNoteById("1", null, null, false, "source", "en", false);
+    // a linked note the link migration would resolve, so that it would rewrite and save the note
+    Page linked = new Page("z");
+    linked.setId("9");
+    when(noteService.getNoteOfNoteBookByName("group", "/spaces/test", "z")).thenReturn(linked);
+
+    // by name first: each read sanitizes the content of the note it returns
     Response byName = notesRestService.getNote("group", "/spaces/test", "1", "source", "en");
+    Response byId = notesRestService.getNoteById("1", null, null, false, "source", "en", false);
 
     assertEquals(Response.Status.OK.getStatusCode(), byId.getStatus());
     assertEquals(Response.Status.OK.getStatusCode(), byName.getStatus());
