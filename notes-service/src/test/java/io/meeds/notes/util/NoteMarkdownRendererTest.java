@@ -96,6 +96,8 @@ public class NoteMarkdownRendererTest {
   public void testUploadImageIsLeftOut() {
     String html = NoteMarkdownRenderer.render("![a](upload:42) ![b](/portal/rest/v1/social/attachments/WIKI_PAGE_VERSIONS/1/2)\n");
     assertFalse(html.contains("upload:"));
+    assertEquals("only the saved image is rendered", 1, html.split("<img ", -1).length - 1);
+    assertFalse(html.contains("alt=\"a\""));
     assertTrue(html.contains("<img src=\"/portal/rest/v1/social/attachments/WIKI_PAGE_VERSIONS/1/2\""));
   }
 
