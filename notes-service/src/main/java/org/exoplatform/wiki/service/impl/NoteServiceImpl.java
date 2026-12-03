@@ -106,6 +106,7 @@ import io.meeds.notes.model.NoteMetadataObject;
 import io.meeds.notes.model.NotePageProperties;
 import io.meeds.notes.plugin.NoteContentLinkPlugin;
 import io.meeds.notes.service.NotePageViewService;
+import io.meeds.notes.util.NoteMarkdownRenderer;
 import io.meeds.social.cms.model.CMSSetting;
 import io.meeds.social.cms.service.CMSService;
 import io.meeds.social.search.model.SearchMatchRequest;
@@ -265,6 +266,7 @@ public class NoteServiceImpl implements NoteService {
                                                      noteBook.getType(),
                                                      noteBook.getOwner()));
     }
+    prepareNewNoteContent(note);
     if (importMode) {
       String pageName = TitleResolver.getId(note.getName(), false);
       if (pageName == null) {
@@ -1113,6 +1115,7 @@ public class NoteServiceImpl implements NoteService {
    */
   @Override
   public void createVersionOfNote(Page note, String userName, boolean broadcast) throws WikiException {
+    prepareVersionContent(note);
     DraftPage draftPage = dataStorage.getLatestDraftPageByTargetPageAndLang(Long.valueOf(note.getId()), note.getLang());
     PageVersion previousPageVersion = getPublishedVersionByPageIdAndLang(Long.parseLong(note.getId()), note.getLang());
     PageVersion pageVersion = dataStorage.addPageVersion(note, userName);
@@ -1169,6 +1172,11 @@ public class NoteServiceImpl implements NoteService {
   @Override
   public void restoreVersionOfNote(String versionName, Page note, String userName) throws WikiException {
     PageVersion pageVersion = dataStorage.restoreVersionOfPage(versionName, note);
+    if (isMarkdown(dataStorage.getPageById(note.getId()))) {
+      // Both columns come from the restored version, whatever the caller sent
+      note.setContent(pageVersion.getContent());
+      note.setMarkdownContent(pageVersion.getMarkdownContent());
+    }
     pageVersion.setId(note.getId() + "-" + pageVersion.getName());
     copyNotePageProperties(pageVersion,
                            note,
@@ -1238,9 +1246,14 @@ public class NoteServiceImpl implements NoteService {
     newDraftPage.setTitle(draftNoteToUpdate.getTitle());
     newDraftPage.setTargetPageId(draftNoteToUpdate.getTargetPageId());
     newDraftPage.setParentPageId(draftNoteToUpdate.getParentPageId());
-    newDraftPage.setContent(processImagesOnDraftUpdate(draftNoteToUpdate, userIdentityId));
     newDraftPage.setLang(draftNoteToUpdate.getLang());
-    newDraftPage.setSyntax(draftNoteToUpdate.getSyntax());
+    newDraftPage.setSyntax(draftSyntaxOfExistingPage(draftNoteToUpdate, targetPage));
+    if (isMarkdown(targetPage)) {
+      newDraftPage.setMarkdownContent(getDraftMarkdownSource(draftNoteToUpdate, storedDraft, targetPage.getId()));
+      renderMarkdown(newDraftPage);
+    } else {
+      newDraftPage.setContent(processImagesOnDraftUpdate(draftNoteToUpdate, userIdentityId));
+    }
     newDraftPage.setCreatedDate(new Date(clientTime));
     newDraftPage.setUpdatedDate(new Date(clientTime));
     if (StringUtils.isEmpty(revision)) {
@@ -1301,9 +1314,18 @@ public class NoteServiceImpl implements NoteService {
     newDraftPage.setTargetPageId(draftNoteToUpdate.getTargetPageId());
     newDraftPage.setParentPageId(draftNoteToUpdate.getParentPageId());
     newDraftPage.setTargetPageRevision("1");
-    newDraftPage.setContent(processImagesOnDraftUpdate(draftNoteToUpdate, userIdentityId));
     newDraftPage.setLang(draftNoteToUpdate.getLang());
-    newDraftPage.setSyntax(draftNoteToUpdate.getSyntax());
+    // A stored draft keeps its format
+    boolean markdown = storedDraft != null ? isMarkdown(storedDraft) : isMarkdown(draftNoteToUpdate);
+    if (markdown) {
+      newDraftPage.setSyntax(NoteConstants.MARKDOWN_SYNTAX);
+      newDraftPage.setMarkdownContent(getDraftMarkdownSource(draftNoteToUpdate, storedDraft, null));
+      renderMarkdown(newDraftPage);
+    } else {
+      newDraftPage.setSyntax(storedDraft != null && isMarkdown(draftNoteToUpdate) ? storedDraft.getSyntax()
+                                                                                    : draftNoteToUpdate.getSyntax());
+      newDraftPage.setContent(processImagesOnDraftUpdate(draftNoteToUpdate, userIdentityId));
+    }
     newDraftPage.setCreatedDate(new Date(clientTime));
     newDraftPage.setUpdatedDate(new Date(clientTime));
 
@@ -1341,7 +1363,11 @@ public class NoteServiceImpl implements NoteService {
     newDraftPage.setTargetPageId(targetPage.getId());
     newDraftPage.setParentPageId(draftPage.getParentPageId());
     newDraftPage.setLang(draftPage.getLang());
-    newDraftPage.setSyntax(draftPage.getSyntax());
+    newDraftPage.setSyntax(draftSyntaxOfExistingPage(draftPage, targetPage));
+    if (isMarkdown(targetPage)) {
+      newDraftPage.setMarkdownContent(getDraftMarkdownSource(draftPage, null, targetPage.getId()));
+      renderMarkdown(newDraftPage);
+    }
     newDraftPage.setCreatedDate(new Date(clientTime));
     newDraftPage.setUpdatedDate(new Date(clientTime));
     if (StringUtils.isEmpty(revision)) {
@@ -1409,6 +1435,10 @@ public class NoteServiceImpl implements NoteService {
     newDraftPage.setAuthor(draftPage.getAuthor());
     newDraftPage.setLang(draftPage.getLang());
     newDraftPage.setSyntax(draftPage.getSyntax());
+    if (isMarkdown(newDraftPage)) {
+      newDraftPage.setMarkdownContent(draftPage.getMarkdownContent());
+      renderMarkdown(newDraftPage);
+    }
     newDraftPage.setCreatedDate(new Date(clientTime));
     newDraftPage.setUpdatedDate(new Date(clientTime));
 
@@ -1650,6 +1680,7 @@ public class NoteServiceImpl implements NoteService {
     if (page != null && publishedVersion != null) {
       page.setTitle(publishedVersion.getTitle());
       page.setContent(publishedVersion.getContent());
+      page.setMarkdownContent(publishedVersion.getMarkdownContent());
       page.setLang(publishedVersion.getLang());
       page.setProperties(publishedVersion.getProperties());
       page.setLatestVersionId(publishedVersion.getId());
@@ -1674,6 +1705,7 @@ public class NoteServiceImpl implements NoteService {
     if (page != null && publishedVersion != null) {
       page.setTitle(publishedVersion.getTitle());
       page.setContent(publishedVersion.getContent());
+      page.setMarkdownContent(publishedVersion.getMarkdownContent());
       page.setLang(publishedVersion.getLang());
       page.setProperties(publishedVersion.getProperties());
       page.setLatestVersionId(publishedVersion.getId());
@@ -2742,9 +2774,122 @@ public class NoteServiceImpl implements NoteService {
                           .orElse(null);
   }
 
+  /**
+   * Prepares the content of a note about to be created: a Markdown note's
+   * content becomes the rendering of its source, whatever the request sent; a
+   * rich-text note carries no source.
+   *
+   * @param note the note to create
+   */
+  private void prepareNewNoteContent(Page note) {
+    if (isMarkdown(note)) {
+      renderMarkdown(note);
+    } else {
+      note.setMarkdownContent(null);
+    }
+  }
+
+  /**
+   * Prepares the content of a version about to be stored. For a note stored
+   * as Markdown, the version takes the source the caller states, or else the
+   * stored source of that note and language, and its content becomes the
+   * rendering of that source. A rich-text note's version carries no source.
+   *
+   * @param note the note, holding the language of the version
+   */
+  private void prepareVersionContent(Page note) {
+    if (isMarkdown(dataStorage.getPageById(note.getId()))) {
+      note.setSyntax(NoteConstants.MARKDOWN_SYNTAX);
+      if (note.getMarkdownContent() == null) {
+        note.setMarkdownContent(getStoredMarkdownContent(note.getId(), note.getLang()));
+      }
+      renderMarkdown(note);
+    } else {
+      note.setMarkdownContent(null);
+    }
+  }
+
+  /**
+   * Sets a Markdown note's content to the rendering of its source.
+   *
+   * @param note a note, version or draft written in Markdown
+   */
+  private void renderMarkdown(Page note) {
+    note.setContent(NoteMarkdownRenderer.render(note.getMarkdownContent()));
+  }
+
+  /**
+   * Reads the stored Markdown source of a note in a language: the note's own
+   * for the default language, a blank language included, else the published
+   * version of that language.
+   *
+   * @param pageId the note id
+   * @param lang the language, null or blank for the default one
+   * @return the stored source, null when there is none
+   */
+  private String getStoredMarkdownContent(String pageId, String lang) {
+    if (StringUtils.isBlank(pageId)) {
+      return null;
+    }
+    if (StringUtils.isBlank(lang)) {
+      Page storedPage = dataStorage.getPageById(pageId);
+      return storedPage == null ? null : storedPage.getMarkdownContent();
+    }
+    PageVersion publishedVersion = dataStorage.getPublishedVersionByPageIdAndLang(Long.parseLong(pageId), lang.trim());
+    return publishedVersion == null ? null : publishedVersion.getMarkdownContent();
+  }
+
+  /**
+   * Resolves the Markdown source of a draft being saved: the one the request
+   * states, else the stored draft's, else the stored source of its target note
+   * in the draft's language.
+   *
+   * @param draft the draft sent by the caller
+   * @param storedDraft the stored draft it updates, null on a creation
+   * @param targetPageId the target note id, null for a draft of a new note
+   * @return the source
+   */
+  private String getDraftMarkdownSource(DraftPage draft, DraftPage storedDraft, String targetPageId) {
+    if (draft.getMarkdownContent() != null) {
+      return draft.getMarkdownContent();
+    }
+    if (storedDraft != null && storedDraft.getMarkdownContent() != null) {
+      return storedDraft.getMarkdownContent();
+    }
+    return getStoredMarkdownContent(targetPageId, draft.getLang());
+  }
+
+  /**
+   * Returns the syntax of a draft of an existing note: the note's format is
+   * fixed, so a draft of a Markdown note is Markdown, and a request claiming
+   * Markdown on a rich-text note takes that note's syntax. Any other request
+   * keeps its syntax, as before.
+   *
+   * @param draft the draft sent by the caller
+   * @param targetPage the stored target note
+   * @return the draft's syntax
+   */
+  private String draftSyntaxOfExistingPage(DraftPage draft, Page targetPage) {
+    if (isMarkdown(targetPage)) {
+      return NoteConstants.MARKDOWN_SYNTAX;
+    }
+    return isMarkdown(draft) ? targetPage.getSyntax() : draft.getSyntax();
+  }
+
   private Page saveNote(Page note, PageUpdateType type, Identity userIdentity, boolean broadcast) {
     Page existingNote = getNoteById(note.getId());
-    note.setContent(updateNoteContentImages(note, userIdentity));
+    if (isMarkdown(existingNote)) {
+      // The format is the stored note's, and the stored HTML is always the
+      // rendering of the stored source: the request's content is discarded
+      note.setSyntax(existingNote.getSyntax());
+      if (note.getMarkdownContent() == null) {
+        note.setMarkdownContent(existingNote.getMarkdownContent());
+      }
+      renderMarkdown(note);
+    } else {
+      note.setMarkdownContent(null);
+      note.setContent(updateNoteContentImages(note, userIdentity));
+    }
     Page updatedPage = dataStorage.updatePage(note);
     NotePageProperties properties = note.getProperties();
     String updater = userIdentity == null ? null : userIdentity.getUserId();
@@ -2890,6 +3035,9 @@ public class NoteServiceImpl implements NoteService {
 
   private DraftPage processImagesOnDraftCreation(DraftPage draftPage,
                                                  long userIdentityId) throws WikiException {
+    if (isMarkdown(draftPage)) {
+      return draftPage;
+    }
     String newDraftContent = saveUploadedContentImages(draftPage.getContent(),
                                                        draftPage.getAttachmentObjectType(),
                                                        StringUtils.isNotEmpty(draftPage.getTargetPageId()) ?
@@ -2927,6 +3075,9 @@ public class NoteServiceImpl implements NoteService {
   }
 
   private Page processImagesOnNoteCreation(Page note, String draftId, long userIdentityId) throws WikiException {
+    if (isMarkdown(note)) {
+      return note;
+    }
     String newContent = note.getContent();
     if (StringUtils.isNotEmpty(draftId) && !draftId.equals("null")) {
       String sourceObjectType = WikiDraftPageAttachmentPlugin.OBJECT_TYPE;
