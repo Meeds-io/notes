@@ -96,6 +96,7 @@ import org.exoplatform.wiki.tree.JsonNodeData;
 import org.exoplatform.wiki.utils.NoteConstants;
 import org.exoplatform.wiki.utils.Utils;
 
+import io.meeds.notes.rest.model.NoteReorder;
 import io.meeds.notes.model.NoteFeaturedImage;
 import io.meeds.notes.model.NotePageProperties;
 import io.meeds.notes.rest.model.DraftPageEntity;
@@ -842,6 +843,50 @@ public class NotesRestServiceTest extends AbstractKernelTest {
   }
 
   @Test
+  public void testMoveNoteAnswersTheDescendantCodeAnd403() throws Exception {
+    Page note = new Page("moved", "moved");
+    note.setWikiType("group");
+    note.setWikiOwner("/spaces/a");
+    Page destination = new Page("destination", "destination");
+    destination.setWikiType("group");
+    destination.setWikiOwner("/spaces/a");
+    when(noteService.getNoteById("1", identity)).thenReturn(note);
+    when(noteService.getNoteById("2")).thenReturn(destination);
+
+    when(noteService.moveNote(any(WikiPageParams.class), any(WikiPageParams.class), eq(identity)))
+                                                                                                  .thenThrow(new IllegalArgumentException("notes.move.destination.isDescendant"));
+    Response response = notesRestService.moveNote("1", "2");
+    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+    assertEquals("notes.move.destination.isDescendant", response.getEntity());
+
+    when(noteService.moveNote(any(WikiPageParams.class), any(WikiPageParams.class), eq(identity)))
+                                                                                                  .thenThrow(new NumberFormatException("For input string: \"<script>\""));
+    response = notesRestService.moveNote("1", "2");
+    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+    assertNull("another refusal's message may echo the request", response.getEntity());
+
+    when(noteService.moveNote(any(WikiPageParams.class), any(WikiPageParams.class), eq(identity)))
+                                                                                                  .thenThrow(new IllegalAccessException());
+    response = notesRestService.moveNote("1", "2");
+    assertEquals(Response.Status.FORBIDDEN.getStatusCode(), response.getStatus());
+  }
+
+  @Test
+  public void testReorderNotesAnswersRefusals() throws Exception {
+    NoteReorder request = new NoteReorder();
+    request.setPageId("1");
+
+    doThrow(new IllegalAccessException()).when(noteService).updateNotesPosition(eq(request), any());
+    assertEquals(Response.Status.FORBIDDEN.getStatusCode(), notesRestService.reorderNotes(request).getStatus());
+
+    doThrow(new IllegalArgumentException("notes.move.destination.isDescendant")).when(noteService)
+                                                                                .updateNotesPosition(eq(request), any());
+    Response response = notesRestService.reorderNotes(request);
+    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+    assertEquals("notes.move.destination.isDescendant", response.getEntity());
+  }
+
+  @Test
   public void testGetPageAvailableTranslationLanguages() throws Exception {
     List<String> langs = new ArrayList<>();
     langs.add("ar");
@@ -1036,7 +1081,7 @@ public class NotesRestServiceTest extends AbstractKernelTest {
   /**
    * A move the note service refuses because the destination is the note itself
    * or one of its sub-notes answers 400, not a server error; a destination the
-   * user can't edit answers as any refused edit. Mutant: the refusal left to
+   * user can't edit answers 403, as any refused move. Mutant: the refusal left to
    * the generic catch.
    *
    * @throws Exception never
@@ -1059,7 +1104,7 @@ public class NotesRestServiceTest extends AbstractKernelTest {
     when(noteService.getNoteById("2")).thenReturn(destination);
     when(noteService.moveNote(any(WikiPageParams.class), any(WikiPageParams.class), eq(identity)))
                                                                                                 .thenThrow(new IllegalAccessException("User does not have edit the destination note."));
-    assertEquals(Response.Status.UNAUTHORIZED.getStatusCode(), notesRestService.moveNote("1", "2").getStatus());
+    assertEquals(Response.Status.FORBIDDEN.getStatusCode(), notesRestService.moveNote("1", "2").getStatus());
   }
 
   @Test

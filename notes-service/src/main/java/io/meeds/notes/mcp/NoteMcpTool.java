@@ -608,6 +608,7 @@ public class NoteMcpTool implements McpToolPlugin {
     if (!noteService.canEditNote(note, currentUserAclIdentity.getUserId())) {
       throw new IllegalAccessException(NOTE_EDIT_DENIED);
     }
+    // the destination notebook is checked by the move itself
     Page targetNote = getNoteById(targetParentNoteId);
     checkInScopeSpace(targetNote, targetParentNoteId);
     WikiPageParams currentLocationParams = new WikiPageParams(note.getWikiType(), note.getWikiOwner(), note.getName());
