@@ -173,19 +173,10 @@ public class NotePageViewService {
     String pageContent = pages.get(DEFAULT_CONTENT_LANG);
     Identity identity = userACL.getUserIdentity(userACL.getSuperUser());
     Page page = persistNotePage(name, pageContent, null, identity);
-    String pageId = page.getId(); // NOSONAR
-    long superUserIdentityId = getSuperUserIdentityId();
-    String pageContentReplacement = clonePageAttachments(pageId, pageContent, this::isPageNoteAttachment, superUserIdentityId);
-    if (!StringUtils.equals(pageContentReplacement, pageContent)) {
-      page.setLang(null);
-      page.setContent(pageContentReplacement);
-      page.setUpdatedDate(new Date());
-      noteService.updateNote(page, PageUpdateType.EDIT_PAGE_CONTENT);
-    }
     pages.forEach((lang, content) -> {
       if (!StringUtils.equals(lang, page.getLang())) {
         try {
-          page.setContent(clonePageAttachments(pageId, content, this::isPageNoteAttachment, superUserIdentityId));
+          page.setContent(content);
           page.setLang(lang);
           noteService.createVersionOfNote(page, userACL.getSuperUser());
         } catch (Exception e) {
@@ -507,29 +498,6 @@ public class NotePageViewService {
     return pageContentReplacement;
   }
 
-  /**
-   * Checks whether the file is an attachment of a note page: a note, not
-   * deleted, owned by the system and holding the content of a note page
-   * setting.
-   */
-  private boolean isPageNoteAttachment(String notePageId, String fileId) {
-    if (StringUtils.isBlank(notePageId)
-        || StringUtils.isBlank(fileId)
-        || attachmentService.getAttachment(WikiPageAttachmentPlugin.OBJECT_TYPE, notePageId, fileId) == null) {
-      return false;
-    }
-    try {
-      Page notePage = noteService.getNoteById(notePageId);
-      return notePage != null
-          && !notePage.isDeleted()
-          && StringUtils.equals(notePage.getOwner(), IdentityConstants.SYSTEM)
-          && cmsService.isSettingNameExists(CMS_CONTENT_TYPE, notePage.getName());
-    } catch (WikiException e) {
-      LOG.debug("Note {} named by a page data content could not be read", notePageId, e);
-      return false;
-    }
-  }
-
   private Wiki getNote(PageKey pageKey) throws WikiException {
     Wiki noteBook = noteBookService.getWikiByTypeAndOwner(pageKey.getType(), pageKey.getId());
     if (noteBook == null) {
@@ -606,10 +574,6 @@ public class NotePageViewService {
                                          creatorIdentityId,
                                          Collections.emptyMap());
     }
-  }
-
-  private long getSuperUserIdentityId() {
-    return Long.parseLong(identityManager.getOrCreateUserIdentity(userACL.getSuperUser()).getId());
   }
 
   protected HiddenApplicationService getHiddenApplicationService() {

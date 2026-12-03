@@ -550,8 +550,14 @@ public class NotePageViewServiceTest extends BaseTest { // NOSONAR
     assertEquals(1, notePageData.getPages().size());
   }
 
+  /**
+   * A page data save attaches no file to the target note and leaves every
+   * file reference as named, whatever note or file it names. A mutant that
+   * clones the named files attaches them to the target note and rewrites the
+   * references.
+   */
   @SneakyThrows
-  public void testSavePageDataLinksOnlyAttachmentsOfTheExportedNotePage() {
+  public void testSavePageDataClonesNoFileFromAnyNote() {
     AttachmentService attachmentService = getContainer().getComponentInstanceOfType(AttachmentService.class);
     WikiService wikiService = getContainer().getComponentInstanceOfType(WikiService.class);
     org.exoplatform.services.security.Identity root = new org.exoplatform.services.security.Identity("root");
@@ -564,60 +570,12 @@ public class NotePageViewServiceTest extends BaseTest { // NOSONAR
     String unattachedFileId = writeImage();
 
     Wiki rootWiki = getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "root");
-    // A user note named after a note page setting
     String userNoteName = PAGE_NOTE_NAME_PREFIX + Math.abs(RANDOM.nextLong());
     Page userNote = noteService.createNote(rootWiki, "Home", new Page(userNoteName, userNoteName), root);
-    cmsService.saveSettingName(NotePageViewService.CMS_CONTENT_TYPE, userNote.getName(), pageReference, 0l, USER_IDENTITY_ID);
     String userNoteImageId = attachImage(attachmentService, userNote.getId());
-    // A system note holding no note page setting
-    String systemNoteName = PAGE_NOTE_NAME_PREFIX + Math.abs(RANDOM.nextLong());
-    Page systemNote = new Page(systemNoteName, systemNoteName);
-    systemNote.setOwner(IdentityConstants.SYSTEM);
-    systemNote = noteService.createNote(rootWiki, rootWiki.getWikiHome(), systemNote);
-    String systemNoteImageId = attachImage(attachmentService, systemNote.getId());
 
-    sourcePage.setContent(imageTag(sourcePage.getId(), sourceImageId) + imageTag(sourcePage.getId(), unattachedFileId)
-        + imageTag(userNote.getId(), userNoteImageId) + imageTag(systemNote.getId(), systemNoteImageId));
-    noteService.updateNote(sourcePage);
-
-    // The page export writes the note page data into the data.init preference,
-    // which the cloned portlet's first render passes to savePageData
-    List<PortletInstancePreference> exportedPreferences =
-                                                        new NoteSingleViewRenderPlugin(notePageViewService).generatePreferences(null,
-                                                                                                                                new Portlet().setValue("name",
-                                                                                                                                                       sourceName),
-                                                                                                                                null);
-    NotePageData pageData = JsonUtils.fromJsonString(exportedPreferences.get(0).getValue(), NotePageData.class);
-    String targetName = PAGE_NOTE_NAME_PREFIX + Math.abs(RANDOM.nextLong());
-    cmsService.saveSettingName(NotePageViewService.CMS_CONTENT_TYPE, targetName, pageReference, 0l, USER_IDENTITY_ID);
-    Page targetPage = notePageViewService.savePageData(targetName, pageData);
-
-    assertEquals(List.of(sourceImageId),
-                 attachmentService.getAttachmentFileIds(WikiPageAttachmentPlugin.OBJECT_TYPE, targetPage.getId()));
-    String targetContent = noteService.getNoteById(targetPage.getId()).getContent();
-    assertTrue(targetContent.contains(imageTag(targetPage.getId(), sourceImageId)));
-    assertTrue(targetContent.contains(imageTag(sourcePage.getId(), unattachedFileId)));
-    assertTrue(targetContent.contains(imageTag(userNote.getId(), userNoteImageId)));
-    assertTrue(targetContent.contains(imageTag(systemNote.getId(), systemNoteImageId)));
-  }
-
-  /**
-   * A page data save copies no file of a deleted note page: the link keeps
-   * naming the deleted note. A mutant that drops the deleted check copies the
-   * file and rewrites the link.
-   */
-  @SneakyThrows
-  public void testSavePageDataCopiesNoFileOfADeletedNotePage() {
-    AttachmentService attachmentService = getContainer().getComponentInstanceOfType(AttachmentService.class);
-    String pageReference = createPage(PAGE_NAME_PREFIX + RANDOM.nextLong(), USERS_GROUP, ADMINISTRATORS_GROUP);
-    String sourceName = PAGE_NOTE_NAME_PREFIX + Math.abs(RANDOM.nextLong());
-    cmsService.saveSettingName(NotePageViewService.CMS_CONTENT_TYPE, sourceName, pageReference, 0l, USER_IDENTITY_ID);
-    Page sourcePage = notePageViewService.saveNotePage(sourceName, "source", null, registerAdministratorUser(USERNAME));
-    String imageId = attachImage(attachmentService, sourcePage.getId());
-    noteService.deleteNote(sourcePage.getWikiType(), sourcePage.getWikiOwner(), sourcePage.getName());
-    assertTrue(noteService.getNoteById(sourcePage.getId()).isDeleted());
-
-    String content = imageTag(sourcePage.getId(), imageId);
+    String content = imageTag(sourcePage.getId(), sourceImageId) + imageTag(sourcePage.getId(), unattachedFileId)
+        + imageTag(userNote.getId(), userNoteImageId);
     String targetName = PAGE_NOTE_NAME_PREFIX + Math.abs(RANDOM.nextLong());
     cmsService.saveSettingName(NotePageViewService.CMS_CONTENT_TYPE, targetName, pageReference, 0l, USER_IDENTITY_ID);
     Page targetPage = notePageViewService.savePageData(targetName, new NotePageData(Map.of("", content)));
