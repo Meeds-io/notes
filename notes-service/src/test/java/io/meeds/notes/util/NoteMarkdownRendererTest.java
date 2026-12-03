@@ -140,6 +140,44 @@ public class NoteMarkdownRendererTest {
   }
 
   /**
+   * Every image target is passed to the rewrite and replaced in place; the rest
+   * of the source, its title and alt text included, is kept byte for byte.
+   */
+  @Test
+  public void testRewriteImageTargets() {
+    String source = "# T\n\n![a](upload:1 \"t\") and ![b](</x/attachments/wikiDraft/7/9>)\n\n- ![c]( upload:2 )\n";
+    String rewritten = NoteMarkdownRenderer.rewriteImageTargets(source, target -> target.startsWith("upload:") ? "/new/" + target.substring(7)
+                                                                                                                 : target.replace("wikiDraft/7", "wikiPage/3"));
+    assertEquals("# T\n\n![a](/new/1 \"t\") and ![b](</x/attachments/wikiPage/3/9>)\n\n- ![c]( /new/2 )\n", rewritten);
+  }
+
+  /**
+   * An image written in a code span or a code block, or a link that is not an
+   * image, is never passed to the rewrite.
+   */
+  @Test
+  public void testRewriteImageTargetsSkipsCode() {
+    String source = "`![a](upload:1)`\n\n```\n![b](upload:2)\n```\n\n[c](upload:3)\n";
+    List<String> seen = new ArrayList<>();
+    String rewritten = NoteMarkdownRenderer.rewriteImageTargets(source, target -> {
+      seen.add(target);
+      return "/changed";
+    });
+    assertTrue(seen.toString(), seen.isEmpty());
+    assertTrue(source == rewritten);
+  }
+
+  /**
+   * A rewrite that keeps every target returns the very same source.
+   */
+  @Test
+  public void testRewriteImageTargetsUnchanged() {
+    String source = "![a](/x.png)\n";
+    assertTrue(source == NoteMarkdownRenderer.rewriteImageTargets(source, target -> null));
+    assertEquals(null, NoteMarkdownRenderer.rewriteImageTargets(null, target -> "/x"));
+  }
+
+  /**
    * Raw HTML is detected inline and as a block, and not in plain Markdown.
    */
   @Test
