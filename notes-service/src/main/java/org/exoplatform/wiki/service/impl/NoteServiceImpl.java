@@ -106,6 +106,7 @@ import io.meeds.notes.model.NoteMetadataObject;
 import io.meeds.notes.model.NotePageProperties;
 import io.meeds.notes.plugin.NoteContentLinkPlugin;
 import io.meeds.notes.service.NotePageViewService;
+import io.meeds.notes.util.NoteMarkdownNodeVisitor;
 import io.meeds.notes.util.NoteMarkdownRenderer;
 import io.meeds.social.cms.model.CMSSetting;
 import io.meeds.social.cms.service.CMSService;
@@ -157,6 +158,10 @@ public class NoteServiceImpl implements NoteService {
 
   private static final Pattern                            IMAGES_IMPORT_PATTERN                  =
                                                                                 Pattern.compile("src=\"//-(.*?)-//\"");
+
+  // The attachment an image target of a Markdown source points at: type, object id, file id
+  private static final Pattern                            ATTACHMENT_TARGET_PATTERN              =
+                                                                                Pattern.compile("/attachments/([^/]+)/([^/]+)/([^/?#\\s]+)$");
 
   private static final Log                                log                                    =
                                                               ExoLogger.getLogger(NoteServiceImpl.class);
@@ -1115,7 +1120,7 @@ public class NoteServiceImpl implements NoteService {
    */
   @Override
   public void createVersionOfNote(Page note, String userName, boolean broadcast) throws WikiException {
-    prepareVersionContent(note);
+    prepareVersionContent(note, userName);
     DraftPage draftPage = dataStorage.getLatestDraftPageByTargetPageAndLang(Long.valueOf(note.getId()), note.getLang());
     PageVersion previousPageVersion = getPublishedVersionByPageIdAndLang(Long.parseLong(note.getId()), note.getLang());
     PageVersion pageVersion = dataStorage.addPageVersion(note, userName);
@@ -1249,7 +1254,11 @@ public class NoteServiceImpl implements NoteService {
     newDraftPage.setLang(draftNoteToUpdate.getLang());
     newDraftPage.setSyntax(draftSyntaxOfExistingPage(draftNoteToUpdate, targetPage));
     if (isMarkdown(targetPage)) {
-      newDraftPage.setMarkdownContent(getDraftMarkdownSource(draftNoteToUpdate, storedDraft, targetPage.getId()));
+      newDraftPage.setMarkdownContent(processDraftMarkdownImages(draftNoteToUpdate,
+                                                                 getDraftMarkdownSource(draftNoteToUpdate,
+                                                                                        storedDraft,
+                                                                                        targetPage.getId()),
+                                                                 userIdentityId));
       renderMarkdown(newDraftPage);
     } else {
       newDraftPage.setContent(processImagesOnDraftUpdate(draftNoteToUpdate, userIdentityId));
@@ -1319,7 +1328,9 @@ public class NoteServiceImpl implements NoteService {
     boolean markdown = storedDraft != null ? isMarkdown(storedDraft) : isMarkdown(draftNoteToUpdate);
     if (markdown) {
       newDraftPage.setSyntax(NoteConstants.MARKDOWN_SYNTAX);
-      newDraftPage.setMarkdownContent(getDraftMarkdownSource(draftNoteToUpdate, storedDraft, null));
+      newDraftPage.setMarkdownContent(processDraftMarkdownImages(draftNoteToUpdate,
+                                                                 getDraftMarkdownSource(draftNoteToUpdate, storedDraft, null),
+                                                                 userIdentityId));
       renderMarkdown(newDraftPage);
     } else {
       newDraftPage.setSyntax(storedDraft != null && isMarkdown(draftNoteToUpdate) ? storedDraft.getSyntax()
@@ -2793,15 +2804,24 @@ public class NoteServiceImpl implements NoteService {
    * Prepares the content of a version about to be stored. For a note stored
    * as Markdown, the version takes the source the caller states, or else the
    * stored source of that note and language, and its content becomes the
-   * rendering of that source. A rich-text note's version carries no source.
+   * rendering of that source, its images attached to the note first. A
+   * rich-text note's version carries no source.
    *
    * @param note the note, holding the language of the version
+   * @param userName the user creating the version, whose rights attach the
+   *          images
    */
-  private void prepareVersionContent(Page note) {
+  private void prepareVersionContent(Page note, String userName) {
     if (isMarkdown(dataStorage.getPageById(note.getId()))) {
       note.setSyntax(NoteConstants.MARKDOWN_SYNTAX);
       if (note.getMarkdownContent() == null) {
         note.setMarkdownContent(getStoredMarkdownContent(note.getId(), note.getLang()));
+      }
+      if (StringUtils.isNotBlank(userName)) {
+        note.setMarkdownContent(processMarkdownImages(note.getMarkdownContent(),
+                                                      note.getAttachmentObjectType(),
+                                                      note.getId(),
+                                                      Long.parseLong(identityManager.getOrCreateUserIdentity(userName).getId())));
       }
       renderMarkdown(note);
     } else {
@@ -2884,6 +2904,13 @@ public class NoteServiceImpl implements NoteService {
       note.setSyntax(existingNote.getSyntax());
       if (note.getMarkdownContent() == null) {
         note.setMarkdownContent(existingNote.getMarkdownContent());
+      }
+      if (userIdentity != null) {
+        note.setMarkdownContent(processMarkdownImages(note.getMarkdownContent(),
+                                                      note.getAttachmentObjectType(),
+                                                      note.getId(),
+                                                      Long.parseLong(identityManager.getOrCreateUserIdentity(userIdentity.getUserId())
+                                                                                    .getId())));
       }
       renderMarkdown(note);
     } else {
@@ -3036,6 +3063,13 @@ public class NoteServiceImpl implements NoteService {
   private DraftPage processImagesOnDraftCreation(DraftPage draftPage,
                                                  long userIdentityId) throws WikiException {
     if (isMarkdown(draftPage)) {
+      String source = processDraftMarkdownImages(draftPage, draftPage.getMarkdownContent(), userIdentityId);
+      if (!StringUtils.equals(source, draftPage.getMarkdownContent())) {
+        // Second write: the draft id did not exist before its first store
+        draftPage.setMarkdownContent(source);
+        renderMarkdown(draftPage);
+        return dataStorage.updateDraftContent(Long.parseLong(draftPage.getId()), draftPage.getContent(), source);
+      }
       return draftPage;
     }
     String newDraftContent = saveUploadedContentImages(draftPage.getContent(),
@@ -3076,7 +3110,7 @@ public class NoteServiceImpl implements NoteService {
 
   private Page processImagesOnNoteCreation(Page note, String draftId, long userIdentityId) throws WikiException {
     if (isMarkdown(note)) {
-      return note;
+      return processMarkdownImagesOnNoteCreation(note, draftId, userIdentityId);
     }
     String newContent = note.getContent();
     if (StringUtils.isNotEmpty(draftId) && !draftId.equals("null")) {
@@ -3103,6 +3137,149 @@ public class NoteServiceImpl implements NoteService {
     return note;
   }
 
+  /**
+   * Attaches the images of a Markdown note just created, as
+   * {@link #processImagesOnNoteCreation} does for a rich-text one, working on
+   * the source: the images of the draft it comes from are moved to the note
+   * and their paths rewritten in the source, then its uploads and copied
+   * images are attached; when the source changed, it is rendered again and
+   * both columns are written.
+   *
+   * @param note the created note
+   * @param draftId the draft the note comes from, null when none
+   * @param userIdentityId the creating user's identity id
+   * @return the note, updated when its source changed
+   * @throws WikiException when the second write fails
+   */
+  private Page processMarkdownImagesOnNoteCreation(Page note, String draftId, long userIdentityId) throws WikiException {
+    String source = note.getMarkdownContent();
+    if (StringUtils.isNotEmpty(draftId) && !draftId.equals("null")) {
+      String sourceObjectType = WikiDraftPageAttachmentPlugin.OBJECT_TYPE;
+      attachmentService.moveAttachments(sourceObjectType,
+                                        draftId,
+                                        note.getAttachmentObjectType(),
+                                        note.getId(),
+                                        null,
+                                        userIdentityId);
+      if (source != null) {
+        source = source.replace("/attachments/" + sourceObjectType + "/" + draftId + "/",
+                                "/attachments/" + note.getAttachmentObjectType() + "/" + note.getId() + "/");
+      }
+    }
+    source = processMarkdownImages(source, note.getAttachmentObjectType(), note.getId(), userIdentityId);
+    if (!StringUtils.equals(source, note.getMarkdownContent())) {
+      note.setMarkdownContent(source);
+      renderMarkdown(note);
+      return dataStorage.updatePageContent(note, note.getContent(), source);
+    }
+    return note;
+  }
+
+  /**
+   * Attaches the images of a Markdown draft's source to the object its
+   * rich-text images go to: the target note, or the draft itself for a new
+   * note.
+   *
+   * @param draft the draft sent by the caller
+   * @param source the source to process
+   * @param userIdentityId the user's identity id
+   * @return the source with its image targets rewritten
+   */
+  private String processDraftMarkdownImages(DraftPage draft, String source, long userIdentityId) {
+    return processMarkdownImages(source,
+                                 draft.getAttachmentObjectType(),
+                                 StringUtils.isNotEmpty(draft.getTargetPageId()) ? draft.getTargetPageId() : draft.getId(),
+                                 userIdentityId);
+  }
+
+  /**
+   * Attaches the images of a Markdown source to an object and rewrites their
+   * targets in the source: an editor upload ({@code upload:<id>}) is saved as
+   * an attachment, and an image attached to another object is copied when the
+   * user may read that object. Any other target, and an image that cannot be
+   * attached, stays as it is.
+   *
+   * @param source the Markdown source, may be null
+   * @param objectType the attachment object type
+   * @param objectId the attachment object id
+   * @param userId the user's identity id
+   * @return the source with its image targets rewritten
+   */
+  private String processMarkdownImages(String source, String objectType, String objectId, long userId) {
+    if (StringUtils.isEmpty(source) || StringUtils.isEmpty(objectId)) {
+      return source;
+    }
+    return NoteMarkdownRenderer.rewriteImageTargets(source,
+                                                    target -> rewriteMarkdownImageTarget(target, objectType, objectId, userId));
+  }
+
+  /**
+   * Attaches one image target of a Markdown source to an object.
+   *
+   * @param target the image target
+   * @param objectType the attachment object type
+   * @param objectId the attachment object id
+   * @param userId the user's identity id
+   * @return the attachment URL, or null to keep the target
+   */
+  private String rewriteMarkdownImageTarget(String target, String objectType, String objectId, long userId) {
+    try {
+      if (target.startsWith(NoteMarkdownNodeVisitor.UPLOAD_SCHEME)) {
+        String fileId = saveUploadedImage(target.substring(NoteMarkdownNodeVisitor.UPLOAD_SCHEME.length()),
+                                          objectType,
+                                          objectId,
+                                          userId);
+        return fileId == null ? null : attachmentUrl(objectType, objectId, fileId);
+      }
+      Matcher matcher = ATTACHMENT_TARGET_PATTERN.matcher(target);
+      if (matcher.find() && !matcher.group(2).equals(objectId)) {
+        String copiedFileId = copyReadableAttachment(matcher.group(1), matcher.group(2), matcher.group(3), objectType, objectId, userId);
+        return copiedFileId == null ? null : attachmentUrl(objectType, objectId, copiedFileId);
+      }
+    } catch (Exception e) {
+      log.error("Error while saving an image of a Markdown note", e);
+    }
+    return null;
+  }
+
+  /**
+   * Builds the URL an attached image is served at.
+   *
+   * @param objectType the attachment object type
+   * @param objectId the attachment object id
+   * @param fileId the file id
+   * @return the attachment URL
+   */
+  private String attachmentUrl(String objectType, String objectId, String fileId) {
+    return String.format("/portal/rest/v1/social/attachments/%s/%s/%s", objectType, objectId, fileId);
+  }
+
+  /**
+   * Saves an uploaded image as an attachment of an object, then releases the
+   * upload.
+   *
+   * @param uploadId the upload id
+   * @param objectType the attachment object type
+   * @param objectId the attachment object id
+   * @param userId the user's identity id
+   * @return the attached file id, or null when the upload is gone or not
+   *         complete
+   * @throws Exception when the attachment cannot be saved
+   */
+  private String saveUploadedImage(String uploadId, String objectType, String objectId, long userId) throws Exception {
+    UploadResource uploadResource = uploadService.getUploadResource(uploadId);
+    if (uploadResource == null || uploadResource.getStatus() == UploadResource.UPLOADING_STATUS) {
+      return null;
+    }
+    try {
+      UploadedAttachmentDetail uploadedAttachmentDetail = new UploadedAttachmentDetail(uploadResource);
+      attachmentService.saveAttachment(uploadedAttachmentDetail, objectType, objectId, null, userId);
+      return uploadedAttachmentDetail.getId();
+    } finally {
+      uploadService.removeUploadResource(uploadId);
+    }
+  }
+
   private String saveUploadedContentImages(String content, String objectType, String objectId, long userId) {
     if (StringUtils.isEmpty(content)) {
       return content;
@@ -3116,26 +3293,17 @@ public class NoteServiceImpl implements NoteService {
         String imgElement = matcher.group(0);
         String uploadId = matcher.group(1);
         String imgSrc = matcher.group(2);
-        UploadResource uploadResource = uploadService.getUploadResource(uploadId);
-
-        if (uploadResource != null && uploadResource.getStatus() != UploadResource.UPLOADING_STATUS) {
-          try {
-            UploadedAttachmentDetail uploadedAttachmentDetail = new UploadedAttachmentDetail(uploadResource);
-            attachmentService.saveAttachment(uploadedAttachmentDetail, objectType, objectId, null, userId);
-
-            String fileId = uploadedAttachmentDetail.getId();
-            String newSrc = String.format("src=\"/portal/rest/v1/social/attachments/%s/%s/%s\"", objectType, objectId, fileId);
-            String archivedUploadId = String.format("archived_cke_uploadId=\"%s\"", uploadId);
-            // Replace the entire img tag with the new src
-            String newImgTag =
-                             imgElement.replaceAll("cke_upload_id=\"[^\"]*\"", String.format("%s %s", archivedUploadId, newSrc));
-            if (StringUtils.isNotBlank(imgSrc)) {
-              newImgTag = newImgTag.replace(imgSrc, "");
-            }
-            content = content.replace(imgElement, newImgTag);
-          } finally {
-            uploadService.removeUploadResource(uploadId);
+        String fileId = saveUploadedImage(uploadId, objectType, objectId, userId);
+        if (fileId != null) {
+          String newSrc = String.format("src=\"%s\"", attachmentUrl(objectType, objectId, fileId));
+          String archivedUploadId = String.format("archived_cke_uploadId=\"%s\"", uploadId);
+          // Replace the entire img tag with the new src
+          String newImgTag =
+                           imgElement.replaceAll("cke_upload_id=\"[^\"]*\"", String.format("%s %s", archivedUploadId, newSrc));
+          if (StringUtils.isNotBlank(imgSrc)) {
+            newImgTag = newImgTag.replace(imgSrc, "");
           }
+          content = content.replace(imgElement, newImgTag);
         }
       }
     } catch (Exception e) {

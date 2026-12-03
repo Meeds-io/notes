@@ -18,19 +18,37 @@
  */
 package org.exoplatform.wiki.service;
 
-import java.util.Date;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import java.io.ByteArrayInputStream;
+import java.lang.reflect.Field;
+import java.util.Collections;
+import java.util.Date;
+import java.util.List;
+
+import org.exoplatform.commons.file.model.FileItem;
+import org.exoplatform.commons.file.services.FileService;
 import org.exoplatform.portal.config.model.PortalConfig;
 import org.exoplatform.services.security.Identity;
+import org.exoplatform.social.attachment.AttachmentService;
 import org.exoplatform.social.core.manager.IdentityManager;
+import org.exoplatform.social.core.space.spi.SpaceService;
+import org.exoplatform.upload.UploadResource;
+import org.exoplatform.upload.UploadService;
 import org.exoplatform.wiki.jpa.BaseTest;
 import org.exoplatform.wiki.model.DraftPage;
 import org.exoplatform.wiki.model.Page;
 import org.exoplatform.wiki.model.PageVersion;
 import org.exoplatform.wiki.model.Wiki;
+import org.exoplatform.wiki.service.plugin.WikiDraftPageAttachmentPlugin;
+import org.exoplatform.wiki.service.plugin.WikiPageAttachmentPlugin;
 import org.exoplatform.wiki.storage.NoteDataStorage;
 import org.exoplatform.wiki.utils.NoteConstants;
 
+import io.meeds.notes.model.NotePageProperties;
 import io.meeds.notes.util.NoteMarkdownRenderer;
 
 /**
@@ -65,6 +83,10 @@ public class TestMarkdownNoteService extends BaseTest {
 
   private Wiki                  portalWiki;
 
+  private Object                originalUploadService;
+
+  private static final String   ATTACHMENTS = "/portal/rest/v1/social/attachments/";
+
   /**
    * Gets the services and an empty portal notebook.
    *
@@ -79,6 +101,149 @@ public class TestMarkdownNoteService extends BaseTest {
     identityManager = getContainer().getComponentInstanceOfType(IdentityManager.class);
     portalWiki = getOrCreateWiki(wikiService, PortalConfig.PORTAL_TYPE, PORTAL_NAME);
     removeWikiPages(noteService, PortalConfig.PORTAL_TYPE, PORTAL_NAME);
+    originalUploadService = uploadServiceField().get(noteService);
+  }
+
+  /**
+   * Puts the container's upload service back into the note service.
+   *
+   * @throws Exception when the field cannot be written
+   */
+  @Override
+  public void tearDown() throws Exception {
+    uploadServiceField().set(noteService, originalUploadService);
+    super.tearDown();
+  }
+
+  /**
+   * An image uploaded in the editor of an existing note is attached once; its
+   * target becomes the attachment URL in the source and the HTML; saving the
+   * stored source again attaches nothing more.
+   *
+   * @throws Exception when the service fails
+   */
+  public void testUploadOnUpdateIsAttachedOnce() throws Exception {
+    AttachmentService attachmentService = registerNoteAttachmentPlugins();
+    bindMockedUploadService();
+    Page created = createMarkdownNote("mdUpload", SOURCE_V1);
+    Page toSave = noteService.getNoteById(created.getId());
+    toSave.setMarkdownContent("![cat](upload:u1)\n");
+    noteService.updateNote(toSave, PageUpdateType.EDIT_PAGE_CONTENT, ROOT);
+
+    List<String> fileIds = attachmentService.getAttachmentFileIds(WikiPageAttachmentPlugin.OBJECT_TYPE, created.getId());
+    assertEquals(1, fileIds.size());
+    String url = ATTACHMENTS + WikiPageAttachmentPlugin.OBJECT_TYPE + "/" + created.getId() + "/" + fileIds.get(0);
+    Page stored = noteService.getNoteById(created.getId());
+    assertEquals("![cat](" + url + ")\n", stored.getMarkdownContent());
+    assertTrue(stored.getContent().contains("<img src=\"" + url + "\""));
+
+    for (int i = 0; i < 2; i++) {
+      Page again = noteService.getNoteById(created.getId());
+      noteService.updateNote(again, PageUpdateType.EDIT_PAGE_CONTENT, ROOT);
+    }
+    assertEquals(fileIds, attachmentService.getAttachmentFileIds(WikiPageAttachmentPlugin.OBJECT_TYPE, created.getId()));
+    assertEquals("![cat](" + url + ")\n", noteService.getNoteById(created.getId()).getMarkdownContent());
+  }
+
+  /**
+   * A note created from a draft whose image was uploaded points, in source
+   * and HTML, at the note's own attachment, moved from the draft; saving it
+   * twice keeps exactly one attachment.
+   *
+   * @throws Exception when the service fails
+   */
+  public void testNoteFromDraftPointsAtItsOwnAttachment() throws Exception {
+    AttachmentService attachmentService = registerNoteAttachmentPlugins();
+    bindMockedUploadService();
+    DraftPage draft = new DraftPage();
+    draft.setTitle("mdDraftImage");
+    draft.setSyntax(NoteConstants.MARKDOWN_SYNTAX);
+    draft.setMarkdownContent("![cat](upload:u2)\n");
+    draft.setAttachmentObjectType(WikiDraftPageAttachmentPlugin.OBJECT_TYPE);
+    draft = noteService.createDraftForNewPage(draft, new Date().getTime(), identityId(ROOT));
+    List<String> draftFileIds = attachmentService.getAttachmentFileIds(WikiDraftPageAttachmentPlugin.OBJECT_TYPE, draft.getId());
+    assertEquals(1, draftFileIds.size());
+    String draftUrl = ATTACHMENTS + WikiDraftPageAttachmentPlugin.OBJECT_TYPE + "/" + draft.getId() + "/" + draftFileIds.get(0);
+    assertEquals("![cat](" + draftUrl + ")\n", noteService.getDraftNoteById(draft.getId()).getMarkdownContent());
+
+    Page note = new Page("mdFromDraft", "mdFromDraft");
+    note.setSyntax(NoteConstants.MARKDOWN_SYNTAX);
+    note.setMarkdownContent(noteService.getDraftNoteById(draft.getId()).getMarkdownContent());
+    note.setProperties(new NotePageProperties(Long.parseLong(draft.getId()), null, null, false, false, true));
+    Page created = noteService.createNote(portalWiki, "Home", note, ROOT);
+
+    String noteUrl = ATTACHMENTS + WikiPageAttachmentPlugin.OBJECT_TYPE + "/" + created.getId() + "/" + draftFileIds.get(0);
+    for (int i = 0; i < 2; i++) {
+      Page again = noteService.getNoteById(created.getId());
+      noteService.updateNote(again, PageUpdateType.EDIT_PAGE_CONTENT, ROOT);
+    }
+    Page stored = noteService.getNoteById(created.getId());
+    assertEquals("![cat](" + noteUrl + ")\n", stored.getMarkdownContent());
+    assertTrue(stored.getContent().contains("<img src=\"" + noteUrl + "\""));
+    assertEquals(draftFileIds, attachmentService.getAttachmentFileIds(WikiPageAttachmentPlugin.OBJECT_TYPE, created.getId()));
+    assertTrue(attachmentService.getAttachmentFileIds(WikiDraftPageAttachmentPlugin.OBJECT_TYPE, draft.getId()).isEmpty());
+  }
+
+  /**
+   * An image attached to another note is copied to this one and its target
+   * rewritten to the copy.
+   *
+   * @throws Exception when the service fails
+   */
+  public void testCopiedImageIsAttachedAsACopy() throws Exception {
+    AttachmentService attachmentService = registerNoteAttachmentPlugins();
+    Page sourceNote = createMarkdownNote("mdImageSource", SOURCE_V1);
+    String fileId = attachImage(WikiPageAttachmentPlugin.OBJECT_TYPE, sourceNote.getId());
+    Page target = noteService.getNoteById(createMarkdownNote("mdImageTarget", SOURCE_V1).getId());
+    target.setMarkdownContent("![copy](" + ATTACHMENTS + "wikiPage/" + sourceNote.getId() + "/" + fileId + ")\n");
+    noteService.updateNote(target, PageUpdateType.EDIT_PAGE_CONTENT, ROOT);
+
+    List<String> targetFileIds = attachmentService.getAttachmentFileIds(WikiPageAttachmentPlugin.OBJECT_TYPE, target.getId());
+    assertEquals(1, targetFileIds.size());
+    assertFalse(fileId.equals(targetFileIds.get(0)));
+    assertEquals("![copy](" + ATTACHMENTS + "wikiPage/" + target.getId() + "/" + targetFileIds.get(0) + ")\n",
+                 noteService.getNoteById(target.getId()).getMarkdownContent());
+  }
+
+  /**
+   * An upload id whose upload is gone stays in the source, renders no image,
+   * and throws nothing.
+   *
+   * @throws Exception when the service fails
+   */
+  public void testGoneUploadStaysInPlace() throws Exception {
+    UploadService uploadService = mock(UploadService.class);
+    when(uploadService.getUploadResource(eq("gone"))).thenReturn(null);
+    uploadServiceField().set(noteService, uploadService);
+    Page target = noteService.getNoteById(createMarkdownNote("mdGoneUpload", SOURCE_V1).getId());
+    target.setMarkdownContent("![x](upload:gone)\n");
+    noteService.updateNote(target, PageUpdateType.EDIT_PAGE_CONTENT, ROOT);
+    Page stored = noteService.getNoteById(target.getId());
+    assertEquals("![x](upload:gone)\n", stored.getMarkdownContent());
+    assertFalse(stored.getContent().contains("<img"));
+  }
+
+  /**
+   * A translation saved with a newly uploaded image gets it attached to the
+   * note, its version pointing at the attachment.
+   *
+   * @throws Exception when the service fails
+   */
+  public void testTranslationUploadIsAttached() throws Exception {
+    AttachmentService attachmentService = registerNoteAttachmentPlugins();
+    bindMockedUploadService();
+    Page created = createMarkdownNote("mdTranslationUpload", SOURCE_V1);
+    Page translation = noteService.getNoteById(created.getId());
+    translation.setLang("fr");
+    translation.setMarkdownContent("![chat](upload:u3)\n");
+    noteService.createVersionOfNote(translation, ROOT.getUserId());
+
+    List<String> fileIds = attachmentService.getAttachmentFileIds(WikiPageAttachmentPlugin.OBJECT_TYPE, created.getId());
+    assertEquals(1, fileIds.size());
+    String url = ATTACHMENTS + WikiPageAttachmentPlugin.OBJECT_TYPE + "/" + created.getId() + "/" + fileIds.get(0);
+    PageVersion published = dataStorage.getPublishedVersionByPageIdAndLang(Long.valueOf(created.getId()), "fr");
+    assertEquals("![chat](" + url + ")\n", published.getMarkdownContent());
+    assertTrue(published.getContent().contains("<img src=\"" + url + "\""));
   }
 
   /**
@@ -262,7 +427,7 @@ public class TestMarkdownNoteService extends BaseTest {
     draft.setSyntax(NoteConstants.MARKDOWN_SYNTAX);
     draft.setMarkdownContent(SOURCE_V1);
     draft.setContent(CLIENT_HTML);
-    long userIdentityId = Long.parseLong(identityManager.getOrCreateUserIdentity(ROOT.getUserId()).getId());
+    long userIdentityId = identityId(ROOT);
     DraftPage created = noteService.createDraftForNewPage(draft, new Date().getTime(), userIdentityId);
     DraftPage stored = noteService.getDraftNoteById(created.getId());
     assertEquals(SOURCE_V1, stored.getMarkdownContent());
@@ -329,6 +494,83 @@ public class TestMarkdownNoteService extends BaseTest {
     assertEquals(target.getSyntax(), stored.getSyntax());
     assertNull(stored.getMarkdownContent());
     assertEquals("<p>draft</p>", stored.getContent());
+  }
+
+  /**
+   * Registers the note attachment plugins the webapp's configuration
+   * registers, which the test container lacks.
+   *
+   * @return the attachment service
+   */
+  private AttachmentService registerNoteAttachmentPlugins() {
+    AttachmentService attachmentService = getContainer().getComponentInstanceOfType(AttachmentService.class);
+    SpaceService spaceService = getContainer().getComponentInstanceOfType(SpaceService.class);
+    attachmentService.addPlugin(new WikiPageAttachmentPlugin(noteService, spaceService));
+    attachmentService.addPlugin(new WikiDraftPageAttachmentPlugin(noteService, spaceService));
+    return attachmentService;
+  }
+
+  /**
+   * Binds an upload service whose every upload is a complete PNG.
+   *
+   * @throws Exception when the field cannot be written
+   */
+  private void bindMockedUploadService() throws Exception {
+    UploadService uploadService = mock(UploadService.class);
+    UploadResource uploadResource = mock(UploadResource.class);
+    when(uploadResource.getUploadedSize()).thenReturn(12548d);
+    when(uploadResource.getStatus()).thenReturn(UploadResource.UPLOADED_STATUS);
+    when(uploadResource.getStoreLocation()).thenReturn(getClass().getResource("/images/John.png").getPath());
+    when(uploadService.getUploadResource(anyString())).thenReturn(uploadResource);
+    uploadServiceField().set(noteService, uploadService);
+  }
+
+  /**
+   * Returns the note service's upload service field, made accessible.
+   *
+   * @return the field
+   * @throws Exception when the field does not exist
+   */
+  private Field uploadServiceField() throws Exception {
+    Field field = noteService.getClass().getDeclaredField("uploadService");
+    field.setAccessible(true);
+    return field;
+  }
+
+  /**
+   * Attaches a stored image file to an object, as root.
+   *
+   * @param objectType the attachment object type
+   * @param objectId the object id
+   * @return the file id
+   * @throws Exception when the file or the attachment fails
+   */
+  private String attachImage(String objectType, String objectId) throws Exception {
+    byte[] content = new byte[] { 1, 2, 3 };
+    FileItem fileItem = getContainer().getComponentInstanceOfType(FileService.class)
+                                      .writeFile(new FileItem(null,
+                                                              "image.png",
+                                                              "image/png",
+                                                              "attachment",
+                                                              content.length,
+                                                              new Date(),
+                                                              ROOT.getUserId(),
+                                                              false,
+                                                              new ByteArrayInputStream(content)));
+    String fileId = String.valueOf(fileItem.getFileInfo().getId());
+    getContainer().getComponentInstanceOfType(AttachmentService.class)
+                  .createAttachment(fileId, objectType, objectId, null, identityId(ROOT), Collections.emptyMap());
+    return fileId;
+  }
+
+  /**
+   * Returns a user's social identity id.
+   *
+   * @param identity the user
+   * @return the identity id
+   */
+  private long identityId(Identity identity) {
+    return Long.parseLong(identityManager.getOrCreateUserIdentity(identity.getUserId()).getId());
   }
 
   /**
