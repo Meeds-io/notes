@@ -57,6 +57,9 @@ public class Page{
   /** The Markdown source of a Markdown note, null on a rich-text one. */
   private String                          markdownContent;
 
+  /** Set on a Markdown note read through REST: its source holds raw HTML, which the visual editor would drop. */
+  private boolean                         markdownHasRawHtml;
+
   private String                          title;
 
   private String                          comment;

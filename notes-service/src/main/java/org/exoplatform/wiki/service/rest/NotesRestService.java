@@ -119,6 +119,7 @@ import io.meeds.notes.model.NotePageProperties;
 import io.meeds.notes.rest.model.DraftPageEntity;
 import io.meeds.notes.rest.model.PageEntity;
 import io.meeds.notes.rest.model.PagePropertiesEntity;
+import io.meeds.notes.util.NoteMarkdownRenderer;
 import io.meeds.social.html.model.HtmlTransformerContext;
 import io.meeds.social.html.utils.HtmlUtils;
 
@@ -261,7 +262,8 @@ public class NotesRestService implements ResourceContainer {
         note.setLatestVersionId(pageVersion == null ? null : pageVersion.getId());
       }
       String content = note.getContent();
-      if (content.contains(Utils.NOTE_LINK)) {
+      // A Markdown note's HTML is the rendering of its source: never rewritten here
+      if (!noteService.isMarkdown(note) && content.contains(Utils.NOTE_LINK)) {
         while (content.contains(Utils.NOTE_LINK)) {
           String linkedParams = content.split(Utils.NOTE_LINK)[1].split("-//\"")[0];
           String NoteName = linkedParams.split("-////-")[2];
@@ -281,6 +283,7 @@ public class NotesRestService implements ResourceContainer {
       }
       content = sanitizeAndSubstituteMentions(note.getContent(), lang);
       note.setContent(content);
+      flagMarkdownRawHtml(note);
       note.setBreadcrumb(noteService.getBreadCrumb(noteBookType,
                                                    noteBookOwner,
                                                    note.getName(),
@@ -353,10 +356,11 @@ public class NotesRestService implements ResourceContainer {
         note.setChildren(noteService.getChildrenNoteOf(note, false, withChildren));
       }
       // check for old notes children container to update
-      if (note.getContent().contains("wiki-children-pages ck-widget")) {
+      if (!noteService.isMarkdown(note) && note.getContent().contains("wiki-children-pages ck-widget")) {
         note = updateChildrenContainer(note);
       }
       note.setContent(sanitizeAndSubstituteMentions(note.getContent(), lang));
+      flagMarkdownRawHtml(note);
       note.setBreadcrumb(noteService.getBreadCrumb(note.getWikiType(),
                                                    note.getWikiOwner(),
                                                    note.getName(),
@@ -469,6 +473,7 @@ public class NotesRestService implements ResourceContainer {
         return Response.status(Response.Status.NOT_FOUND).build();
       }
       draftNote.setContent(sanitizeAndSubstituteMentions(draftNote.getContent(), lang));
+      flagMarkdownRawHtml(draftNote);
       draftNote.setBreadcrumb(noteService.getBreadCrumb(parentPage.getWikiType(),
                                                         parentPage.getWikiOwner(),
                                                         draftNote.getId(),
@@ -515,6 +520,7 @@ public class NotesRestService implements ResourceContainer {
                                                                                      lang);
       if (draftNote != null) {
         draftNote.setContent(sanitizeAndSubstituteMentions(draftNote.getContent(), lang));
+        flagMarkdownRawHtml(draftNote);
       }
       return Response.ok(draftNote != null ? draftNote : org.json.JSONObject.NULL).cacheControl(cc).build();
     } catch (IllegalAccessException e) {
@@ -607,7 +613,8 @@ public class NotesRestService implements ResourceContainer {
       String currentUser = identity.getUserId();
       note.setAuthor(currentUser);
       note.setOwner(currentUser);
-      note.setSyntax(syntaxId);
+      // A client chooses Markdown, and only Markdown, for a new note; anything else is the default
+      note.setSyntax(NoteConstants.MARKDOWN_SYNTAX.equals(note.getSyntax()) ? NoteConstants.MARKDOWN_SYNTAX : syntaxId);
       note.setName(note.getTitle());
       note.setUrl("");
       Page createdNote = noteService.createNote(noteBook,
@@ -678,7 +685,10 @@ public class NotesRestService implements ResourceContainer {
       String syntaxId = noteBookService.getDefaultWikiSyntaxId();
       String currentUser = identity.getUserId();
       draftNoteToSave.setAuthor(currentUser);
-      draftNoteToSave.setSyntax(syntaxId);
+      // Markdown only for a draft of a new note: a draft of an existing note takes the note's format
+      draftNoteToSave.setSyntax(targetNote == null && NoteConstants.MARKDOWN_SYNTAX.equals(draftNoteToSave.getSyntax())
+                                                                                                                  ? NoteConstants.MARKDOWN_SYNTAX
+                                                                                                                  : syntaxId);
 
       if (targetNote != null) {
         DraftPage draftPage =
@@ -762,14 +772,16 @@ public class NotesRestService implements ResourceContainer {
         return Response.status(Response.Status.FORBIDDEN).build();
       }
       note_.setToBePublished(note.isToBePublished());
+      boolean contentChanged = isContentChanged(note_, note, null);
       if ((!note_.getTitle().equals(note.getTitle()))
           && (noteService.isExisting(noteBookType, noteBookOwner, TitleResolver.getId(note.getTitle(), false)))) {
         return Response.status(Response.Status.CONFLICT).entity(NOTE_NAME_EXISTS).build();
       }
-      if (!note_.getTitle().equals(note.getTitle()) && !note_.getContent().equals(note.getContent())) {
+      if (!note_.getTitle().equals(note.getTitle()) && contentChanged) {
         String newNoteName = TitleResolver.getId(note.getTitle(), false);
         note_.setTitle(note.getTitle());
         note_.setContent(note.getContent());
+        note_.setMarkdownContent(note.getMarkdownContent());
         if (!NoteConstants.NOTE_HOME_NAME.equals(note.getName()) && !note.getName().equals(newNoteName)) {
           noteService.renameNote(noteBookType, noteBookOwner, note_.getName(), newNoteName, note.getTitle());
           note_.setName(newNoteName);
@@ -785,8 +797,9 @@ public class NotesRestService implements ResourceContainer {
         note_.setTitle(note.getTitle());
         note_ = noteService.updateNote(note_, PageUpdateType.EDIT_PAGE_TITLE, identity);
         noteService.createVersionOfNote(note_, identity.getUserId(), true);
-      } else if (!note_.getContent().equals(note.getContent())) {
+      } else if (contentChanged) {
         note_.setContent(note.getContent());
+        note_.setMarkdownContent(note.getMarkdownContent());
         note_ = noteService.updateNote(note_, PageUpdateType.EDIT_PAGE_CONTENT, identity);
         noteService.createVersionOfNote(note_, identity.getUserId(), true);
       }
@@ -830,12 +843,17 @@ public class NotesRestService implements ResourceContainer {
         return Response.status(Response.Status.CONFLICT).entity(NOTE_NAME_EXISTS).build();
       }
       note_.setToBePublished(note.isToBePublished());
+      boolean markdown = noteService.isMarkdown(note_);
+      // A Markdown note compares its source in the request's language, never its HTML
+      String storedMarkdownContent = markdown ? getStoredMarkdownContent(note_, note.getLang()) : null;
+      boolean contentChanged = isContentChanged(note_, note, note.getLang());
       NotePageProperties notePageProperties = io.meeds.notes.rest.utils.EntityBuilder.toNotePageProperties(note.getProperties());
       String newNoteName = note_.getName();
-      if (!note_.getTitle().equals(note.getTitle()) && !note_.getContent().equals(note.getContent())) {
+      if (!note_.getTitle().equals(note.getTitle()) && contentChanged) {
         if (StringUtils.isBlank(note.getLang())) {
           note_.setTitle(note.getTitle());
           note_.setContent(note.getContent());
+          note_.setMarkdownContent(note.getMarkdownContent());
           note_.setProperties(notePageProperties);
           if (!NoteConstants.NOTE_HOME_NAME.equals(note.getName()) && !note.getName().equals(newNoteName) && !note.getWikiType().equals(TC_NOTE_TYPE)) {
             newNoteName = TitleResolver.getId(note.getTitle(), false);
@@ -848,6 +866,7 @@ public class NotesRestService implements ResourceContainer {
           note_.setLang(note.getLang());
           note_.setTitle(note.getTitle());
           note_.setContent(note.getContent());
+          note_.setMarkdownContent(note.getMarkdownContent());
           note_.setProperties(notePageProperties);
         }
         noteService.createVersionOfNote(note_, identity.getUserId(), true);
@@ -871,21 +890,26 @@ public class NotesRestService implements ResourceContainer {
           note_.setLang(note.getLang());
           note_.setTitle(note.getTitle());
           note_.setProperties(notePageProperties);
+          if (markdown) {
+            note_.setMarkdownContent(storedMarkdownContent);
+          }
         }
         noteService.createVersionOfNote(note_, identity.getUserId());
         if (!Utils.ANONYM_IDENTITY.equals(identity.getUserId())) {
           WikiPageParams noteParams = new WikiPageParams(note_.getWikiType(), note_.getWikiOwner(), newNoteName);
           noteService.removeDraftOfNote(noteParams, note.getLang());
         }
-      } else if (!note_.getContent().equals(note.getContent())) {
+      } else if (contentChanged) {
         if (StringUtils.isBlank(note.getLang())) {
           note_.setContent(note.getContent());
+          note_.setMarkdownContent(note.getMarkdownContent());
           note_.setProperties(notePageProperties);
           note_ = noteService.updateNote(note_, PageUpdateType.EDIT_PAGE_CONTENT, identity);
         } else {
           note_ = noteService.updateNote(note_, PageUpdateType.EDIT_PAGE_CONTENT, identity);
           note_.setLang(note.getLang());
           note_.setContent(note.getContent());
+          note_.setMarkdownContent(note.getMarkdownContent());
           note_.setProperties(notePageProperties);
         }
         noteService.createVersionOfNote(note_, identity.getUserId(), true);
@@ -901,6 +925,9 @@ public class NotesRestService implements ResourceContainer {
           note_ = noteService.updateNote(note_, PageUpdateType.EDIT_PAGE_PROPERTIES, identity);
           note_.setLang(note.getLang());
           note_.setProperties(notePageProperties);
+          if (markdown) {
+            note_.setMarkdownContent(storedMarkdownContent);
+          }
         }
         noteService.createVersionOfNote(note_, identity.getUserId(), true);
         if (!Utils.ANONYM_IDENTITY.equals(identity.getUserId())) {
@@ -1698,6 +1725,57 @@ public class NotesRestService implements ResourceContainer {
       wikiOwner = wikiOwner.substring(0, wikiOwner.length() - 1);
     }
     return wikiOwner;
+  }
+
+  /**
+   * Tells whether an update request changes a note's content. A rich-text
+   * note compares its HTML, as before. A Markdown note compares the request's
+   * source with the stored source of the request's language; a request with no
+   * source leaves the content unchanged, so a client that sends the rendered
+   * HTML back never versions it.
+   *
+   * @param storedNote the stored note, in its default language
+   * @param request the update request
+   * @param lang the language of the update, null or blank for the default one
+   * @return true when the content changed
+   */
+  private boolean isContentChanged(Page storedNote, PageEntity request, String lang) {
+    if (!noteService.isMarkdown(storedNote)) {
+      return !storedNote.getContent().equals(request.getContent());
+    }
+    return request.getMarkdownContent() != null
+        && !request.getMarkdownContent().equals(getStoredMarkdownContent(storedNote, lang));
+  }
+
+  /**
+   * Returns the stored source of a Markdown note in a language: the note's own
+   * for the default language, a blank one included, else that language's
+   * published version, falling back to the note's own when the language has
+   * no version yet, as {@link #getCurrentNoteProperties} does.
+   *
+   * @param storedNote the stored note, in its default language
+   * @param lang the language, null or blank for the default one
+   * @return the stored source
+   */
+  private String getStoredMarkdownContent(Page storedNote, String lang) {
+    if (StringUtils.isBlank(lang)) {
+      return storedNote.getMarkdownContent();
+    }
+    PageVersion publishedVersion = noteService.getPublishedVersionByPageIdAndLang(Long.valueOf(storedNote.getId()), lang.trim());
+    return publishedVersion == null ? storedNote.getMarkdownContent() : publishedVersion.getMarkdownContent();
+  }
+
+  /**
+   * Tells the editor whether a Markdown note's source holds raw HTML, which its
+   * visual mode would drop. The source itself is returned raw, never
+   * sanitised: it is text the editor parses, not markup a browser renders.
+   *
+   * @param note the note or draft read
+   */
+  private void flagMarkdownRawHtml(Page note) {
+    if (noteService.isMarkdown(note)) {
+      note.setMarkdownHasRawHtml(NoteMarkdownRenderer.hasRawHtml(note.getMarkdownContent()));
+    }
   }
 
   // mirrors getNoteByIdAndLang: a translation's properties live on its published version, and it
