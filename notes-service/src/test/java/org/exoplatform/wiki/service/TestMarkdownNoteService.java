@@ -378,10 +378,11 @@ public class TestMarkdownNoteService extends BaseTest {
   }
 
   /**
-   * A summary change on a Markdown translation, as the MCP set_note_summary,
-   * set_note_cover and remove_note_cover tools make it (the note read in that
-   * language, its properties set, a version created), versions that
-   * translation's own source, byte-identical.
+   * A summary change on a Markdown translation, as the MCP set_note_summary
+   * tool makes it (the note read in that language, its properties set, a
+   * version created), versions that translation's own source, byte-identical.
+   * set_note_cover and remove_note_cover write the version through the same
+   * calls.
    *
    * @throws Exception when the service fails
    */
