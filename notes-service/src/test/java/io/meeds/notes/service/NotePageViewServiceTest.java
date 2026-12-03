@@ -46,7 +46,6 @@ import org.exoplatform.portal.mop.page.PageState;
 import org.exoplatform.portal.mop.service.LayoutService;
 import org.exoplatform.portal.pom.spi.portlet.Portlet;
 import org.exoplatform.services.organization.OrganizationService;
-import org.exoplatform.services.security.IdentityConstants;
 import org.exoplatform.services.security.IdentityRegistry;
 import org.exoplatform.services.security.MembershipEntry;
 import org.exoplatform.upload.UploadResource;
@@ -62,6 +61,7 @@ import org.exoplatform.wiki.model.Page;
 import org.exoplatform.wiki.model.Wiki;
 import org.exoplatform.wiki.service.NoteService;
 import org.exoplatform.wiki.service.WikiService;
+import org.exoplatform.social.core.space.spi.SpaceService;
 import org.exoplatform.wiki.service.plugin.WikiPageAttachmentPlugin;
 
 import io.meeds.layout.model.PortletInstancePreference;
@@ -551,10 +551,10 @@ public class NotePageViewServiceTest extends BaseTest { // NOSONAR
   }
 
   /**
-   * A page data save attaches no file to the target note and leaves every
-   * file reference as named, whatever note or file it names. A mutant that
-   * clones the named files attaches them to the target note and rewrites the
-   * references.
+   * The first-render import of a duplicated page's data attaches no file to
+   * the new note and writes the content as exported, whatever note or file it
+   * names. A mutant that clones the named files attaches them to the new note
+   * and rewrites the references.
    */
   @SneakyThrows
   public void testSavePageDataClonesNoFileFromAnyNote() {
@@ -576,12 +576,54 @@ public class NotePageViewServiceTest extends BaseTest { // NOSONAR
 
     String content = imageTag(sourcePage.getId(), sourceImageId) + imageTag(sourcePage.getId(), unattachedFileId)
         + imageTag(userNote.getId(), userNoteImageId);
+    sourcePage.setContent(content);
+    noteService.updateNote(sourcePage);
+
+    // The page duplication writes the note page data into the data.init
+    // preference, which the new window's first render passes to savePageData
+    List<PortletInstancePreference> exportedPreferences =
+                                                        new NoteSingleViewRenderPlugin(notePageViewService).generatePreferences(null,
+                                                                                                                                new Portlet().setValue("name",
+                                                                                                                                                       sourceName),
+                                                                                                                                null);
+    NotePageData pageData = JsonUtils.fromJsonString(exportedPreferences.get(0).getValue(), NotePageData.class);
     String targetName = PAGE_NOTE_NAME_PREFIX + Math.abs(RANDOM.nextLong());
     cmsService.saveSettingName(NotePageViewService.CMS_CONTENT_TYPE, targetName, pageReference, 0l, USER_IDENTITY_ID);
-    Page targetPage = notePageViewService.savePageData(targetName, new NotePageData(Map.of("", content)));
+    Page targetPage = notePageViewService.savePageData(targetName, pageData);
 
     assertTrue(attachmentService.getAttachmentFileIds(WikiPageAttachmentPlugin.OBJECT_TYPE, targetPage.getId()).isEmpty());
     assertEquals(content, noteService.getNoteById(targetPage.getId()).getContent());
+  }
+
+  /**
+   * The first-render import writes nothing on a setting whose note already
+   * exists: no file is attached to it and its stored content is unchanged.
+   * The attachment plugins are registered so that a write processing the
+   * content's images would copy the readable file. A mutant that writes the
+   * existing note attaches a copy of the file to it.
+   */
+  @SneakyThrows
+  public void testSavePageDataWritesNothingOnAnExistingNote() {
+    AttachmentService attachmentService = getContainer().getComponentInstanceOfType(AttachmentService.class);
+    attachmentService.addPlugin(new WikiPageAttachmentPlugin(noteService,
+                                                             getContainer().getComponentInstanceOfType(SpaceService.class)));
+    String pageReference = createPage(PAGE_NAME_PREFIX + RANDOM.nextLong(), USERS_GROUP, ADMINISTRATORS_GROUP);
+
+    String sourceName = PAGE_NOTE_NAME_PREFIX + Math.abs(RANDOM.nextLong());
+    cmsService.saveSettingName(NotePageViewService.CMS_CONTENT_TYPE, sourceName, pageReference, 0l, USER_IDENTITY_ID);
+    Page sourcePage = notePageViewService.saveNotePage(sourceName, "source", null, registerAdministratorUser(USERNAME));
+    String sourceImageId = attachImage(attachmentService, sourcePage.getId());
+
+    String targetName = PAGE_NOTE_NAME_PREFIX + Math.abs(RANDOM.nextLong());
+    cmsService.saveSettingName(NotePageViewService.CMS_CONTENT_TYPE, targetName, pageReference, 0l, USER_IDENTITY_ID);
+    Page targetPage = notePageViewService.saveNotePage(targetName, "target", null, registerAdministratorUser(USERNAME));
+
+    Page savedPage = notePageViewService.savePageData(targetName,
+                                                      new NotePageData(Map.of("", imageTag(sourcePage.getId(), sourceImageId))));
+
+    assertEquals(targetPage.getId(), savedPage.getId());
+    assertTrue(attachmentService.getAttachmentFileIds(WikiPageAttachmentPlugin.OBJECT_TYPE, targetPage.getId()).isEmpty());
+    assertEquals("target", noteService.getNoteById(targetPage.getId()).getContent());
   }
 
   private String imageTag(String noteId, String fileId) {

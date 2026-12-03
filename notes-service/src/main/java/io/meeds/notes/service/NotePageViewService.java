@@ -164,11 +164,30 @@ public class NotePageViewService {
     return pageData;
   }
 
+  /**
+   * Creates the note of a setting from the contents of the window's
+   * {@code data.init} preference, at the window's first render, as the super
+   * user: the default content, then each translation. It only creates: a
+   * setting whose note already exists is left untouched and its note
+   * returned. No file is copied: the contents keep naming the files as they
+   * were written.
+   *
+   * @param  name     the setting name of the note to create
+   * @param  pageData the contents per language, the default content under the
+   *                    empty key
+   * @return          the setting's note, null when the data holds no
+   *                  contents
+   */
   @SneakyThrows
   public Page savePageData(String name, NotePageData pageData) {
     Map<String, String> pages = pageData.getPages();
     if (MapUtils.isEmpty(pages)) {
       return null;
+    }
+    CMSSetting setting = cmsService.getSetting(CMS_CONTENT_TYPE, name);
+    Page existingPage = setting == null ? null : getNotePage(setting, null);
+    if (existingPage != null) {
+      return existingPage;
     }
     String pageContent = pages.get(DEFAULT_CONTENT_LANG);
     Identity identity = userACL.getUserIdentity(userACL.getSuperUser());
