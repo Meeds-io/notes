@@ -25,6 +25,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -37,6 +38,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import org.exoplatform.portal.config.UserACL;
 import org.exoplatform.portal.mop.page.PageKey;
 import org.exoplatform.services.resources.LocaleConfig;
 import org.exoplatform.services.resources.LocaleConfigService;
@@ -53,7 +55,8 @@ import io.meeds.social.cms.service.CMSService;
 
 /**
  * The first-render import of a window's data only creates the note of a
- * setting: whatever the lookups answer, no path of it updates a note.
+ * setting: with a note found at the lookup, and with a note created between
+ * two lookups, no note is updated.
  */
 @ExtendWith(MockitoExtension.class)
 class NotePageViewServiceFirstRenderTest {
@@ -81,17 +84,22 @@ class NotePageViewServiceFirstRenderTest {
   @Mock
   private LocaleConfig        localeConfig;
 
+  @Mock
+  private UserACL             userACL;
+
   private NotePageViewService notePageViewService;
 
   @BeforeEach
   void setUp() throws Exception {
-    notePageViewService = new NotePageViewService(noteService, noteBookService, cmsService, null, null, null, localeConfigService);
+    notePageViewService = new NotePageViewService(noteService, noteBookService, cmsService, null, null, userACL, localeConfigService);
     lenient().when(localeConfigService.getDefaultLocaleConfig()).thenReturn(localeConfig);
     lenient().when(localeConfig.getLocale()).thenReturn(Locale.ENGLISH);
+    lenient().when(userACL.getSuperUser()).thenReturn("root");
+    lenient().when(userACL.getUserIdentity("root")).thenReturn(new Identity("root"));
     when(cmsService.getSetting(CMS_CONTENT_TYPE, NAME)).thenReturn(setting);
-    when(setting.getName()).thenReturn(NAME);
+    lenient().when(setting.getName()).thenReturn(NAME);
     when(setting.getPageReference()).thenReturn(new PageKey("group", "/platform/users", "page").format());
-    when(noteBookService.getWikiByTypeAndOwner(anyString(), anyString())).thenReturn(noteBook);
+    lenient().when(noteBookService.getWikiByTypeAndOwner(anyString(), anyString())).thenReturn(noteBook);
   }
 
   @Test
@@ -104,7 +112,21 @@ class NotePageViewServiceFirstRenderTest {
     assertSame(existingNote, savedPage);
     verify(noteService, never()).updateNote(any(Page.class), any(PageUpdateType.class), nullable(Identity.class));
     verify(noteService, never()).updateNote(any(Page.class), any(PageUpdateType.class));
-    verify(noteService, never()).createNote(any(Wiki.class), any(Page.class), any(Page.class));
+    verify(noteService, never()).createNote(any(Wiki.class), any(), any(Page.class));
+  }
+
+  @Test
+  void savePageDataCreatesTheNoteOnceAndUpdatesNoneWhenTheNoteAppearsAfterTheFirstLookup() throws Exception {
+    Page createdNote = new Page(NAME, NAME);
+    when(noteService.getNoteOfNoteBookByName(anyString(), anyString(), anyString())).thenReturn(null, createdNote);
+    lenient().when(noteService.updateNote(any(Page.class), any(PageUpdateType.class), nullable(Identity.class))).thenReturn(createdNote);
+
+    Page savedPage = notePageViewService.savePageData(NAME, new NotePageData(Map.of("", "content")));
+
+    assertSame(createdNote, savedPage);
+    verify(noteService, never()).updateNote(any(Page.class), any(PageUpdateType.class), nullable(Identity.class));
+    verify(noteService, never()).updateNote(any(Page.class), any(PageUpdateType.class));
+    verify(noteService, times(1)).createNote(any(Wiki.class), any(), any(Page.class));
   }
 
 }

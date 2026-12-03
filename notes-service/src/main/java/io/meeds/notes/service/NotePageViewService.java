@@ -392,12 +392,7 @@ public class NotePageViewService {
       if (getNotePage(pageKey, name, null) != null) {
         return null;
       }
-      Page page = new Page(name, name);
-      page.setContent(content);
-      page.setCreatedDate(new Date());
-      page.setUpdatedDate(new Date());
-      page.setOwner(IdentityConstants.SYSTEM);
-      noteService.createNote(noteBook, noteBook.getWikiHome(), page);
+      createSystemNote(noteBook, name, content);
       return getNotePage(pageKey, name, null);
     } catch (Exception e) {
       throw new IllegalStateException(String.format("Error creating note with name %s referenced in page %s",
@@ -405,6 +400,20 @@ public class NotePageViewService {
                                                     pageKey),
                                       e);
     }
+  }
+
+  /**
+   * Creates the note of a setting, owned by the system, through the creation
+   * that takes no identity, so that the content's rights stay those of the
+   * setting.
+   */
+  private void createSystemNote(Wiki noteBook, String name, String content) throws WikiException {
+    Page page = new Page(name, name);
+    page.setContent(content);
+    page.setCreatedDate(new Date());
+    page.setUpdatedDate(new Date());
+    page.setOwner(IdentityConstants.SYSTEM);
+    noteService.createNote(noteBook, noteBook.getWikiHome(), page);
   }
 
   private Page persistNotePage(String name,
@@ -418,12 +427,7 @@ public class NotePageViewService {
       Wiki noteBook = getNote(pageKey);
       Page page = getNotePage(pageKey, name, null);
       if (page == null) {
-        page = new Page(name, name);
-        page.setContent(content);
-        page.setCreatedDate(new Date());
-        page.setUpdatedDate(new Date());
-        page.setOwner(IdentityConstants.SYSTEM);
-        noteService.createNote(noteBook, noteBook.getWikiHome(), page);
+        createSystemNote(noteBook, name, content);
       } else {
         String defaultLang = getDefaultLanguage();
         Page pageWithLang = getNotePage(pageKey, name, lang);
