@@ -55,8 +55,9 @@ import io.meeds.social.cms.service.CMSService;
 
 /**
  * The first-render import of a window's data only creates the note of a
- * setting: with a note found at the lookup, and with a note created between
- * two lookups, no note is updated.
+ * setting: with a note found at the lookup, no note is created or updated, and
+ * on the creation path (the lookup that follows the creation finds the created
+ * note) exactly one note is created and none is updated.
  */
 @ExtendWith(MockitoExtension.class)
 class NotePageViewServiceFirstRenderTest {
@@ -116,7 +117,7 @@ class NotePageViewServiceFirstRenderTest {
   }
 
   @Test
-  void savePageDataCreatesTheNoteOnceAndUpdatesNoneWhenTheNoteAppearsAfterTheFirstLookup() throws Exception {
+  void savePageDataCreatesTheNoteOnceAndUpdatesNoneOnTheCreationPath() throws Exception {
     Page createdNote = new Page(NAME, NAME);
     when(noteService.getNoteOfNoteBookByName(anyString(), anyString(), anyString())).thenReturn(null, createdNote);
     lenient().when(noteService.updateNote(any(Page.class), any(PageUpdateType.class), nullable(Identity.class))).thenReturn(createdNote);
