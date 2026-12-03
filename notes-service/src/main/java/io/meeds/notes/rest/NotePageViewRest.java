@@ -20,6 +20,7 @@ package io.meeds.notes.rest;
 
 import java.util.Date;
 import java.util.Locale;
+import java.util.Objects;
 
 import javax.annotation.security.RolesAllowed;
 import javax.ws.rs.FormParam;
@@ -38,8 +39,6 @@ import javax.ws.rs.core.Response;
 import javax.ws.rs.core.Response.Status;
 
 import org.apache.commons.lang3.LocaleUtils;
-
-import com.google.javascript.jscomp.jarjar.com.google.common.base.Objects;
 
 import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.commons.utils.HTMLEntityEncoder;
@@ -114,7 +113,7 @@ public class NotePageViewRest implements ResourceContainer {
       content = transformContent(content, lang);
       note.setContent(content);
       Date updatedDate = note.getUpdatedDate();
-      EntityTag eTag = new EntityTag(String.valueOf(Objects.hashCode(name, lang, String.valueOf(updatedDate.getTime()))));
+      EntityTag eTag = new EntityTag(String.valueOf(Objects.hash(name, lang, String.valueOf(updatedDate.getTime()))));
       Response.ResponseBuilder builder = request.evaluatePreconditions(eTag);
       if (builder == null) {
         builder = Response.ok(note);
