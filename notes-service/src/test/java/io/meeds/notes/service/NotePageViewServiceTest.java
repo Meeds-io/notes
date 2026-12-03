@@ -129,6 +129,8 @@ public class NotePageViewServiceTest extends BaseTest { // NOSONAR
     this.fileService = getContainer().getComponentInstanceOfType(FileService.class);
     this.wikiService = getContainer().getComponentInstanceOfType(WikiService.class);
     this.metadataService = getContainer().getComponentInstanceOfType(MetadataService.class);
+    attachmentService.addPlugin(new WikiPageAttachmentPlugin(noteService,
+                                                             getContainer().getComponentInstanceOfType(SpaceService.class)));
   }
 
   /**
@@ -551,7 +553,7 @@ public class NotePageViewServiceTest extends BaseTest { // NOSONAR
   }
 
   /**
-   * The first-render import of a duplicated page's data attaches no file to
+   * The first-render import of a duplicated section's or a site template's data attaches no file to
    * the new note and writes the content as exported, whatever note or file it
    * names. A mutant that clones the named files attaches them to the new note
    * and rewrites the references.
@@ -579,7 +581,7 @@ public class NotePageViewServiceTest extends BaseTest { // NOSONAR
     sourcePage.setContent(content);
     noteService.updateNote(sourcePage);
 
-    // The page duplication writes the note page data into the data.init
+    // The section duplication and the site templates write the note page data into the data.init
     // preference, which the new window's first render passes to savePageData
     List<PortletInstancePreference> exportedPreferences =
                                                         new NoteSingleViewRenderPlugin(notePageViewService).generatePreferences(null,
@@ -598,15 +600,13 @@ public class NotePageViewServiceTest extends BaseTest { // NOSONAR
   /**
    * The first-render import writes nothing on a setting whose note already
    * exists: no file is attached to it and its stored content is unchanged.
-   * The attachment plugins are registered so that a write processing the
+   * The note attachment plugin is registered so that a write processing the
    * content's images would copy the readable file. A mutant that writes the
    * existing note attaches a copy of the file to it.
    */
   @SneakyThrows
   public void testSavePageDataWritesNothingOnAnExistingNote() {
     AttachmentService attachmentService = getContainer().getComponentInstanceOfType(AttachmentService.class);
-    attachmentService.addPlugin(new WikiPageAttachmentPlugin(noteService,
-                                                             getContainer().getComponentInstanceOfType(SpaceService.class)));
     String pageReference = createPage(PAGE_NAME_PREFIX + RANDOM.nextLong(), USERS_GROUP, ADMINISTRATORS_GROUP);
 
     String sourceName = PAGE_NOTE_NAME_PREFIX + Math.abs(RANDOM.nextLong());

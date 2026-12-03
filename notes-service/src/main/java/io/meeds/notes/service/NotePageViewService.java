@@ -167,8 +167,9 @@ public class NotePageViewService {
   /**
    * Creates the note of a setting from the contents of the window's
    * {@code data.init} preference, at the window's first render, as the super
-   * user: the default content, then each translation. It only creates: a
-   * setting whose note already exists is left untouched and its note
+   * user: the default content, then each translation. It only creates: no
+   * path of it updates a note, and a setting whose note already exists, when
+   * the lookup before the creation finds it, is left untouched and its note
    * returned. No file is copied: the contents keep naming the files as they
    * were written.
    *
@@ -184,14 +185,10 @@ public class NotePageViewService {
     if (MapUtils.isEmpty(pages)) {
       return null;
     }
-    CMSSetting setting = cmsService.getSetting(CMS_CONTENT_TYPE, name);
-    Page existingPage = setting == null ? null : getNotePage(setting, null);
-    if (existingPage != null) {
-      return existingPage;
+    Page page = createNotePage(name, pages.get(DEFAULT_CONTENT_LANG));
+    if (page == null) {
+      return getNotePage(cmsService.getSetting(CMS_CONTENT_TYPE, name), null);
     }
-    String pageContent = pages.get(DEFAULT_CONTENT_LANG);
-    Identity identity = userACL.getUserIdentity(userACL.getSuperUser());
-    Page page = persistNotePage(name, pageContent, null, identity);
     pages.forEach((lang, content) -> {
       if (!StringUtils.equals(lang, page.getLang())) {
         try {
@@ -379,6 +376,35 @@ public class NotePageViewService {
                                                                                                                 currentUserAclIdentity),
                                                                     userIdentityId),
                           currentUserAclIdentity);
+  }
+
+  /**
+   * Creates the note of a setting, owned by the system, and writes nothing on
+   * a note that already exists.
+   *
+   * @return the created note, null when the setting's note already exists
+   */
+  private Page createNotePage(String name, String content) {
+    CMSSetting setting = cmsService.getSetting(CMS_CONTENT_TYPE, name);
+    PageKey pageKey = PageKey.create(setting.getPageReference());
+    try {
+      Wiki noteBook = getNote(pageKey);
+      if (getNotePage(pageKey, name, null) != null) {
+        return null;
+      }
+      Page page = new Page(name, name);
+      page.setContent(content);
+      page.setCreatedDate(new Date());
+      page.setUpdatedDate(new Date());
+      page.setOwner(IdentityConstants.SYSTEM);
+      noteService.createNote(noteBook, noteBook.getWikiHome(), page);
+      return getNotePage(pageKey, name, null);
+    } catch (Exception e) {
+      throw new IllegalStateException(String.format("Error creating note with name %s referenced in page %s",
+                                                    name,
+                                                    pageKey),
+                                      e);
+    }
   }
 
   private Page persistNotePage(String name,
