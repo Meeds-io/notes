@@ -374,6 +374,35 @@ public class TestMarkdownNoteService extends BaseTest {
   }
 
   /**
+   * A summary change on a Markdown translation, as the MCP set_note_summary,
+   * set_note_cover and remove_note_cover tools make it (the note read in that
+   * language, its properties set, a version created), versions that
+   * translation's own source, byte-identical.
+   *
+   * @throws Exception when the service fails
+   */
+  public void testPropertiesChangeOnTranslationKeepsItsSource() throws Exception {
+    Page created = createMarkdownNote("mdTranslationSummary", SOURCE_V1);
+    Page translation = noteService.getNoteById(created.getId());
+    translation.setLang("fr");
+    translation.setMarkdownContent(SOURCE_FR);
+    noteService.createVersionOfNote(translation, ROOT.getUserId());
+
+    Page read = noteService.getNoteByIdAndLang(Long.valueOf(created.getId()), ROOT, null, "fr");
+    NotePageProperties properties = new NotePageProperties();
+    properties.setNoteId(Long.parseLong(created.getId()));
+    properties.setSummary("un résumé");
+    read.setProperties(properties);
+    read.setLang("fr");
+    noteService.createVersionOfNote(read, ROOT.getUserId(), true);
+
+    PageVersion published = dataStorage.getPublishedVersionByPageIdAndLang(Long.valueOf(created.getId()), "fr");
+    assertEquals(SOURCE_FR, published.getMarkdownContent());
+    assertEquals(NoteMarkdownRenderer.render(SOURCE_FR), published.getContent());
+    assertEquals(SOURCE_V1, noteService.getNoteById(created.getId()).getMarkdownContent());
+  }
+
+  /**
    * A blank language reads the default source, as a null one does.
    *
    * @throws Exception when the service fails

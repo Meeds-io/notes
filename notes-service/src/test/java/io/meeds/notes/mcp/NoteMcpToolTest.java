@@ -38,6 +38,8 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
@@ -56,6 +58,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.MockitoJUnitRunner;
+import org.mockito.InOrder;
 import org.springframework.beans.factory.ObjectProvider;
 
 import org.exoplatform.commons.exception.ObjectNotFoundException;
@@ -2910,4 +2913,66 @@ public class NoteMcpToolTest {
   private interface CheckedSupplier<T> {
     T get() throws Exception; // NOSONAR
   }
+
+  /**
+   * update_note on a Markdown note takes its content argument as the source,
+   * never converted to HTML: the service renders it (EXO-96501).
+   *
+   * @throws Exception when the tool fails
+   */
+  @Test
+  public void updateNoteOnAMarkdownNoteSetsTheSourceUnconverted() throws Exception { // NOSONAR
+    Page note = mockPage(String.valueOf(NOTE_ID), "Note");
+    when(noteService.getNoteByIdAndLang(eq(NOTE_ID), eq(currentIdentity), eq(null), eq(null))).thenReturn(note);
+    when(noteService.canViewNote(note, USER)).thenReturn(true);
+    when(noteService.canEditNote(note, USER)).thenReturn(true);
+    when(noteService.isMarkdown(note)).thenReturn(true);
+    when(noteService.updateNote(eq(note), eq(PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE), eq(currentIdentity)))
+                                                                                                               .thenReturn(note);
+
+    runWithStaticMocks(() -> tool.updateNote(NOTE_ID, null, "# T\n\n**bold**", null));
+
+    InOrder order = inOrder(note, noteService);
+    order.verify(note).setMarkdownContent("# T\n\n**bold**");
+    order.verify(noteService).updateNote(note, PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE, currentIdentity);
+    order.verify(noteService).createVersionOfNote(note, USER, true);
+    verify(note, never()).setContent(contains("<strong>"));
+  }
+
+  /**
+   * A title-only update_note on a Markdown translation versions that
+   * translation's own source; a content update versions the new source, set
+   * after it (EXO-96501).
+   *
+   * @throws Exception when the tool fails
+   */
+  @Test
+  public void updateNoteOnAMarkdownTranslationVersionsItsOwnSource() throws Exception { // NOSONAR
+    Page defaultNote = mockPage(String.valueOf(NOTE_ID), "Note");
+    Page frNote = mockPage(String.valueOf(NOTE_ID), "Titre FR");
+    lenient().when(frNote.getLang()).thenReturn("fr");
+    lenient().when(frNote.getMarkdownContent()).thenReturn("# fr\n");
+    when(noteService.getNoteByIdAndLang(eq(NOTE_ID), eq(currentIdentity), eq(null), eq(null))).thenReturn(defaultNote);
+    when(noteService.getNoteByIdAndLang(eq(NOTE_ID), eq(currentIdentity), eq(null), eq("fr"))).thenReturn(frNote);
+    when(noteService.canViewNote(defaultNote, USER)).thenReturn(true);
+    when(noteService.canEditNote(defaultNote, USER)).thenReturn(true);
+    lenient().when(noteService.canViewNote(frNote, USER)).thenReturn(true);
+    when(noteService.isMarkdown(defaultNote)).thenReturn(true);
+    when(noteService.updateNote(eq(defaultNote), eq(PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE), eq(currentIdentity)))
+                                                                                                                     .thenReturn(defaultNote);
+
+    runWithStaticMocks(() -> tool.updateNote(NOTE_ID, "Nouveau titre", null, "fr"));
+
+    InOrder titleOnly = inOrder(defaultNote, noteService);
+    titleOnly.verify(noteService).updateNote(defaultNote, PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE, currentIdentity);
+    titleOnly.verify(defaultNote).setMarkdownContent("# fr\n");
+    titleOnly.verify(defaultNote).setLang("fr");
+    titleOnly.verify(noteService).createVersionOfNote(defaultNote, USER, true);
+
+    runWithStaticMocks(() -> tool.updateNote(NOTE_ID, null, "# fr v2\n", "fr"));
+
+    verify(defaultNote).setMarkdownContent("# fr v2\n");
+    verify(defaultNote, never()).setContent(contains("<h1>"));
+  }
+
 }
