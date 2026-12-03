@@ -857,6 +857,7 @@ public class NoteDataStorage {
         pageVersionEntity.setAuthor(pageEntity.getAuthor());
       }
       pageVersionEntity.setContent(page.getContent());
+      pageVersionEntity.setMarkdownContent(page.getMarkdownContent());
       pageVersionEntity.setSyntax(pageEntity.getSyntax());
       pageVersionEntity.setMinorEdit(pageEntity.isMinorEdit());
       pageVersionEntity.setComment(pageEntity.getComment());
@@ -896,6 +897,7 @@ public class NoteDataStorage {
                                                                                            Long.parseLong(versionName));
       if (versionToRestore != null) {
         pageEntity.setContent(versionToRestore.getContent());
+        pageEntity.setMarkdownContent(versionToRestore.getMarkdownContent());
         pageEntity.setUpdatedDate(Calendar.getInstance().getTime());
         pageDAO.update(pageEntity);
         return EntityConverter.convertPageVersionEntityToPageVersion(versionToRestore);
@@ -920,6 +922,7 @@ public class NoteDataStorage {
 
       draftPageEntity.setTitle(page.getTitle());
       draftPageEntity.setContent(page.getContent());
+      draftPageEntity.setMarkdownContent(page.getMarkdownContent());
       draftPageEntity.setUpdatedDate(page.getUpdatedDate());
 
       return convertDraftPageEntityToDraftPage(draftPageDAO.update(draftPageEntity));
@@ -935,6 +938,7 @@ public class NoteDataStorage {
       pageEntity.setTitle(page.getTitle());
       pageEntity.setAuthor(page.getAuthor());
       pageEntity.setContent(page.getContent());
+      pageEntity.setMarkdownContent(page.getMarkdownContent());
       pageEntity.setSyntax(page.getSyntax());
       pageEntity.setCreatedDate(page.getCreatedDate());
       pageEntity.setUpdatedDate(page.getUpdatedDate());
@@ -1100,9 +1104,45 @@ public class NoteDataStorage {
     return convertPageEntityToPage(pageDAO.update(pageTobeUpdated));
   }
 
+  /**
+   * Writes a Markdown note's rendered HTML and its source together, as the
+   * second write of an image step that rewrote the source after the note was
+   * first stored.
+   *
+   * @param page the stored note
+   * @param content the HTML rendered from {@code markdownContent}
+   * @param markdownContent the Markdown source
+   * @return the updated note
+   */
+  public Page updatePageContent(Page page, String content, String markdownContent) {
+    PageEntity pageTobeUpdated = fetchPageEntity(page);
+    pageTobeUpdated.setContent(content);
+    pageTobeUpdated.setMarkdownContent(markdownContent);
+    pageTobeUpdated.setUpdatedDate(new Date(System.currentTimeMillis()));
+    return convertPageEntityToPage(pageDAO.update(pageTobeUpdated));
+  }
+
   public DraftPage updateDraftContent(long draftId, String content) {
     DraftPageEntity draftPageEntity = draftPageDAO.find(draftId);
     draftPageEntity.setContent(content);
+    draftPageEntity.setUpdatedDate(new Date(System.currentTimeMillis()));
+    return EntityConverter.convertDraftPageEntityToDraftPage(draftPageDAO.update(draftPageEntity));
+  }
+
+  /**
+   * Writes a Markdown draft's rendered HTML and its source together, as the
+   * second write of an image step that rewrote the source after the draft was
+   * first stored.
+   *
+   * @param draftId the draft id
+   * @param content the HTML rendered from {@code markdownContent}
+   * @param markdownContent the Markdown source
+   * @return the updated draft
+   */
+  public DraftPage updateDraftContent(long draftId, String content, String markdownContent) {
+    DraftPageEntity draftPageEntity = draftPageDAO.find(draftId);
+    draftPageEntity.setContent(content);
+    draftPageEntity.setMarkdownContent(markdownContent);
     draftPageEntity.setUpdatedDate(new Date(System.currentTimeMillis()));
     return EntityConverter.convertDraftPageEntityToDraftPage(draftPageDAO.update(draftPageEntity));
   }
