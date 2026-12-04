@@ -24,6 +24,8 @@
       :source-mode="sourceMode"
       :uploading="uploading"
       @toggle-source="toggleSource"
+      @source-action="applySourceAction"
+      @source-link="insertSourceLink"
       @insert-image="insertImage" />
     <v-alert
       v-if="rawHtml"
@@ -36,19 +38,21 @@
     <textarea
       v-show="sourceMode"
       id="noteMarkdownSource"
+      ref="source"
       v-model="source"
       :aria-label="$t('notes.markdown.editor.sourceLabel')"
       :placeholder="placeholder"
-      class="note-markdown-editor-source notesContent px-5 py-4"
+      class="note-markdown-editor-source note-markdown-editor-surface notesContent mx-5 px-4 py-3"
       @input="emitChange"></textarea>
     <div
       v-show="!sourceMode"
       ref="editor"
-      class="note-markdown-editor-visual notesContent px-5 py-4"></div>
+      class="note-markdown-editor-visual note-markdown-editor-surface notesContent mx-5 px-4 py-3"></div>
   </div>
 </template>
 <script>
 import { createMarkdownEditor, addUploadPreview, UPLOAD_SCHEME } from '../js/editorFactory.js';
+import { sourceEdit, linkEdit, imageEdit } from '../js/sourceFormatting.js';
 
 export default {
   props: {
@@ -96,7 +100,7 @@ export default {
     this.editor = createMarkdownEditor(this.$refs.editor, this.loadedMarkdown, () => {
       this.$refs.toolbar?.refresh();
       this.emitChange();
-    });
+    }, this.placeholder);
     this.loadedDoc = this.editor.state.doc;
     this.editor.on('selectionUpdate', () => this.$refs.toolbar?.refresh());
     // a source holding raw HTML opens on the text itself: the visual editor would drop the HTML
@@ -210,9 +214,52 @@ export default {
       });
     },
     /**
-     * Uploads an image from the user's computer and inserts it at the caret
-     * as `upload:<id>`: the server attaches it to the note and gives it its
-     * address when the note is saved.
+     * Writes a toolbar action's Markdown syntax at the source's selection.
+     *
+     * @param {string} action the toolbar action's id
+     * @returns {void}
+     */
+    applySourceAction(action) {
+      const textarea = this.$refs.source;
+      this.applySourceEdit(sourceEdit(this.source, textarea.selectionStart, textarea.selectionEnd, action));
+    },
+    /**
+     * Writes a link on the source's selection.
+     *
+     * @param {string} href the link's address
+     * @returns {void}
+     */
+    insertSourceLink(href) {
+      const textarea = this.$refs.source;
+      this.applySourceEdit(linkEdit(this.source, textarea.selectionStart, textarea.selectionEnd, href));
+    },
+    /**
+     * Replaces a range of the source as typing would, so that the browser's
+     * undo takes the edit back, then selects the range the edit names.
+     *
+     * @param {object} edit the range, its new text and the selection after it
+     * @returns {void}
+     */
+    applySourceEdit(edit) {
+      if (!edit) {
+        return;
+      }
+      const textarea = this.$refs.source;
+      textarea.focus();
+      textarea.setSelectionRange(edit.from, edit.to);
+      // insertText keeps the undo history; a browser without it gets the plain replacement
+      if (!document.execCommand('insertText', false, edit.text)) {
+        textarea.setRangeText(edit.text, edit.from, edit.to, 'end');
+        this.source = textarea.value;
+        this.emitChange();
+      }
+      textarea.setSelectionRange(edit.selectStart, edit.selectEnd);
+    },
+    /**
+     * Uploads an image from the user's computer and inserts it at the caret,
+     * in the document or as Markdown in the source, as `upload:<id>`: the
+     * server attaches it to the note and gives it its address when the note
+     * is saved.
      *
      * @param {File} file the image
      * @returns {Promise} settled once the image is inserted, or not
@@ -225,7 +272,13 @@ export default {
             throw new Error('upload failed');
           }
           addUploadPreview(uploadId, file);
-          this.editor.chain().focus().setImage({src: `${UPLOAD_SCHEME}${uploadId}`, alt: file.name}).run();
+          const src = `${UPLOAD_SCHEME}${uploadId}`;
+          if (this.sourceMode) {
+            const textarea = this.$refs.source;
+            this.applySourceEdit(imageEdit(this.source, textarea.selectionStart, textarea.selectionEnd, src, file.name));
+          } else {
+            this.editor.chain().focus().setImage({src, alt: file.name}).run();
+          }
         })
         .catch(() => document.dispatchEvent(new CustomEvent('alert-message', {detail: {
           alertType: 'error',

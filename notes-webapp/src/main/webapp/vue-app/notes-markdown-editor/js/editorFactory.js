@@ -22,6 +22,7 @@ import StarterKit from '@tiptap/starter-kit';
 import { Table, TableRow, TableHeader, TableCell } from '@tiptap/extension-table';
 import { TaskList, TaskItem } from '@tiptap/extension-list';
 import Image from '@tiptap/extension-image';
+import { Placeholder } from '@tiptap/extensions';
 import { NoteMarkdown } from './NoteMarkdownManager.js';
 
 export const UPLOAD_SCHEME = 'upload:';
@@ -74,12 +75,15 @@ const NoteImage = Image.extend({
 /**
  * Returns the extensions of the Markdown note editor: the formatting the
  * server renders (headings 1 to 3, emphasis, strike, code, lists, task lists,
- * quotes, links, tables, images), nothing else.
+ * quotes, links, tables, images), nothing else, and the placeholder shown
+ * while the note is empty.
  *
+ * @param {string} placeholder the text shown in an empty note
  * @returns {Array} the editor's extensions
  */
-export function markdownExtensions() {
+export function markdownExtensions(placeholder) {
   return [
+    Placeholder.configure({ placeholder: placeholder || '' }),
     StarterKit.configure({
       heading: { levels: [1, 2, 3] },
       underline: false,
@@ -106,12 +110,13 @@ export function markdownExtensions() {
  * @param {HTMLElement} element the element to mount on
  * @param {string} markdown the source to load
  * @param {Function} onUpdate called with the editor after each change
+ * @param {string} placeholder the text shown while the note is empty
  * @returns {Editor} the editor
  */
-export function createMarkdownEditor(element, markdown, onUpdate) {
+export function createMarkdownEditor(element, markdown, onUpdate, placeholder) {
   return new Editor({
     element,
-    extensions: markdownExtensions(),
+    extensions: markdownExtensions(placeholder),
     content: markdown || '',
     contentType: 'markdown',
     onUpdate: ({ editor }) => onUpdate?.(editor),

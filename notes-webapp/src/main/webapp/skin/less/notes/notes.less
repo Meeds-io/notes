@@ -1346,16 +1346,100 @@ ul.note-manual-child  {
 }
 
 .markdown-note-content {
+  // a table wider than the note scrolls inside the content column
+  table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  // a task list shows its checkboxes, without bullets: the platform's rich
+  // content styles make each item inherit the list's style
+  ul:has(> li > .note-task-marker) {
+    list-style: none;
+    padding-inline-start: 1.25em;
+  }
+
+  li:has(> .note-task-marker) {
+    list-style: none;
+  }
+
+  // a marker rendered before its state class keeps its ballot box, sized to the text
   .note-task-marker {
-    font-family: monospace;
-    margin-inline-end: 4px;
+    margin-inline-end: 0.4em;
+  }
+
+  .note-task-checked, .note-task-unchecked {
+    position: relative;
+    display: inline-block;
+    box-sizing: border-box;
+    width: 1em;
+    height: 1em;
+    vertical-align: -0.15em;
+    overflow: hidden;
+    border: 1.5px solid @textColor;
+    border-radius: 3px;
+    color: transparent;
+    line-height: 1;
+  }
+
+  .note-task-checked {
+    background-color: @primaryColor;
+    border-color: @primaryColor;
+
+    &::after {
+      content: "";
+      position: absolute;
+      left: 0.3em;
+      top: 0.08em;
+      width: 0.28em;
+      height: 0.55em;
+      border: solid #fff;
+      border-width: 0 2px 2px 0;
+      transform: rotate(45deg);
+    }
   }
 }
 
 .note-markdown-editor {
-  .note-markdown-editor-visual .ProseMirror {
+  .note-markdown-editor-separator {
+    align-self: center;
+    height: 20px;
+    min-height: 20px;
+  }
+
+  .note-markdown-editor-heading-label {
+    font-weight: bold;
+    font-size: 13px;
+  }
+
+  // the writing area shows its frame, empty or not, in both modes
+  .note-markdown-editor-surface {
+    box-sizing: border-box;
+    width: calc(~"100% - 40px");
     min-height: calc(~"100vh - 300px");
+    border: 1px solid @borderColor;
+    border-radius: 4px;
+    cursor: text;
+  }
+
+  .note-markdown-editor-visual .ProseMirror {
+    min-height: calc(~"100vh - 330px");
     outline: none;
+
+    p.is-editor-empty:first-child::before {
+      content: attr(data-placeholder);
+      float: left;
+      height: 0;
+      color: @textColor;
+      opacity: 0.5;
+      pointer-events: none;
+    }
+
+    .tableWrapper {
+      max-width: 100%;
+      overflow-x: auto;
+    }
 
     ul[data-type="taskList"] li {
       display: flex;
@@ -1375,8 +1459,7 @@ ul.note-manual-child  {
   }
 
   .note-markdown-editor-source {
-    width: 100%;
-    min-height: calc(~"100vh - 300px");
+    display: block;
     font-family: monospace;
     resize: vertical;
     outline: none;
