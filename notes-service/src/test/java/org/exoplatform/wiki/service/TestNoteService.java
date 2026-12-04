@@ -59,8 +59,6 @@ import org.apache.commons.lang3.StringUtils;
 import org.junit.FixMethodOrder;
 import org.junit.runners.MethodSorters;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-
 import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.commons.file.model.FileItem;
 import org.exoplatform.commons.file.services.FileService;
@@ -92,7 +90,6 @@ import org.exoplatform.wiki.jpa.BaseTest;
 import org.exoplatform.wiki.jpa.dao.DraftPageDAO;
 import org.exoplatform.wiki.jpa.entity.DraftPageEntity;
 import org.exoplatform.wiki.model.DraftPage;
-import org.exoplatform.wiki.model.ExportList;
 import org.exoplatform.wiki.model.NoteToExport;
 import org.exoplatform.wiki.model.Page;
 import org.exoplatform.wiki.model.PageHistory;
@@ -2175,10 +2172,7 @@ public class TestNoteService extends BaseTest {
       Files.createSymbolicLink(new File(tempFolder, "link96497.png").toPath(), secret.toPath());
       String listedContent = "<img src=\"//-../secret96497.png-//\" ><img src=\"//-link96497.png-//\" >";
       notesFile = new File(tempFolder, "notesExport_96497.json");
-      NoteToExport note = new NoteToExport("imported_image_listed");
-      note.setTitle("imported_image_listed");
-      note.setContent(listedContent);
-      Files.write(notesFile.toPath(), new ObjectMapper().writeValueAsBytes(new ExportList(new Date().getTime(), List.of(note))));
+      Files.writeString(notesFile.toPath(), notesExportJson("imported_image_listed", listedContent));
       noteService.importNotes(List.of(notesFile.getPath(), secret.getPath()),
                               getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "root").getWikiHome(),
                               "update",
@@ -2295,6 +2289,40 @@ public class TestNoteService extends BaseTest {
     }
   }
 
+  public void testExportedImageIsImportedBack() throws Exception {
+    AttachmentService attachmentService = registerNoteAttachmentPlugins();
+    startSessionAs("root");
+    Wiki portalWiki = getOrCreateWiki(wikiService, PortalConfig.PORTAL_TYPE, PORTAL_NAME);
+    Page note = noteService.createNote(portalWiki, "Home", new Page("round_trip_note", "round_trip_note"), ROOT_IDENTITY);
+    String fileId = attachImage(WikiPageAttachmentPlugin.OBJECT_TYPE, note.getId(), "root", new byte[] { 1, 2, 3 });
+    note.setContent("<p>round trip</p><img src=\"/portal/rest/v1/social/attachments/wikiPage/" + note.getId() + "/" + fileId
+        + "\">");
+    noteService.updateNote(note);
+    File zip = File.createTempFile("notesExportRoundTrip", ".zip");
+    File extractedImage = new File(System.getProperty("java.io.tmpdir"), fileId + ".png");
+    try {
+      Files.write(zip.toPath(), exportNotes(296503, new String[] { note.getId() }, true));
+      noteService.importNotes(zip.getPath(),
+                              getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "root").getWikiHome(),
+                              "update",
+                              ROOT_IDENTITY);
+
+      Page imported = noteService.getNoteOfNoteBookByName(PortalConfig.USER_TYPE, "root", note.getName());
+      assertNotNull(imported);
+      assertNotEquals(note.getId(), imported.getId());
+      assertFalse(imported.getContent().contains("//-"));
+      List<String> attachedFiles = attachmentService.getAttachmentFileIds(WikiPageAttachmentPlugin.OBJECT_TYPE, imported.getId());
+      assertEquals(1, attachedFiles.size());
+      assertEquals(3, fileService.getFile(Long.parseLong(attachedFiles.get(0))).getFileInfo().getSize());
+      assertTrue(imported.getContent()
+                         .contains("src=\"/portal/rest/v1/social/attachments/" + WikiPageAttachmentPlugin.OBJECT_TYPE + "/"
+                             + imported.getId() + "/" + attachedFiles.get(0) + "\""));
+    } finally {
+      Files.deleteIfExists(zip.toPath());
+      Files.deleteIfExists(extractedImage.toPath());
+    }
+  }
+
   public void testExportDeletesTheImagesItWroteWhenTheProcessingOfANoteFails() throws Exception {
     registerNoteAttachmentPlugins();
     startSessionAs("root");
@@ -2379,14 +2407,10 @@ public class TestNoteService extends BaseTest {
   }
 
   private File createNotesImportZip(String noteName, String content, Map<String, byte[]> files) throws IOException {
-    NoteToExport note = new NoteToExport(noteName);
-    note.setTitle(noteName);
-    note.setContent(content);
-    ExportList notes = new ExportList(new Date().getTime(), List.of(note));
     File zip = File.createTempFile("notesExportImages", ".zip");
     try (ZipOutputStream zipOut = new ZipOutputStream(new FileOutputStream(zip))) {
-      zipOut.putNextEntry(new ZipEntry("notesExport_" + notes.getExportDate() + ".json"));
-      zipOut.write(new ObjectMapper().writeValueAsBytes(notes));
+      zipOut.putNextEntry(new ZipEntry("notesExport_" + new Date().getTime() + ".json"));
+      zipOut.write(notesExportJson(noteName, content).getBytes(StandardCharsets.UTF_8));
       zipOut.closeEntry();
       for (Map.Entry<String, byte[]> file : files.entrySet()) {
         zipOut.putNextEntry(new ZipEntry(file.getKey()));
@@ -2395,6 +2419,15 @@ public class TestNoteService extends BaseTest {
       }
     }
     return zip;
+  }
+
+  private static String notesExportJson(String noteName, String content) {
+    return "{\"exportDate\":" + new Date().getTime() + ",\"notes\":[{\"name\":" + jsonString(noteName) + ",\"title\":"
+        + jsonString(noteName) + ",\"content\":" + jsonString(content) + "}]}";
+  }
+
+  private static String jsonString(String value) {
+    return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
   }
 
   private Page createUserNoteWithContent(String username, Identity identity, String name, String content) throws Exception {
