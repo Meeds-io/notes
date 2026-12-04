@@ -18,6 +18,7 @@
  */
 package org.exoplatform.wiki.service;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -42,10 +43,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -77,6 +80,7 @@ import org.exoplatform.services.security.IdentityConstants;
 import org.exoplatform.services.security.IdentityRegistry;
 import org.exoplatform.services.security.MembershipEntry;
 import org.exoplatform.social.attachment.AttachmentService;
+import org.exoplatform.social.common.service.HTMLUploadImageProcessor;
 import org.exoplatform.social.core.manager.IdentityManager;
 import org.exoplatform.social.core.space.model.Space;
 import org.exoplatform.social.core.space.SpaceUtils;
@@ -2145,12 +2149,13 @@ public class TestNoteService extends BaseTest {
           + "<img src=\"//-..%2fsecret96497.png-//\" >"
           + "<img src=\"//-%2e%2e%2fsecret96497.png-//\" >"
           + "<img src=\"//-..\\secret96497.png-//\" >"
-          + "<img src=\"//-..-//\" >";
+          + "<img src=\"//-..-//\" >"
+          + "<img src=\"//-nested96497/nested.png-//\" >";
 
       // From an import archive: no address leaves the folder, and the image of the archive is still imported
       zip = createNotesImportZip("imported_image_outside",
                                  outsideAddresses + "<img src=\"//-" + ownImageName + "-//\" >",
-                                 Map.of(ownImageName, new byte[] { 1, 2, 3 }));
+                                 Map.of(ownImageName, new byte[] { 1, 2, 3 }, "nested96497/nested.png", new byte[] { 4, 5, 6 }));
       noteService.importNotes(zip.getPath(),
                               getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "root").getWikiHome(),
                               "update",
@@ -2165,11 +2170,14 @@ public class TestNoteService extends BaseTest {
       assertEquals(1, attachedFiles.size());
       assertEquals(3, fileService.getFile(Long.parseLong(attachedFiles.get(0))).getFileInfo().getSize());
 
-      // From a list of extracted files that includes a file outside the folder: still not read
+      // From a list of extracted files that includes a file outside the folder, named directly or through a link
+      // of the folder: still not read
+      Files.createSymbolicLink(new File(tempFolder, "link96497.png").toPath(), secret.toPath());
+      String listedContent = "<img src=\"//-../secret96497.png-//\" ><img src=\"//-link96497.png-//\" >";
       notesFile = new File(tempFolder, "notesExport_96497.json");
       NoteToExport note = new NoteToExport("imported_image_listed");
       note.setTitle("imported_image_listed");
-      note.setContent("<img src=\"//-../secret96497.png-//\" >");
+      note.setContent(listedContent);
       Files.write(notesFile.toPath(), new ObjectMapper().writeValueAsBytes(new ExportList(new Date().getTime(), List.of(note))));
       noteService.importNotes(List.of(notesFile.getPath(), secret.getPath()),
                               getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "root").getWikiHome(),
@@ -2177,7 +2185,7 @@ public class TestNoteService extends BaseTest {
                               ROOT_IDENTITY);
       Page listed = noteService.getNoteOfNoteBookByName(PortalConfig.USER_TYPE, "root", "imported_image_listed");
       assertNotNull(listed);
-      assertEquals("<img src=\"//-../secret96497.png-//\" >", listed.getContent());
+      assertEquals(listedContent, listed.getContent());
       assertTrue(attachmentService.getAttachmentFileIds(WikiPageAttachmentPlugin.OBJECT_TYPE, listed.getId()).isEmpty());
     } finally {
       System.setProperty("java.io.tmpdir", initialTempFolder);
@@ -2186,6 +2194,188 @@ public class TestNoteService extends BaseTest {
       }
       FileUtils.deleteDirectory(base);
     }
+  }
+
+  public void testExportAddsOnlyTheImagesItWrote() throws Exception {
+    registerNoteAttachmentPlugins();
+    startSessionAs("root");
+    Wiki portalWiki = getOrCreateWiki(wikiService, PortalConfig.PORTAL_TYPE, PORTAL_NAME);
+    Page note = noteService.createNote(portalWiki, "Home", new Page("exported_images", "exported_images"), ROOT_IDENTITY);
+    String fileId = attachImage(WikiPageAttachmentPlugin.OBJECT_TYPE, note.getId(), "root", new byte[] { 1, 2, 3 });
+    String leftoverName = "exportLeftover96497.png";
+    File leftover = new File(System.getProperty("java.io.tmpdir"), leftoverName);
+    Files.write(leftover.toPath(), new byte[] { 9, 9 });
+    String leftoverAddress = "<img src=\"//-" + leftoverName + "-//\">";
+    note.setContent("<img src=\"/portal/rest/v1/social/attachments/wikiPage/" + note.getId() + "/" + fileId + "\">"
+        + leftoverAddress);
+    noteService.updateNote(note);
+    assertTrue(noteService.getNoteById(note.getId()).getContent().contains(leftoverAddress));
+    try {
+      for (boolean exportAll : new boolean[] { true, false }) {
+        // The attachment of the note is exported, the file of the temporary folder named by the content is not
+        Map<String, byte[]> entries = readArchiveEntries(exportNotes(exportAll ? 296497 : 296498,
+                                                                     new String[] { note.getId() },
+                                                                     exportAll));
+        assertArrayEquals("exportAll=" + exportAll, new byte[] { 1, 2, 3 }, entries.get(fileId + ".png"));
+        assertFalse("exportAll=" + exportAll, entries.containsKey(leftoverName));
+        assertEquals("exportAll=" + exportAll, 2, entries.size());
+        // and the export does not delete it as one of its own temporary files
+        assertTrue("exportAll=" + exportAll, leftover.exists());
+      }
+    } finally {
+      Files.deleteIfExists(leftover.toPath());
+    }
+  }
+
+  public void testExportIgnoresAnImageAddressLeavingTheTemporaryFolder() throws Exception {
+    String initialTempFolder = System.getProperty("java.io.tmpdir");
+    File base = Files.createTempDirectory("notesExport96497").toFile();
+    File tempFolder = new File(base, "tmp");
+    assertTrue(tempFolder.mkdir());
+    File secret = new File(base, "exportSecret96497.png");
+    Files.write(secret.toPath(), new byte[] { 1, 2, 3 });
+    Wiki portalWiki = getOrCreateWiki(wikiService, PortalConfig.PORTAL_TYPE, PORTAL_NAME);
+    Page page = new Page("exported_outside", "exported_outside");
+    page.setContent("<img src=\"//-../exportSecret96497.png-//\">"
+        + "<img src=\"//-" + secret.getPath() + "-//\">"
+        + "<img src=\"//-..%2fexportSecret96497.png-//\">"
+        + "<img src=\"//-..-//\">");
+    Page note = noteService.createNote(portalWiki, "Home", page, ROOT_IDENTITY);
+    System.setProperty("java.io.tmpdir", tempFolder.getPath());
+    try {
+      for (boolean exportAll : new boolean[] { true, false }) {
+        Map<String, byte[]> entries = readArchiveEntries(exportNotes(exportAll ? 296499 : 296500,
+                                                                     new String[] { note.getId() },
+                                                                     exportAll));
+        // Only the notes file is in the archive, and the file outside the folder is still there
+        assertEquals("exportAll=" + exportAll, 1, entries.size());
+        assertTrue("exportAll=" + exportAll, entries.keySet().iterator().next().startsWith("notesExport_"));
+        assertTrue("exportAll=" + exportAll, secret.exists());
+      }
+    } finally {
+      System.setProperty("java.io.tmpdir", initialTempFolder);
+      FileUtils.deleteDirectory(base);
+    }
+  }
+
+  public void testExportedImageIsImportedBackWhenTheTemporaryFolderIsReachedThroughALink() throws Exception {
+    AttachmentService attachmentService = registerNoteAttachmentPlugins();
+    startSessionAs("root");
+    String initialTempFolder = System.getProperty("java.io.tmpdir");
+    File base = Files.createTempDirectory("notesExportLink96497").toFile();
+    File tempFolder = new File(base, "tmp");
+    assertTrue(tempFolder.mkdir());
+    Wiki portalWiki = getOrCreateWiki(wikiService, PortalConfig.PORTAL_TYPE, PORTAL_NAME);
+    Page note = noteService.createNote(portalWiki, "Home", new Page("linked_folder_note", "linked_folder_note"), ROOT_IDENTITY);
+    String fileId = attachImage(WikiPageAttachmentPlugin.OBJECT_TYPE, note.getId(), "root", new byte[] { 4, 5, 6 });
+    note.setContent("<p>linked</p><img src=\"/portal/rest/v1/social/attachments/wikiPage/" + note.getId() + "/" + fileId
+        + "\">");
+    noteService.updateNote(note);
+    // The export and the import write their files through the link, and register the real paths of the files
+    System.setProperty("java.io.tmpdir", linkTo(tempFolder, "tmpLink").getPath());
+    try {
+      byte[] archive = exportNotes(296530, new String[] { note.getId() }, true);
+      assertArrayEquals(new byte[] { 4, 5, 6 }, readArchiveEntries(archive).get(fileId + ".png"));
+
+      File zip = File.createTempFile("notesExportLinkedFolder", ".zip");
+      Files.write(zip.toPath(), archive);
+      noteService.importNotes(zip.getPath(),
+                              getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "root").getWikiHome(),
+                              "update",
+                              ROOT_IDENTITY);
+      Page imported = noteService.getNoteOfNoteBookByName(PortalConfig.USER_TYPE, "root", note.getName());
+      assertNotNull(imported);
+      assertNotEquals(note.getId(), imported.getId());
+      List<String> attachedFiles = attachmentService.getAttachmentFileIds(WikiPageAttachmentPlugin.OBJECT_TYPE, imported.getId());
+      assertEquals(1, attachedFiles.size());
+      assertEquals(3, fileService.getFile(Long.parseLong(attachedFiles.get(0))).getFileInfo().getSize());
+    } finally {
+      System.setProperty("java.io.tmpdir", initialTempFolder);
+      FileUtils.deleteDirectory(base);
+    }
+  }
+
+  public void testExportDeletesTheImagesItWroteWhenTheProcessingOfANoteFails() throws Exception {
+    registerNoteAttachmentPlugins();
+    startSessionAs("root");
+    String initialTempFolder = System.getProperty("java.io.tmpdir");
+    File base = Files.createTempDirectory("notesExportFailure96497").toFile();
+    File tempFolder = new File(base, "tmp");
+    assertTrue(tempFolder.mkdir());
+    Wiki portalWiki = getOrCreateWiki(wikiService, PortalConfig.PORTAL_TYPE, PORTAL_NAME);
+    Page note = noteService.createNote(portalWiki, "Home", new Page("failing_export_note", "failing_export_note"), ROOT_IDENTITY);
+    String fileId = attachImage(WikiPageAttachmentPlugin.OBJECT_TYPE, note.getId(), "root", new byte[] { 7, 7 });
+    note.setContent("<img src=\"/portal/rest/v1/social/attachments/wikiPage/" + note.getId() + "/" + fileId + "\">");
+    noteService.updateNote(note);
+    File image = new File(tempFolder, fileId + ".png");
+    // The processor of the content fails once the image of the note is written to the temporary folder: the
+    // note is exported without the image address, or not at all
+    AtomicInteger imagesWrittenBeforeTheFailure = new AtomicInteger();
+    HTMLUploadImageProcessor processor = mock(HTMLUploadImageProcessor.class);
+    when(processor.processImagesForExport(anyString())).thenAnswer(invocation -> {
+      if (image.exists()) {
+        imagesWrittenBeforeTheFailure.incrementAndGet();
+      }
+      throw new IllegalArgumentException("Cannot process the content");
+    });
+    Object initialProcessor = setExportImageProcessor(processor);
+    System.setProperty("java.io.tmpdir", tempFolder.getPath());
+    try {
+      for (boolean exportAll : new boolean[] { true, false }) {
+        exportNotes(exportAll ? 296532 : 296533, new String[] { note.getId() }, exportAll);
+        assertDeletedSoon("exportAll=" + exportAll, image);
+      }
+      assertEquals(2, imagesWrittenBeforeTheFailure.get());
+    } finally {
+      System.setProperty("java.io.tmpdir", initialTempFolder);
+      setExportImageProcessor(initialProcessor);
+      FileUtils.deleteDirectory(base);
+    }
+  }
+
+  private Object setExportImageProcessor(Object processor) throws ReflectiveOperationException {
+    Field processorField = notesExportService.getClass().getDeclaredField("htmlUploadImageProcessor");
+    processorField.setAccessible(true);
+    Object initialProcessor = processorField.get(notesExportService);
+    processorField.set(notesExportService, processor);
+    return initialProcessor;
+  }
+
+  private static File linkTo(File folder, String linkName) throws IOException {
+    return Files.createSymbolicLink(new File(folder.getParentFile(), linkName).toPath(), folder.toPath()).toFile();
+  }
+
+  private static void assertDeletedSoon(String message, File file) throws InterruptedException {
+    long deadline = System.currentTimeMillis() + 10_000;
+    while (file.exists() && System.currentTimeMillis() < deadline) {
+      Thread.sleep(20);
+    }
+    assertFalse(message + ": " + file.getName() + " is still in the temporary folder", file.exists());
+  }
+
+  private byte[] exportNotes(int exportId, String[] noteIds, boolean exportAll) throws Exception {
+    notesExportService.startExportNotes(exportId, noteIds, exportAll, ROOT_IDENTITY);
+    long deadline = System.currentTimeMillis() + 30_000;
+    while (!"ZIP_CREATED".equals(notesExportService.getStatus(exportId).getStatus())) {
+      if (System.currentTimeMillis() > deadline) {
+        fail("The export " + exportId + " did not complete within 30 seconds");
+      }
+      Thread.sleep(20);
+    }
+    return notesExportService.getExportedNotes(exportId);
+  }
+
+  private static Map<String, byte[]> readArchiveEntries(byte[] zip) throws IOException {
+    Map<String, byte[]> contents = new HashMap<>();
+    try (ZipInputStream entries = new ZipInputStream(new ByteArrayInputStream(zip))) {
+      ZipEntry entry;
+      while ((entry = entries.getNextEntry()) != null) {
+        if (!entry.isDirectory()) {
+          contents.put(entry.getName(), entries.readAllBytes());
+        }
+      }
+    }
+    return contents;
   }
 
   private File createNotesImportZip(String noteName, String content, Map<String, byte[]> files) throws IOException {
