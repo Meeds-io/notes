@@ -164,28 +164,35 @@ public class NotePageViewService {
     return pageData;
   }
 
+  /**
+   * Creates the note of a setting from the contents of the window's
+   * {@code data.init} preference, at the window's first render, as the super
+   * user: the default content, then each translation. It only creates: no
+   * path of it updates a note, and a setting whose note already exists, when
+   * the lookup before the creation finds it, is left untouched and its note
+   * returned. No file is copied: the contents keep naming the files as they
+   * were written.
+   *
+   * @param  name     the setting name of the note to create
+   * @param  pageData the contents per language, the default content under the
+   *                    empty key
+   * @return          the setting's note, null when the data holds no
+   *                  contents
+   */
   @SneakyThrows
   public Page savePageData(String name, NotePageData pageData) {
     Map<String, String> pages = pageData.getPages();
     if (MapUtils.isEmpty(pages)) {
       return null;
     }
-    String pageContent = pages.get(DEFAULT_CONTENT_LANG);
-    Identity identity = userACL.getUserIdentity(userACL.getSuperUser());
-    Page page = persistNotePage(name, pageContent, null, identity);
-    String pageId = page.getId(); // NOSONAR
-    long superUserIdentityId = getSuperUserIdentityId();
-    String pageContentReplacement = clonePageAttachments(pageId, pageContent, this::isPageNoteAttachment, superUserIdentityId);
-    if (!StringUtils.equals(pageContentReplacement, pageContent)) {
-      page.setLang(null);
-      page.setContent(pageContentReplacement);
-      page.setUpdatedDate(new Date());
-      noteService.updateNote(page, PageUpdateType.EDIT_PAGE_CONTENT);
+    Page page = createNotePage(name, pages.get(DEFAULT_CONTENT_LANG));
+    if (page == null) {
+      return getNotePage(cmsService.getSetting(CMS_CONTENT_TYPE, name), null);
     }
     pages.forEach((lang, content) -> {
       if (!StringUtils.equals(lang, page.getLang())) {
         try {
-          page.setContent(clonePageAttachments(pageId, content, this::isPageNoteAttachment, superUserIdentityId));
+          page.setContent(content);
           page.setLang(lang);
           noteService.createVersionOfNote(page, userACL.getSuperUser());
         } catch (Exception e) {
@@ -371,6 +378,44 @@ public class NotePageViewService {
                           currentUserAclIdentity);
   }
 
+  /**
+   * Creates the note of a setting, owned by the system, and writes nothing on
+   * a note that already exists.
+   *
+   * @return the created note, null when the setting's note already exists
+   */
+  private Page createNotePage(String name, String content) {
+    CMSSetting setting = cmsService.getSetting(CMS_CONTENT_TYPE, name);
+    PageKey pageKey = PageKey.create(setting.getPageReference());
+    try {
+      Wiki noteBook = getNote(pageKey);
+      if (getNotePage(pageKey, name, null) != null) {
+        return null;
+      }
+      createSystemNote(noteBook, name, content);
+      return getNotePage(pageKey, name, null);
+    } catch (Exception e) {
+      throw new IllegalStateException(String.format("Error creating note with name %s referenced in page %s",
+                                                    name,
+                                                    pageKey),
+                                      e);
+    }
+  }
+
+  /**
+   * Creates the note of a setting, owned by the system, through the creation
+   * that takes no identity, so that the content's rights stay those of the
+   * setting.
+   */
+  private void createSystemNote(Wiki noteBook, String name, String content) throws WikiException {
+    Page page = new Page(name, name);
+    page.setContent(content);
+    page.setCreatedDate(new Date());
+    page.setUpdatedDate(new Date());
+    page.setOwner(IdentityConstants.SYSTEM);
+    noteService.createNote(noteBook, noteBook.getWikiHome(), page);
+  }
+
   private Page persistNotePage(String name,
                             String content,
                             String lang,
@@ -382,12 +427,7 @@ public class NotePageViewService {
       Wiki noteBook = getNote(pageKey);
       Page page = getNotePage(pageKey, name, null);
       if (page == null) {
-        page = new Page(name, name);
-        page.setContent(content);
-        page.setCreatedDate(new Date());
-        page.setUpdatedDate(new Date());
-        page.setOwner(IdentityConstants.SYSTEM);
-        noteService.createNote(noteBook, noteBook.getWikiHome(), page);
+        createSystemNote(noteBook, name, content);
       } else {
         String defaultLang = getDefaultLanguage();
         Page pageWithLang = getNotePage(pageKey, name, lang);
@@ -507,29 +547,6 @@ public class NotePageViewService {
     return pageContentReplacement;
   }
 
-  /**
-   * Checks whether the file is an attachment of a note page: a note, not
-   * deleted, owned by the system and holding the content of a note page
-   * setting.
-   */
-  private boolean isPageNoteAttachment(String notePageId, String fileId) {
-    if (StringUtils.isBlank(notePageId)
-        || StringUtils.isBlank(fileId)
-        || attachmentService.getAttachment(WikiPageAttachmentPlugin.OBJECT_TYPE, notePageId, fileId) == null) {
-      return false;
-    }
-    try {
-      Page notePage = noteService.getNoteById(notePageId);
-      return notePage != null
-          && !notePage.isDeleted()
-          && StringUtils.equals(notePage.getOwner(), IdentityConstants.SYSTEM)
-          && cmsService.isSettingNameExists(CMS_CONTENT_TYPE, notePage.getName());
-    } catch (WikiException e) {
-      LOG.debug("Note {} named by a page data content could not be read", notePageId, e);
-      return false;
-    }
-  }
-
   private Wiki getNote(PageKey pageKey) throws WikiException {
     Wiki noteBook = noteBookService.getWikiByTypeAndOwner(pageKey.getType(), pageKey.getId());
     if (noteBook == null) {
@@ -606,10 +623,6 @@ public class NotePageViewService {
                                          creatorIdentityId,
                                          Collections.emptyMap());
     }
-  }
-
-  private long getSuperUserIdentityId() {
-    return Long.parseLong(identityManager.getOrCreateUserIdentity(userACL.getSuperUser()).getId());
   }
 
   protected HiddenApplicationService getHiddenApplicationService() {
