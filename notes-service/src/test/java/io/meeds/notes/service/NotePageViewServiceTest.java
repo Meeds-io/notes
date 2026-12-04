@@ -19,6 +19,14 @@
 package io.meeds.notes.service;
 
 import static org.junit.Assert.assertThrows;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -71,6 +79,7 @@ import io.meeds.notes.model.NoteFeaturedImage;
 import io.meeds.notes.model.NotePageProperties;
 import io.meeds.social.cms.service.CMSService;
 import io.meeds.social.cms.service.CMSServiceImpl;
+import io.meeds.social.hidden.service.HiddenApplicationService;
 import io.meeds.social.util.JsonUtils;
 
 import lombok.SneakyThrows;
@@ -426,6 +435,48 @@ public class NotePageViewServiceTest extends BaseTest { // NOSONAR
     assertEquals("default content", defaultPage.getContent());
     assertEquals("default summary", defaultPage.getProperties().getSummary());
     assertEquals("fr content 2", notePageViewService.getNotePage(pageNoteName, "fr", administrator).getContent());
+  }
+
+  /**
+   * Saving the content can show the block again to the users who hid it, only
+   * while it allows hiding and only for an editor. The mutants that skip the
+   * clear, or clear while the option is off, fail it.
+   */
+  public void testSaveNotePageShowsTheBlockAgainToTheUsersWhoHidIt() throws Exception {
+    String pageNoteName = PAGE_NOTE_NAME_PREFIX + RANDOM.nextLong();
+    String pageReference = createPage(PAGE_NAME_PREFIX + RANDOM.nextLong(), USERS_GROUP, ADMINISTRATORS_GROUP);
+    cmsService.saveSettingName(NotePageViewService.CMS_CONTENT_TYPE, pageNoteName, pageReference, 0l, USER_IDENTITY_ID);
+    HiddenApplicationService hiddenApplicationService = mock(HiddenApplicationService.class);
+    NotePageViewService service = spy(notePageViewService);
+    doReturn(hiddenApplicationService).when(service).getHiddenApplicationService();
+    org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+
+    service.saveNotePage(pageNoteName, "content", null, true, administrator);
+    verify(hiddenApplicationService, never()).clearHiddenChoices(anyString(), anyString());
+
+    when(hiddenApplicationService.isHideAllowed(NotePageViewService.CMS_CONTENT_TYPE, pageNoteName)).thenReturn(true);
+    service.saveNotePage(pageNoteName, "content 2", null, false, administrator);
+    verify(hiddenApplicationService, never()).clearHiddenChoices(anyString(), anyString());
+
+    assertThrows(IllegalAccessException.class,
+                 () -> service.saveNotePage(pageNoteName, "content 3", null, true, registerInternalUser("notEditor")));
+    verify(hiddenApplicationService, never()).clearHiddenChoices(anyString(), anyString());
+
+    service.saveNotePage(pageNoteName, "content 4", null, true, administrator);
+    verify(hiddenApplicationService).clearHiddenChoices(NotePageViewService.CMS_CONTENT_TYPE, pageNoteName);
+    assertEquals("content 4", service.getNotePage(pageNoteName, null, administrator).getContent());
+
+    when(hiddenApplicationService.isHiddenByUsers(NotePageViewService.CMS_CONTENT_TYPE, pageNoteName)).thenReturn(true);
+    assertTrue(service.isHiddenByUsers(pageNoteName, administrator));
+    assertFalse("Only an editor is told that users hid it", service.isHiddenByUsers(pageNoteName, registerInternalUser("notEditor")));
+    assertFalse(service.isHiddenByUsers(pageNoteName, null));
+
+    doThrow(new IllegalStateException("clear failed")).when(hiddenApplicationService)
+                                                       .clearHiddenChoices(NotePageViewService.CMS_CONTENT_TYPE, pageNoteName);
+    assertThrows(IllegalStateException.class, () -> service.saveNotePage(pageNoteName, "content 5", null, true, administrator));
+    assertEquals("A failed clear leaves the content unsaved, so that saving again completes both",
+                 "content 4",
+                 service.getNotePage(pageNoteName, null, administrator).getContent());
   }
 
   public void testGetNotePageWithAnonim() throws IllegalAccessException, ObjectAlreadyExistsException, ObjectNotFoundException {

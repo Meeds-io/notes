@@ -28,6 +28,7 @@ import javax.portlet.RenderResponse;
 import org.apache.commons.lang3.StringUtils;
 
 import org.exoplatform.container.ExoContainerContext;
+import org.exoplatform.services.security.ConversationState;
 
 import io.meeds.notes.model.NotePageData;
 import io.meeds.notes.service.NotePageViewService;
@@ -65,6 +66,10 @@ public class NotePageViewPortlet extends CMSPortlet {
     boolean allowHide = getNotePageViewService().isHideAllowed(name);
     request.setAttribute("allowHide", allowHide);
     request.setAttribute("hidden", allowHide && getNotePageViewService().isHidden(name, request.getRemoteUser()));
+    ConversationState conversationState = ConversationState.getCurrent();
+    request.setAttribute("hiddenByUsers",
+                         allowHide && conversationState != null
+                             && getNotePageViewService().isHiddenByUsers(name, conversationState.getIdentity()));
   }
 
   private static NotePageViewService getNotePageViewService() {

@@ -7,6 +7,7 @@
   boolean canEdit = (boolean) request.getAttribute("canEdit");
   boolean allowHide = Boolean.TRUE.equals(request.getAttribute("allowHide"));
   boolean hidden = Boolean.TRUE.equals(request.getAttribute("hidden"));
+  boolean hiddenByUsers = Boolean.TRUE.equals(request.getAttribute("hiddenByUsers"));
   String id = "NotePageView" + renderRequest.getWindowID();
 %>
 <div class="VuetifyApp">
@@ -14,7 +15,7 @@
     class="v-application transparent v-application--is-ltr theme--light" flat=""
     id="<%=id%>">
     <script type="text/javascript">
-      require(['PORTLET/notes/NotePageView'], app => app.init('<%=id%>', '<%=name%>', <%=canEdit%>, <%=allowHide%>, <%=hidden%>));
+      require(['PORTLET/notes/NotePageView'], app => app.init('<%=id%>', '<%=name%>', <%=canEdit%>, <%=allowHide%>, <%=hidden%>, <%=hiddenByUsers%>));
     </script>
   </div>
 </div>
