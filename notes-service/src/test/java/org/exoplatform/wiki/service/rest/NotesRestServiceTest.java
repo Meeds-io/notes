@@ -1506,7 +1506,7 @@ public class NotesRestServiceTest extends AbstractKernelTest {
    * A title-only and a properties-only PUT on a Markdown translation version
    * that translation's own source, never the default one; a content PUT on it
    * saves the default note with its own source and versions the translation
-   * with the edited one (EXO-96501).
+   * with the edited one, whether or not its title changes too (EXO-96501).
    *
    * @throws Exception when the endpoint fails
    */
@@ -1540,6 +1540,15 @@ public class NotesRestServiceTest extends AbstractKernelTest {
     updates.clear();
     notesRestService.updateNoteById("1", markdownUpdateRequest("fr", "# fr v2\n"));
     assertEquals(List.of("update EDIT_PAGE_CONTENT null # default\n", "version fr # fr v2\n"), updates);
+
+    stored.setLang(null);
+    stored.setTitle("Note");
+    stored.setMarkdownContent("# default\n");
+    updates.clear();
+    PageEntity titleAndContent = markdownUpdateRequest("fr", "# fr v3\n");
+    titleAndContent.setTitle("Titre 3");
+    notesRestService.updateNoteById("1", titleAndContent);
+    assertEquals(List.of("update EDIT_PAGE_CONTENT_AND_TITLE null # default\n", "version fr # fr v3\n"), updates);
   }
 
   /**
