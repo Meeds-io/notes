@@ -102,14 +102,15 @@ public class NoteMarkdownRendererTest {
   }
 
   /**
-   * A task item's marker is a styled glyph, never a checkbox input.
+   * A task item's marker is a styled glyph, never a checkbox input, and its
+   * second class tells a checked task from an open one.
    */
   @Test
   public void testTaskMarkerIsAGlyph() {
     String html = NoteMarkdownRenderer.render("- [ ] todo\n- [x] done\n");
     assertFalse(html.contains("<input"));
-    assertTrue(html.contains("<span class=\"note-task-marker\">☐</span> todo"));
-    assertTrue(html.contains("<span class=\"note-task-marker\">☑</span> done"));
+    assertTrue(html.contains("<span class=\"note-task-marker note-task-unchecked\">☐</span> todo"));
+    assertTrue(html.contains("<span class=\"note-task-marker note-task-checked\">☑</span> done"));
   }
 
   /**

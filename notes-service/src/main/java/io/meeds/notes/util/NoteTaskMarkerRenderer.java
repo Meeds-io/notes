@@ -38,6 +38,12 @@ public class NoteTaskMarkerRenderer implements NodeRenderer {
   /** The class the notes content styles carry for a task marker. */
   public static final String         TASK_MARKER_CLASS = "note-task-marker";
 
+  /** The class of a checked task's marker, styled as a ticked checkbox. */
+  public static final String         CHECKED_CLASS     = "note-task-checked";
+
+  /** The class of an open task's marker, styled as an empty checkbox. */
+  public static final String         UNCHECKED_CLASS   = "note-task-unchecked";
+
   private static final String        UNCHECKED         = "☐";
 
   private static final String        CHECKED           = "☑";
@@ -64,15 +70,18 @@ public class NoteTaskMarkerRenderer implements NodeRenderer {
   }
 
   /**
-   * Writes the marker as a span holding a ballot box, checked or not.
+   * Writes the marker as a span holding a ballot box, checked or not, whose
+   * second class carries the state: the notes styles draw a checkbox from it,
+   * and a reader without those styles still sees the ballot box.
    *
    * @param node the task list item marker
    */
   @Override
   public void render(Node node) {
     HtmlWriter writer = context.getWriter();
-    writer.tag("span", Map.of("class", TASK_MARKER_CLASS));
-    writer.text(((TaskListItemMarker) node).isChecked() ? CHECKED : UNCHECKED);
+    boolean checked = ((TaskListItemMarker) node).isChecked();
+    writer.tag("span", Map.of("class", TASK_MARKER_CLASS + " " + (checked ? CHECKED_CLASS : UNCHECKED_CLASS)));
+    writer.text(checked ? CHECKED : UNCHECKED);
     writer.tag("/span");
     writer.text(" ");
   }
