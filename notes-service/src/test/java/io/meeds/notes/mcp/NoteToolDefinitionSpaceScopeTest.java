@@ -75,6 +75,7 @@ public class NoteToolDefinitionSpaceScopeTest {
                                                                    "restore_note_version",
                                                                    "set_note_summary",
                                                                    "remove_note_cover",
+                                                                   "set_note_cover",
                                                                    "remove_note_translation",
                                                                    "move_note");
 
@@ -86,27 +87,29 @@ public class NoteToolDefinitionSpaceScopeTest {
                                                                    "restore_note_version",
                                                                    "set_note_summary",
                                                                    "remove_note_cover",
+                                                                   "set_note_cover",
                                                                    "remove_note_translation",
                                                                    "move_note");
 
   /** Tools that reach other notes or places than the one their object argument names. */
-  private static final Set<String>         LEFT_OUT       = Set.of("create_personal_note", "set_note_cover");
+  private static final Set<String>         LEFT_OUT       = Set.of("create_personal_note");
 
   private static final Map<String, String> OBJECT_ARGS    = Map.of("create_child_note", "parent_note_id");
 
   private static final JsonMapper          MAPPER         = JsonMapper.builder().build();
 
   /** The role each space-scoped write declares in {@code space_role}. */
-  private static final Map<String, String> SPACE_ROLES = Map.of("create_child_note", "redactor",
-                                                                "create_space_note", "redactor",
-                                                                "delete_note", "redactor",
-                                                                "move_note", "redactor",
-                                                                "publish_note", "redactor",
-                                                                "remove_note_cover", "redactor",
-                                                                "remove_note_translation", "redactor",
-                                                                "restore_note_version", "redactor",
-                                                                "set_note_summary", "redactor",
-                                                                "update_note", "redactor");
+  private static final Map<String, String> SPACE_ROLES = Map.ofEntries(Map.entry("set_note_cover", "redactor"),
+                                                                Map.entry("create_child_note", "redactor"),
+                                                                Map.entry("create_space_note", "redactor"),
+                                                                Map.entry("delete_note", "redactor"),
+                                                                Map.entry("move_note", "redactor"),
+                                                                Map.entry("publish_note", "redactor"),
+                                                                Map.entry("remove_note_cover", "redactor"),
+                                                                Map.entry("remove_note_translation", "redactor"),
+                                                                Map.entry("restore_note_version", "redactor"),
+                                                                Map.entry("set_note_summary", "redactor"),
+                                                                Map.entry("update_note", "redactor"));
 
   /**
    * Exactly the expected notes tools declare a space scope, well formed for
@@ -262,6 +265,51 @@ public class NoteToolDefinitionSpaceScopeTest {
                                   "{\"note_id\":4,\"target_parent_note_id\":7}",
                                   "{\"note_id\":5,\"target_parent_note_id\":7,\"space_id\":13}")) {
       assertThrows(refused, SpaceScopeRefusedException.class, () -> service.enforce("move_note", tool, refused, proposal));
+    }
+  }
+
+  /**
+   * Through the real space scope check and the real
+   * {@value NoteSpaceScopeResolver#NAME} resolver, an approved proposal of a
+   * run limited to space 12 sets the cover of a note of space 12 from the
+   * call's bytes or a public URL; the cover of a note of space 13 is refused,
+   * and so is an image taken from another object's attachment or from an
+   * upload, which could carry what the space can't read.
+   * Mutants: the declaration dropped; {@code attachment_object_id} or
+   * {@code upload_id} accepted.
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  public void coverIsEnforcedUnderASpaceScope() {
+    NoteService noteService = mock(NoteService.class);
+    SpaceService spaceService = mock(SpaceService.class);
+    NoteSpaceScopeResolver resolver = new NoteSpaceScopeResolver();
+    ReflectionTestUtils.setField(resolver, "noteService", noteService);
+    ReflectionTestUtils.setField(resolver, "spaceService", spaceService);
+    Space alpha = mock(Space.class);
+    when(alpha.getId()).thenReturn("12");
+    Space beta = mock(Space.class);
+    when(beta.getId()).thenReturn("13");
+    when(spaceService.getSpaceByGroupId("/spaces/alpha")).thenReturn(alpha);
+    when(spaceService.getSpaceByGroupId("/spaces/beta")).thenReturn(beta);
+    Page inSpace = note("group", "/spaces/alpha");
+    Page otherSpace = note("group", "/spaces/beta");
+    when(noteService.getNoteById("5")).thenReturn(inSpace);
+    when(noteService.getNoteById("6")).thenReturn(otherSpace);
+    ObjectProvider<SpaceScopeResolver> provider = mock(ObjectProvider.class);
+    when(provider.orderedStream()).thenAnswer(invocation -> Stream.of(resolver));
+    McpToolSpaceScopeService service = new McpToolSpaceScopeService(provider);
+    ActingIdentity proposal = ActingIdentity.agent("support-desk", "SUPPORT_DESK", Origin.PROPOSAL, 12L);
+    SimpleToolDefinition tool = declaredTools().get("set_note_cover");
+
+    for (String allowed : List.of("{\"note_id\":5,\"image_url\":\"https://example.org/a.png\",\"alt_text\":\"A\"}",
+                                  "{\"note_id\":5,\"image_base64\":\"aW1hZ2U=\",\"language\":\"fr\"}")) {
+      assertEquals(allowed, service.enforce("set_note_cover", tool, allowed, proposal));
+    }
+    for (String refused : List.of("{\"note_id\":6,\"image_base64\":\"aW1hZ2U=\"}",
+                                  "{\"note_id\":5,\"attachment_object_type\":\"activity\",\"attachment_object_id\":\"9\"}",
+                                  "{\"note_id\":5,\"upload_id\":\"u1\"}")) {
+      assertThrows(refused, SpaceScopeRefusedException.class, () -> service.enforce("set_note_cover", tool, refused, proposal));
     }
   }
 
