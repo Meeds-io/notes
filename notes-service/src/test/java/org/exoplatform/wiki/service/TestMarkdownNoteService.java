@@ -627,35 +627,38 @@ public class TestMarkdownNoteService extends BaseTest {
    */
   public void testImportUpdateNeverVersionsTheHtmlOfAMarkdownNote() throws Exception {
     Page created = createMarkdownNote("mdImport", SOURCE_V1);
-    Page stored = noteService.getNoteById(created.getId());
-    int versions = dataStorage.getVersionsOfPage(stored).size();
+    Long noteId = Long.valueOf(created.getId());
+    String version = dataStorage.getPublishedVersionByPageIdAndLang(noteId, null).getName();
 
-    noteService.importNotes(List.of(writeImportFile("mdImport", "<p>another rendering</p>")), portalWiki.getWikiHome(), "update", ROOT);
+    noteService.importNotes(List.of(writeImportFile(created.getName(), "mdImport", "<p>another rendering</p>")), portalWiki.getWikiHome(), "update", ROOT);
 
-    assertEquals(versions, dataStorage.getVersionsOfPage(stored).size());
+    assertEquals(version, dataStorage.getPublishedVersionByPageIdAndLang(noteId, null).getName());
     assertEquals(SOURCE_V1, noteService.getNoteById(created.getId()).getMarkdownContent());
     assertEquals(NoteMarkdownRenderer.render(SOURCE_V1), noteService.getNoteById(created.getId()).getContent());
 
-    noteService.importNotes(List.of(writeImportFile("New title", "<p>another rendering</p>")), portalWiki.getWikiHome(), "update", ROOT);
+    noteService.importNotes(List.of(writeImportFile(created.getName(), "New title", "<p>another rendering</p>")), portalWiki.getWikiHome(), "update", ROOT);
 
-    List<PageVersion> after = dataStorage.getVersionsOfPage(stored);
-    assertEquals(versions + 1, after.size());
-    assertEquals(SOURCE_V1, dataStorage.getPublishedVersionByPageIdAndLang(Long.valueOf(created.getId()), null).getMarkdownContent());
+    assertEquals("New title", noteService.getNoteById(created.getId()).getTitle());
+
+    PageVersion latest = dataStorage.getPublishedVersionByPageIdAndLang(noteId, null);
+    assertFalse(version.equals(latest.getName()));
+    assertEquals(SOURCE_V1, latest.getMarkdownContent());
     assertEquals(SOURCE_V1, noteService.getNoteById(created.getId()).getMarkdownContent());
   }
 
   /**
-   * Writes an export file holding one note named mdImport, as an import reads it.
+   * Writes an export file holding one note, as an import reads it.
    *
+   * @param name the imported note's name: the stored note's, for an update
    * @param title the imported note's title
    * @param content the imported note's HTML
    * @return the file's path
    * @throws Exception when the file cannot be written
    */
-  private String writeImportFile(String title, String content) throws Exception {
+  private String writeImportFile(String name, String title, String content) throws Exception {
     File file = File.createTempFile("notesExport_md", ".json");
     file.deleteOnExit();
-    Page imported = new Page("mdImport", title);
+    Page imported = new Page(name, title);
     imported.setContent(content);
     new ObjectMapper().writeValue(file,
                                   Map.of("version", 1, "exportDate", 0, "notes", List.of(Map.of("name", imported.getName(), "title", imported.getTitle(), "content", imported.getContent()))));
