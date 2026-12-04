@@ -27,6 +27,7 @@ import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -595,41 +596,56 @@ import io.meeds.notes.model.NotePageProperties;
   }
 
   /**
-   * Gets the names of the markers that a reader of the content finds, from the
-   * start of the content: a marker ends where its suffix ends, the next one
-   * starts after it.
-   *
-   * @param content a note content
-   * @return the names of the markers of the content
-   */
-  private Set<String> getMarkerFileNames(String content) {
-    Set<String> fileNames = new LinkedHashSet<>();
-    if (content != null) {
-      Matcher matcher = IMAGE_URL_REPLACEMENT_PATTERN.matcher(content);
-      while (matcher.find()) {
-        fileNames.add(matcher.group(1));
-      }
-    }
-    return fileNames;
-  }
-
-  /**
    * Registers the image files that the content processor wrote: the ones named
    * by the markers of the content it returned. The processor is given the
    * content with every marker prefix of the stored text masked, so that none
    * of the markers it returns is, or is formed by, the stored text: a marker
    * the stored content already holds names no file of the processor, and the
    * text around the markers the processor adds cannot add a name to them.
+   * <p>
+   * The processor writes a file under the name of its image in the temporary
+   * folder, shared by every export: each file is renamed to a name of its own,
+   * and its marker rewritten, so that the images of two exports, or of two
+   * notes, that have the same name do not replace each other. The window
+   * between the write of the processor and the rename remains.
    *
    * @param maskedProcessedContent the content returned by the processor
+   * @return the content with the markers of the renamed files
    */
-  private void registerProcessedImages(String maskedProcessedContent) {
-    for (String fileName : getMarkerFileNames(maskedProcessedContent)) {
-      Path file = Utils.getTempFolderFile(fileName);
-      if (file != null) {
-        exportedImages.add(file);
+  private String registerProcessedImages(String maskedProcessedContent) {
+    if (maskedProcessedContent == null) {
+      return null;
+    }
+    Map<String, String> uniqueFileNames = new HashMap<>();
+    StringBuilder content = new StringBuilder();
+    Matcher matcher = IMAGE_URL_REPLACEMENT_PATTERN.matcher(maskedProcessedContent);
+    while (matcher.find()) {
+      String fileName = matcher.group(1);
+      if (!uniqueFileNames.containsKey(fileName)) {
+        uniqueFileNames.put(fileName, renameProcessedImage(fileName));
+      }
+      String uniqueFileName = uniqueFileNames.get(fileName);
+      matcher.appendReplacement(content,
+                                Matcher.quoteReplacement(uniqueFileName == null ? matcher.group() :
+                                                                                IMAGE_URL_REPLACEMENT_PREFIX + uniqueFileName
+                                                                                    + IMAGE_URL_REPLACEMENT_SUFFIX));
+    }
+    matcher.appendTail(content);
+    return content.toString();
+  }
+
+  private String renameProcessedImage(String fileName) {
+    Path file = Utils.getTempFolderFile(fileName);
+    if (file != null) {
+      try {
+        Path uniqueFile = Files.move(file, file.resolveSibling(UUID.randomUUID() + "_" + fileName));
+        exportedImages.add(uniqueFile.toRealPath());
+        return uniqueFile.getFileName().toString();
+      } catch (IOException | InvalidPathException e) {
+        log.warn("Cannot give a name of its own to the image file of the content processor", e);
       }
     }
+    return null;
   }
 
   /**
@@ -685,8 +701,7 @@ import io.meeds.notes.model.NotePageProperties;
     String mask = IMAGE_URL_REPLACEMENT_MASK_PREFIX + UUID.randomUUID().toString().replace("-", "");
     String processedContent = htmlUploadImageProcessor.processImagesForExport(content.replace(IMAGE_URL_REPLACEMENT_PREFIX,
                                                                                             mask));
-    registerProcessedImages(processedContent);
-    return StringUtils.replace(processedContent, mask, IMAGE_URL_REPLACEMENT_PREFIX);
+    return StringUtils.replace(registerProcessedImages(processedContent), mask, IMAGE_URL_REPLACEMENT_PREFIX);
   }
 
   private String replaceUrl(String body, Map<String, String> urlToReplaces) {
