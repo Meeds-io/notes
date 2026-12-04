@@ -3164,37 +3164,8 @@ public class NoteServiceImpl implements NoteService {
     return processedContent;
   }
 
-  /**
-   * Resolves the file an imported image address names in the temporary folder.
-   * Only a file that the notes import running on the current thread extracted
-   * is returned: nothing else, whatever the address, is ever read.
-   *
-   * @param fileName name found between the import markers of a note content
-   * @return the extracted file, else null
-   */
   private File getImportedImageFile(String fileName) {
-    Set<Path> importedFiles = IMPORTED_FILES.get();
-    if (importedFiles != null && isSimpleFileName(fileName)) {
-      try {
-        Path importFolder = Paths.get(System.getProperty(TEMP_DIRECTORY_PATH)).toRealPath();
-        Path imageFile = importFolder.resolve(fileName).toRealPath();
-        if (imageFile.startsWith(importFolder) && importedFiles.contains(imageFile) && Files.isRegularFile(imageFile)) {
-          return imageFile.toFile();
-        }
-      } catch (IOException | InvalidPathException e) {
-        log.debug("An imported image address does not name an existing file, it is ignored");
-        return null;
-      }
-    }
-    log.debug("An imported image address does not name a file of the running import, it is ignored");
-    return null;
-  }
-
-  private boolean isSimpleFileName(String fileName) {
-    return StringUtils.isNotBlank(fileName)
-           && !StringUtils.containsAny(fileName, '/', '\\')
-           && !".".equals(fileName)
-           && !"..".equals(fileName);
+    return Utils.getRegisteredTempFile(fileName, IMPORTED_FILES.get());
   }
 
   private Set<Path> getRealPaths(List<String> files) {

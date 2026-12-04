@@ -27,17 +27,21 @@ import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -76,6 +80,10 @@ import io.meeds.notes.model.NotePageProperties;
 
   private static final String            IMAGE_URL_REPLACEMENT_SUFFIX = "-//";
 
+  private static final Pattern           IMAGE_URL_REPLACEMENT_PATTERN =
+                                                                       Pattern.compile(Pattern.quote(IMAGE_URL_REPLACEMENT_PREFIX)
+                                                                           + "(.*?)" + Pattern.quote(IMAGE_URL_REPLACEMENT_SUFFIX));
+
    private static final String           CONTENT_LINK_TAG             = "content-link";
 
    private static final String           CONTENT_LINK_TAG_REPLACEMENT = "--content--link-to-insert";
@@ -99,6 +107,9 @@ import io.meeds.notes.model.NotePageProperties;
   private final ExportData               exportData;
 
   private final FileService              fileService;
+
+  // The real paths of the image files this export wrote: the only files a note content may add to the zip
+  private final Set<Path>                exportedImages               = new HashSet<>();
 
   public ExportThread(NoteService noteService,
                       WikiService wikiService,
@@ -164,6 +175,25 @@ import io.meeds.notes.model.NotePageProperties;
   }
 
   public void processExport(int exportId, String[] notesToExportIds, boolean exportAll, Identity identity) throws Exception {
+    try {
+      createExport(exportId, notesToExportIds, exportAll, identity);
+    } finally {
+      // however the export ends, cancelled or failed, none of the image files it wrote stays in the temporary folder
+      deleteExportedImages();
+    }
+  }
+
+  private void deleteExportedImages() {
+    for (Path file : exportedImages) {
+      try {
+        Files.deleteIfExists(file);
+      } catch (IOException e) {
+        log.warn("Cannot delete a temporary image file of the export", e);
+      }
+    }
+  }
+
+  private void createExport(int exportId, String[] notesToExportIds, boolean exportAll, Identity identity) throws Exception {
 
     File zipFile = null;
     List<List<File>> listFiles = new ArrayList<>();
@@ -312,18 +342,10 @@ import io.meeds.notes.model.NotePageProperties;
       temp = File.createTempFile("notesExport_" + new Date().getTime(), ".json");
       ObjectMapper mapper = new ObjectMapper();
       String json = mapper.writeValueAsString(notesExport);
-      String contentUpdated = json;
-      String fileName = "";
-      String filePath = "";
       exportResource.getAction().setJsonCreated(true);
       processNoteFeaturedImages(exportResource, notesExport.getNotes(), featuredImages);
       exportResource.getAction().setAction(ExportAction.UPDATING_IMAGES_URLS);
-      while (contentUpdated.contains(IMAGE_URL_REPLACEMENT_PREFIX)) {
-        fileName = contentUpdated.split(IMAGE_URL_REPLACEMENT_PREFIX)[1].split(IMAGE_URL_REPLACEMENT_SUFFIX)[0];
-        filePath = System.getProperty(TEMP_DIRECTORY_PATH) + File.separator + fileName;
-        files.add(new File(filePath));
-        contentUpdated = contentUpdated.replace(IMAGE_URL_REPLACEMENT_PREFIX + fileName + IMAGE_URL_REPLACEMENT_SUFFIX, "");
-      }
+      files.addAll(getExportedImageFiles(json));
       listFiles.add(files);
       listFiles.add(featuredImages);
       exportResource = notesExportService.getExportRessourceById(exportId);
@@ -515,18 +537,26 @@ import io.meeds.notes.model.NotePageProperties;
   }
 
   public List<File> getFilesfromContent(NoteToExport note, List<File> files) throws WikiException {
-    String contentUpdated = note.getContent();
-    String fileName = "";
-    String filePath = "";
-    while (contentUpdated.contains("//-")) {
-      fileName = contentUpdated.split("//-")[1].split("-//")[0];
-      filePath = System.getProperty(TEMP_DIRECTORY_PATH) + File.separator + fileName;
-      files.add(new File(filePath));
-      contentUpdated = contentUpdated.replace("//-" + fileName + "-//", "");
-    }
+    files.addAll(getExportedImageFiles(note.getContent()));
     List<NoteToExport> children = noteService.getChildrenNoteOf(note);
     for (NoteToExport child : children) {
       getFilesfromContent(child, files);
+    }
+    return files;
+  }
+
+  private List<File> getExportedImageFiles(String content) {
+    Set<String> fileNames = new LinkedHashSet<>();
+    Matcher matcher = IMAGE_URL_REPLACEMENT_PATTERN.matcher(content);
+    while (matcher.find()) {
+      fileNames.add(matcher.group(1));
+    }
+    List<File> files = new ArrayList<>();
+    for (String fileName : fileNames) {
+      File file = Utils.getRegisteredTempFile(fileName, exportedImages);
+      if (file != null) {
+        files.add(file);
+      }
     }
     return files;
   }
@@ -569,6 +599,7 @@ import io.meeds.notes.model.NotePageProperties;
           String filePath = System.getProperty(TEMP_DIRECTORY_PATH) + File.separator + fileId + extension;
           File file = new File(filePath);
           FileUtils.copyInputStreamToFile(imageFile.getAsStream(), file);
+          exportedImages.add(file.toPath().toRealPath());
           urlToReplaces.put(noteAttachmentRestUrl.concat(fileId), IMAGE_URL_REPLACEMENT_PREFIX.concat(file.getName()).concat(IMAGE_URL_REPLACEMENT_SUFFIX));
         }
       } catch (Exception exception) {
