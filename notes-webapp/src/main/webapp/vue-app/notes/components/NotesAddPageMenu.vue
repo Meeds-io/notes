@@ -26,6 +26,7 @@
     <template #activator="{ on, attrs }">
       <v-btn
         :id="buttonId"
+        ref="button"
         v-bind="attrs"
         :aria-label="$t('notes.label.addPage')"
         :title="$t('notes.label.addPage')"
@@ -39,7 +40,9 @@
         </v-icon>
       </v-btn>
     </template>
-    <v-list dense>
+    <v-list
+      ref="list"
+      dense>
       <v-list-item
         :href="href"
         class="notes-add-rich-text-note"
@@ -80,5 +83,65 @@ export default {
   data: () => ({
     menu: false,
   }),
+  watch: {
+    /**
+     * Listens to the document while the menu is open: the platform's menu
+     * closes on an outside click only inside the page's first application,
+     * and Escape only with the focus in the menu.
+     *
+     * @param {boolean} menu whether the menu is open
+     * @returns {void}
+     */
+    menu(menu) {
+      if (menu) {
+        document.addEventListener('mousedown', this.closeOnOutsideClick, true);
+        document.addEventListener('keydown', this.closeOnEscape, true);
+      } else {
+        this.stopListening();
+      }
+    },
+  },
+  beforeDestroy() {
+    this.stopListening();
+  },
+  methods: {
+    /**
+     * Closes the menu on a press outside it and outside its button.
+     *
+     * @param {MouseEvent} event the press
+     * @returns {void}
+     */
+    closeOnOutsideClick(event) {
+      const button = this.$refs.button?.$el;
+      const list = this.$refs.list?.$el;
+      if (button?.contains(event.target) || list?.contains(event.target)) {
+        return;
+      }
+      this.menu = false;
+    },
+    /**
+     * Closes the menu on Escape and gives the focus back to its button.
+     *
+     * @param {KeyboardEvent} event the key
+     * @returns {void}
+     */
+    closeOnEscape(event) {
+      if (event.key !== 'Escape') {
+        return;
+      }
+      event.stopPropagation();
+      this.menu = false;
+      this.$nextTick(() => this.$refs.button?.$el?.focus());
+    },
+    /**
+     * Stops listening to the document.
+     *
+     * @returns {void}
+     */
+    stopListening() {
+      document.removeEventListener('mousedown', this.closeOnOutsideClick, true);
+      document.removeEventListener('keydown', this.closeOnEscape, true);
+    },
+  },
 };
 </script>
