@@ -320,6 +320,39 @@ public class TestMarkdownNoteService extends BaseTest {
   }
 
   /**
+   * An unchecked task stays unchecked from the created note through a draft
+   * and an edit of other text to the saved note and its view, beside a
+   * checked one.
+   *
+   * @throws Exception when the service fails
+   */
+  public void testUncheckedTaskStaysUnchecked() throws Exception {
+    String source = "- [x] done item\n- [ ] open item\n";
+    String edited = source + "\nMore text.\n";
+    Page target = noteService.getNoteById(createMarkdownNote("mdTasks", source).getId());
+    long now = new Date().getTime();
+    DraftPage draft = new DraftPage();
+    draft.setTitle("mdTasks");
+    DraftPage created = noteService.createDraftForExistPage(draft, target, null, now, ROOT.getUserId());
+    DraftPage loaded = noteService.getDraftNoteById(created.getId());
+    assertEquals(source, loaded.getMarkdownContent());
+
+    loaded.setMarkdownContent(edited);
+    noteService.updateDraftForExistPage(loaded, target, null, now, ROOT.getUserId());
+    Page toSave = noteService.getNoteById(target.getId());
+    toSave.setMarkdownContent(noteService.getDraftNoteById(created.getId()).getMarkdownContent());
+    toSave.setContent(CLIENT_HTML);
+    noteService.updateNote(toSave, PageUpdateType.EDIT_PAGE_CONTENT, ROOT);
+
+    Page stored = noteService.getNoteById(target.getId());
+    assertEquals(edited, stored.getMarkdownContent());
+    String html = stored.getContent();
+    assertTrue(html.contains("note-task-marker note-task-checked\">☑</span> done item"));
+    assertTrue(html.contains("note-task-marker note-task-unchecked\">☐</span> open item"));
+    assertEquals(1, html.split("note-task-checked", -1).length - 1);
+  }
+
+  /**
    * A rich-text note stores the content it is given and no source, on create,
    * update and version.
    *
