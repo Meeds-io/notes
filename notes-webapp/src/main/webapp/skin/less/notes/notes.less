@@ -1326,3 +1326,59 @@ ul.note-manual-child  {
     }
   }
 }
+
+// Markdown notes (EXO-96501): the server's rendering in the view, the editor's
+// in the Markdown editor; both show the same structure with other tags
+.markdown-note-content, .note-markdown-editor-visual {
+  table {
+    border-collapse: collapse;
+    margin: 8px 0;
+
+    th, td {
+      border: 1px solid @borderColor;
+      padding: 4px 8px;
+    }
+  }
+
+  ul[data-type="taskList"], li.task-list-item {
+    list-style: none;
+  }
+}
+
+.markdown-note-content {
+  .note-task-marker {
+    font-family: monospace;
+    margin-inline-end: 4px;
+  }
+}
+
+.note-markdown-editor {
+  .note-markdown-editor-visual .ProseMirror {
+    min-height: calc(~"100vh - 300px");
+    outline: none;
+
+    ul[data-type="taskList"] li {
+      display: flex;
+
+      > label {
+        margin-inline-end: 6px;
+      }
+
+      > div {
+        flex: 1;
+      }
+    }
+
+    img {
+      max-width: 100%;
+    }
+  }
+
+  .note-markdown-editor-source {
+    width: 100%;
+    min-height: calc(~"100vh - 300px");
+    font-family: monospace;
+    resize: vertical;
+    outline: none;
+  }
+}
