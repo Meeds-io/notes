@@ -42,6 +42,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -49,6 +50,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import org.apache.commons.io.FileUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.exoplatform.wiki.utils.Utils;
 import org.springframework.util.MimeTypeUtils;
 
@@ -83,6 +85,10 @@ import io.meeds.notes.model.NotePageProperties;
   private static final Pattern           IMAGE_URL_REPLACEMENT_PATTERN =
                                                                        Pattern.compile(Pattern.quote(IMAGE_URL_REPLACEMENT_PREFIX)
                                                                            + "(.*?)" + Pattern.quote(IMAGE_URL_REPLACEMENT_SUFFIX));
+
+  private static final String            IMAGE_URL_REPLACEMENT_MASK_PREFIX = "exoNotesImageMarker";
+
+  private static final int               MAX_FILE_NAME_LENGTH         = 255;
 
    private static final String           CONTENT_LINK_TAG             = "content-link";
 
@@ -546,19 +552,84 @@ import io.meeds.notes.model.NotePageProperties;
   }
 
   private List<File> getExportedImageFiles(String content) {
-    Set<String> fileNames = new LinkedHashSet<>();
-    Matcher matcher = IMAGE_URL_REPLACEMENT_PATTERN.matcher(content);
-    while (matcher.find()) {
-      fileNames.add(matcher.group(1));
-    }
     List<File> files = new ArrayList<>();
-    for (String fileName : fileNames) {
+    for (String fileName : getPossibleMarkerFileNames(content)) {
       File file = Utils.getRegisteredTempFile(fileName, exportedImages);
       if (file != null) {
         files.add(file);
       }
     }
     return files;
+  }
+
+  /**
+   * Gets the names that follow a marker prefix of the content, up to the next
+   * marker suffix, from every marker prefix: the ones a marker that precedes
+   * them has swallowed too, as the text of a note placed right before a marker
+   * of the export does. Only a registered file is exported, whatever the
+   * content names.
+   *
+   * @param content a note content
+   * @return the names that a marker of the content may carry
+   */
+  private Set<String> getPossibleMarkerFileNames(String content) {
+    Set<String> fileNames = new LinkedHashSet<>();
+    if (content != null) {
+      int suffix = -1;
+      int prefix = content.indexOf(IMAGE_URL_REPLACEMENT_PREFIX);
+      while (prefix >= 0) {
+        int nameStart = prefix + IMAGE_URL_REPLACEMENT_PREFIX.length();
+        if (suffix < nameStart) {
+          suffix = content.indexOf(IMAGE_URL_REPLACEMENT_SUFFIX, nameStart);
+          if (suffix < 0) {
+            break;
+          }
+        }
+        if (suffix - nameStart <= MAX_FILE_NAME_LENGTH) {
+          fileNames.add(content.substring(nameStart, suffix));
+        }
+        prefix = content.indexOf(IMAGE_URL_REPLACEMENT_PREFIX, prefix + 1);
+      }
+    }
+    return fileNames;
+  }
+
+  /**
+   * Gets the names of the markers that a reader of the content finds, from the
+   * start of the content: a marker ends where its suffix ends, the next one
+   * starts after it.
+   *
+   * @param content a note content
+   * @return the names of the markers of the content
+   */
+  private Set<String> getMarkerFileNames(String content) {
+    Set<String> fileNames = new LinkedHashSet<>();
+    if (content != null) {
+      Matcher matcher = IMAGE_URL_REPLACEMENT_PATTERN.matcher(content);
+      while (matcher.find()) {
+        fileNames.add(matcher.group(1));
+      }
+    }
+    return fileNames;
+  }
+
+  /**
+   * Registers the image files that the content processor wrote: the ones named
+   * by the markers of the content it returned. The processor is given the
+   * content with every marker prefix of the stored text masked, so that none
+   * of the markers it returns is, or is formed by, the stored text: a marker
+   * the stored content already holds names no file of the processor, and the
+   * text around the markers the processor adds cannot add a name to them.
+   *
+   * @param maskedProcessedContent the content returned by the processor
+   */
+  private void registerProcessedImages(String maskedProcessedContent) {
+    for (String fileName : getMarkerFileNames(maskedProcessedContent)) {
+      Path file = Utils.getTempFolderFile(fileName);
+      if (file != null) {
+        exportedImages.add(file);
+      }
+    }
   }
 
   /**
@@ -611,7 +682,11 @@ import io.meeds.notes.model.NotePageProperties;
     if (!urlToReplaces.isEmpty()) {
       content = replaceUrl(note.getContent(), urlToReplaces);
     }
-    return htmlUploadImageProcessor.processImagesForExport(content);
+    String mask = IMAGE_URL_REPLACEMENT_MASK_PREFIX + UUID.randomUUID().toString().replace("-", "");
+    String processedContent = htmlUploadImageProcessor.processImagesForExport(content.replace(IMAGE_URL_REPLACEMENT_PREFIX,
+                                                                                            mask));
+    registerProcessedImages(processedContent);
+    return StringUtils.replace(processedContent, mask, IMAGE_URL_REPLACEMENT_PREFIX);
   }
 
   private String replaceUrl(String body, Map<String, String> urlToReplaces) {
