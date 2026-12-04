@@ -465,6 +465,7 @@
         "idempotentHint": false,
         "openWorldHint": false
       },
+      "space_scope": { "object_arg": "note_id", "resolver": "note", "allowed_args": ["image_url", "image_base64", "alt_text", "language"], "space_role": "redactor" },
       "require_approval": true
     },
     {
