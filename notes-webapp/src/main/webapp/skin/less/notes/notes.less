@@ -1346,13 +1346,6 @@ ul.note-manual-child  {
 }
 
 .markdown-note-content {
-  // a table wider than the note scrolls inside the content column
-  table {
-    display: block;
-    max-width: 100%;
-    overflow-x: auto;
-  }
-
   // a task list shows its checkboxes, without bullets: the platform's rich
   // content styles make each item inherit the list's style
   ul:has(> li > .note-task-marker) {
@@ -1399,6 +1392,13 @@ ul.note-manual-child  {
       transform: rotate(45deg);
     }
   }
+}
+
+// the writing areas show no focus ring, as the rich text editor's body, which
+// the platform's black ring on an editable area leaves out; that rule outweighs
+// class selectors, hence the ids at the top level
+#noteMarkdownSource:focus-visible, #noteMarkdownEditor .ProseMirror:focus-visible {
+  outline: none;
 }
 
 .note-markdown-editor {
