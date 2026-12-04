@@ -2361,6 +2361,112 @@ public class TestNoteService extends BaseTest {
     }
   }
 
+  public void testExportAddsTheImagesTheContentProcessorWrote() throws Exception {
+    String initialTempFolder = System.getProperty("java.io.tmpdir");
+    File base = Files.createTempDirectory("notesProcessor96497").toFile();
+    File tempFolder = new File(base, "tmp");
+    assertTrue(tempFolder.mkdir());
+    File secret = new File(base, "processorSecret96497.png");
+    Files.write(secret.toPath(), new byte[] { 1, 2, 3 });
+    String leftoverName = "processorLeftover96497.png";
+    File leftover = new File(tempFolder, leftoverName);
+    Files.write(leftover.toPath(), new byte[] { 9, 9 });
+    String linkName = "processorLink96497.png";
+    File link = new File(tempFolder, linkName);
+    Files.createSymbolicLink(link.toPath(), secret.toPath());
+    String writtenName = "processorWritten96497.png";
+    File written = new File(tempFolder, writtenName);
+    Wiki portalWiki = getOrCreateWiki(wikiService, PortalConfig.PORTAL_TYPE, PORTAL_NAME);
+    Page page = new Page("exported_processor_images", "exported_processor_images");
+    page.setContent("<img src=\"//-" + leftoverName + "-//\">");
+    Page created = noteService.createNote(portalWiki, "Home", page, ROOT_IDENTITY);
+    // The processor of the content writes a file of the temporary folder and adds its marker to the content,
+    // and its output also names, by markers that its input did not hold, a file outside the folder and a link
+    // of the folder to a file outside it
+    HTMLUploadImageProcessor processor = mock(HTMLUploadImageProcessor.class);
+    when(processor.processImagesForExport(anyString())).thenAnswer(invocation -> {
+      Files.write(new File(System.getProperty("java.io.tmpdir"), writtenName).toPath(), new byte[] { 7, 8 });
+      return invocation.getArgument(0, String.class) + "<img src=\"//-" + writtenName + "-//\">"
+          + "<img src=\"//-../processorSecret96497.png-//\">" + "<img src=\"//-" + linkName + "-//\">";
+    });
+    Object initialProcessor = setExportImageProcessor(processor);
+    // The temporary folder is reached through a link, as the real path of a file is what an export registers
+    System.setProperty("java.io.tmpdir", linkTo(tempFolder, "tmpLink").getPath());
+    try {
+      for (boolean exportAll : new boolean[] { true, false }) {
+        Map<String, byte[]> entries = readArchiveEntries(exportNotes(exportAll ? 296501 : 296502,
+                                                                     new String[] { created.getId() },
+                                                                     exportAll));
+        // The file the processor wrote is exported and then deleted as a temporary file of the export...
+        assertArrayEquals("exportAll=" + exportAll, new byte[] { 7, 8 }, entries.get(writtenName));
+        assertFalse("exportAll=" + exportAll, written.exists());
+        // ... the marker the content already held, and the ones that leave the folder, name no file of the export
+        assertEquals("exportAll=" + exportAll, 2, entries.size());
+        assertFalse("exportAll=" + exportAll, entries.containsKey(leftoverName));
+        assertTrue("exportAll=" + exportAll, leftover.exists());
+        assertTrue("exportAll=" + exportAll, secret.exists());
+        assertTrue("exportAll=" + exportAll, Files.isSymbolicLink(link.toPath()));
+      }
+    } finally {
+      System.setProperty("java.io.tmpdir", initialTempFolder);
+      setExportImageProcessor(initialProcessor);
+      FileUtils.deleteDirectory(base);
+    }
+  }
+
+  public void testExportAddsOnlyTheFilesTheContentProcessorWroteWhateverSurroundsTheirMarkers() throws Exception {
+    String initialTempFolder = System.getProperty("java.io.tmpdir");
+    File base = Files.createTempDirectory("notesProcessorText96497").toFile();
+    File tempFolder = new File(base, "tmp");
+    assertTrue(tempFolder.mkdir());
+    String victimName = "victim96497.png";
+    File victim = new File(tempFolder, victimName);
+    Files.write(victim.toPath(), new byte[] { 9, 9 });
+    String address1 = "/portal/rest/images/repository/collaboration/0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+    String address2 = "/portal/rest/images/repository/collaboration/f9e8d7c6b5a4938271605f4e3d2c1b0a";
+    Map<String, String> writtenNames = Map.of(address1, "written1_96497.png", address2, "written2_96497.png");
+    // The text of a note that, with the markers of the processor, forms the marker of a file it did not write:
+    // the start of a marker before an address, a marker right after an address, and the start of a marker that
+    // swallows the marker of an address. Each address is followed by a quote, as the processor expects
+    String[] contents = { "<img src=\"//-" + victimName + "-" + address1 + "\">",
+        "<img src=\"" + address1 + "\">//-" + victimName + "-//",
+        "//-a-" + address1 + "\"-" + victimName + "-" + address2 + "\"" };
+    Wiki portalWiki = getOrCreateWiki(wikiService, PortalConfig.PORTAL_TYPE, PORTAL_NAME);
+    Object initialProcessor = setExportImageProcessor(imageProcessorWriting(writtenNames));
+    System.setProperty("java.io.tmpdir", linkTo(tempFolder, "tmpLink").getPath());
+    try {
+      for (int i = 0; i < contents.length; i++) {
+        Page page = new Page("exported_processor_text_" + i, "exported_processor_text_" + i);
+        page.setContent(contents[i]);
+        Page created = noteService.createNote(portalWiki, "Home", page, ROOT_IDENTITY);
+        assertEquals(contents[i], noteService.getNoteById(created.getId()).getContent());
+        for (boolean exportAll : new boolean[] { true, false }) {
+          String message = "content " + i + ", exportAll=" + exportAll;
+          Map<String, byte[]> entries = readArchiveEntries(exportNotes(296510 + 2 * i + (exportAll ? 0 : 1),
+                                                                       new String[] { created.getId() },
+                                                                       exportAll));
+          int writtenFiles = 0;
+          for (Map.Entry<String, String> image : writtenNames.entrySet()) {
+            if (contents[i].contains(image.getKey())) {
+              // The files of the processor are exported, and deleted as temporary files of the export
+              writtenFiles++;
+              assertArrayEquals(message, image.getKey().getBytes(StandardCharsets.UTF_8), entries.get(image.getValue()));
+              assertFalse(message, new File(tempFolder, image.getValue()).exists());
+            }
+          }
+          // The file the text of the note names is not exported, and not deleted
+          assertFalse(message, entries.containsKey(victimName));
+          assertEquals(message, 1 + writtenFiles, entries.size());
+          assertTrue(message, victim.exists());
+        }
+      }
+    } finally {
+      System.setProperty("java.io.tmpdir", initialTempFolder);
+      setExportImageProcessor(initialProcessor);
+      FileUtils.deleteDirectory(base);
+    }
+  }
+
   private Object setExportImageProcessor(Object processor) throws ReflectiveOperationException {
     Field processorField = notesExportService.getClass().getDeclaredField("htmlUploadImageProcessor");
     processorField.setAccessible(true);
@@ -2391,6 +2497,27 @@ public class TestNoteService extends BaseTest {
       Thread.sleep(20);
     }
     return notesExportService.getExportedNotes(exportId);
+  }
+
+  /**
+   * A content processor that writes the image of each address it finds into the
+   * temporary folder, and replaces each exact address with the marker of that
+   * file. The bytes of an image are its address.
+   */
+  private HTMLUploadImageProcessor imageProcessorWriting(Map<String, String> fileNamesByAddress) {
+    HTMLUploadImageProcessor processor = mock(HTMLUploadImageProcessor.class);
+    when(processor.processImagesForExport(anyString())).thenAnswer(invocation -> {
+      String content = invocation.getArgument(0, String.class);
+      for (Map.Entry<String, String> image : fileNamesByAddress.entrySet()) {
+        if (content.contains(image.getKey())) {
+          Files.write(new File(System.getProperty("java.io.tmpdir"), image.getValue()).toPath(),
+                      image.getKey().getBytes(StandardCharsets.UTF_8));
+          content = content.replace(image.getKey(), "//-" + image.getValue() + "-//");
+        }
+      }
+      return content;
+    });
+    return processor;
   }
 
   private static Map<String, byte[]> readArchiveEntries(byte[] zip) throws IOException {
