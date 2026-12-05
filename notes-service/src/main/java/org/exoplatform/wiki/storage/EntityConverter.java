@@ -139,6 +139,7 @@ public class EntityConverter {
       page.setOwner(pageEntity.getOwner());
       page.setAuthor(pageEntity.getAuthor());
       page.setContent(pageEntity.getContent());
+      page.setMarkdownContent(pageEntity.getMarkdownContent());
       page.setSyntax(pageEntity.getSyntax());
       page.setCreatedDate(pageEntity.getCreatedDate());
       page.setUpdatedDate(pageEntity.getUpdatedDate());
@@ -199,6 +200,7 @@ public class EntityConverter {
       pageEntity.setOwner(page.getOwner());
       pageEntity.setAuthor(page.getAuthor());
       pageEntity.setContent(page.getContent());
+      pageEntity.setMarkdownContent(page.getMarkdownContent());
       pageEntity.setSyntax(page.getSyntax());
       pageEntity.setCreatedDate(page.getCreatedDate());
       pageEntity.setUpdatedDate(page.getUpdatedDate());
@@ -232,6 +234,7 @@ public class EntityConverter {
       draftPage.setAuthor(draftPageEntity.getAuthor());
       draftPage.setOwner(draftPageEntity.getAuthor());
       draftPage.setContent(draftPageEntity.getContent());
+      draftPage.setMarkdownContent(draftPageEntity.getMarkdownContent());
       draftPage.setLang(draftPageEntity.getLang());
       draftPage.setSyntax(draftPageEntity.getSyntax());
       draftPage.setCreatedDate(draftPageEntity.getCreatedDate());
@@ -275,6 +278,7 @@ public class EntityConverter {
       draftPageEntity.setTitle(draftPage.getTitle());
       draftPageEntity.setAuthor(draftPage.getAuthor());
       draftPageEntity.setContent(draftPage.getContent());
+      draftPageEntity.setMarkdownContent(draftPage.getMarkdownContent());
       draftPageEntity.setLang(draftPage.getLang());
       draftPageEntity.setSyntax(draftPage.getSyntax());
       draftPageEntity.setCreatedDate(draftPage.getCreatedDate());
@@ -304,6 +308,7 @@ public class EntityConverter {
       pageVersion.setAuthor(pageVersionEntity.getAuthor());
       pageVersion.setComment(pageVersionEntity.getComment());
       pageVersion.setContent(pageVersionEntity.getContent());
+      pageVersion.setMarkdownContent(pageVersionEntity.getMarkdownContent());
       pageVersion.setCreatedDate(pageVersionEntity.getCreatedDate());
       pageVersion.setUpdatedDate(pageVersionEntity.getUpdatedDate());
       pageVersion.setOwner(pageVersionEntity.getAuthor());
@@ -323,6 +328,7 @@ public class EntityConverter {
       pageHistory.setVersionNumber(pageVersionEntity.getVersionNumber());
       pageHistory.setAuthor(pageVersionEntity.getAuthor());
       pageHistory.setContent(pageVersionEntity.getContent());
+      pageHistory.setMarkdownContent(pageVersionEntity.getMarkdownContent());
       pageHistory.setCreatedDate(pageVersionEntity.getCreatedDate());
       pageHistory.setUpdatedDate(pageVersionEntity.getUpdatedDate());
       pageHistory.setLang(pageVersionEntity.getLang());

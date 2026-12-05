@@ -38,6 +38,7 @@ import org.exoplatform.wiki.model.PermissionType;
 import org.exoplatform.wiki.model.Wiki;
 import org.exoplatform.wiki.service.search.SearchResult;
 import org.exoplatform.wiki.service.search.WikiSearchData;
+import org.exoplatform.wiki.utils.NoteConstants;
 
 import io.meeds.notes.model.NoteFeaturedImage;
 import io.meeds.notes.model.NotePageProperties;
@@ -825,6 +826,17 @@ public interface NoteService {
    * @return {@link Page}
    */
   Page getNoteByIdAndLang(Long pageId, String lang);
+
+  /**
+   * Tells whether a note, a version or a draft is written in Markdown. The
+   * format is the stored syntax, never inferred from the content.
+   *
+   * @param page the note, version or draft, may be null
+   * @return true when its syntax is {@link NoteConstants#MARKDOWN_SYNTAX}
+   */
+  default boolean isMarkdown(Page page) {
+    return page != null && NoteConstants.MARKDOWN_SYNTAX.equals(page.getSyntax());
+  }
 
   /**
    * Retrieves published note version page by its page id and content lang
