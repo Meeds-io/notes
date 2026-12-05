@@ -45,7 +45,8 @@ const LINE_ACTIONS = {
   quote: {prefix: () => '> ', test: line => QUOTE_PREFIX.test(line), strip: QUOTE_PREFIX},
 };
 
-const TABLE_SKELETON = '| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |';
+// empty header cells, as the visual mode's table: no untranslated label is saved in the note
+const TABLE_SKELETON = '|  |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |';
 
 /**
  * Returns the edit an action makes on the source at a selection.
