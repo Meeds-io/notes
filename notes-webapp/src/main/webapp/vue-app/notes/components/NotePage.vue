@@ -112,24 +112,12 @@
                   @input="updateCategories" />
                 <div
                   class="d-inline-flex flex-shrink-0">
-                  <v-tooltip bottom v-if="!hasDraft && isManager">
-                    <template #activator="{ on }">
-                      <v-btn
-                        v-on="on"
-                        :aria-label="$t('notes.label.addPage')"
-                        class="pa-0 mt-0"
-                        :href="addNoteLink"
-                        target="_blank"
-                        icon>
-                        <v-icon
-                          size="20"
-                          class="clickable add-note-click">
-                          fas fa-plus
-                        </v-icon>
-                      </v-btn>
-                    </template>
-                    <span class="caption">{{ $t('notes.label.addPage') }}</span>
-                  </v-tooltip>
+                  <notes-add-page-menu
+                    v-if="!hasDraft && isManager"
+                    :href="addNoteLink"
+                    button-id="notesAddPageMenu"
+                    button-class="pa-0 mt-0"
+                    icon-size="20" />
                 </div>
                 <div
                   class="d-inline-flex flex-shrink-0 ms-2">
@@ -210,6 +198,14 @@
               <span>
                 {{ noteTitleToDisplay }}
               </span>
+              <v-chip
+                v-if="isMarkdownNote"
+                id="noteMarkdownChip"
+                class="ms-2 align-self-center"
+                small
+                label>
+                {{ $t('notes.label.markdownChip') }}
+              </v-chip>
               <span>
                 <notes-translation-menu
                   :note="note"
@@ -245,6 +241,7 @@
             class="text-color flex-grow-1 min-width-0">
             <note-content-view
               :key="note.id"
+              :class="isMarkdownNote && 'markdown-note-content'"
               :content="noteContent"
               :note-id="note.id"
               :note-book-type="noteBookType"
@@ -287,24 +284,10 @@
                   <span class="caption">{{ $t('notes.label.editPage') }}</span>
                 </v-tooltip>
                 <span v-if="!hasDraft">{{ $t('notes.label.no-content.no-redactor.content.last') }}</span>
-                <v-tooltip bottom v-if="!hasDraft">
-                  <template #activator="{ on }">
-                    <v-btn
-                      class="pa-0"
-                      v-on="on"
-                      :aria-label="$t('notes.label.addPage')"
-                      :href="addNoteLink"
-                      target="_blank"
-                      icon>
-                      <v-icon
-                        size="16"
-                        class="clickable add-note-click">
-                        fas fa-plus
-                      </v-icon>
-                    </v-btn>
-                  </template>
-                  <span class="caption">{{ $t('notes.label.addPage') }}</span>
-                </v-tooltip>
+                <notes-add-page-menu
+                  v-if="!hasDraft"
+                  :href="addNoteLink"
+                  icon-size="16" />
               </p>
             </div>
             <div v-else-if="note.id" class="mt-5">
@@ -594,6 +577,9 @@ export default {
     },
     hasDraft(){
       return !!this.note?.draftPage;
+    },
+    isMarkdownNote() {
+      return this.note?.syntax === 'markdown/1.0';
     },
     addNoteLink() {
       return `${eXo.env.portal.context}/${eXo.env.portal.portalName}/notes-editor?spaceId=${eXo.env.portal.spaceId}&parentNoteId=${this.note.id}&spaceGroupId=${eXo.env.portal?.spaceGroup}&notePageUri=${encodeURIComponent(eXo.env.portal.selectedNodeUri)}`;
