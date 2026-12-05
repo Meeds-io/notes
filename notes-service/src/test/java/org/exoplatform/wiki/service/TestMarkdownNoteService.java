@@ -641,16 +641,6 @@ public class TestMarkdownNoteService extends BaseTest {
   }
 
   /**
-   * Creates a Markdown note under the notebook's home, sending hostile
-   * content beside the source.
-   *
-   * @param name the note name and title
-   * @param source the Markdown source
-   * @return the created note
-   * @throws Exception when the service fails
-   */
-
-  /**
    * An import in update mode never changes a Markdown note's content, which
    * changes through its source only: a tree holding a note of the same name
    * with other HTML creates no version, and a new title versions the stored
@@ -680,6 +670,62 @@ public class TestMarkdownNoteService extends BaseTest {
   }
 
   /**
+   * A Markdown note read from an export is imported as a rich-text note
+   * holding its exported HTML, as a new note and over a stored Markdown note:
+   * the export carries no source, and a Markdown note rendered from none
+   * would be saved empty (EXO-96501).
+   *
+   * @throws Exception when the service fails
+   */
+  public void testImportOfAnExportedMarkdownNoteKeepsItsHtmlAsRichText() throws Exception {
+    noteService.importNotes(List.of(writeImportFile(Map.of("name", "mdExported",
+                                                           "title", "mdExported",
+                                                           "content", "<p>exported rendering</p>",
+                                                           "syntax", NoteConstants.MARKDOWN_SYNTAX))),
+                            portalWiki.getWikiHome(),
+                            "update",
+                            ROOT);
+
+    Page imported = noteService.getNoteOfNoteBookByName(portalWiki.getType(), portalWiki.getOwner(), "mdExported");
+    assertFalse(noteService.isMarkdown(imported));
+    assertNull(imported.getMarkdownContent());
+    assertTrue(imported.getContent().contains("exported rendering"));
+
+    Page stored = createMarkdownNote("mdOverwritten", SOURCE_V1);
+    noteService.importNotes(List.of(writeImportFile(Map.of("name", stored.getName(),
+                                                           "title", "mdOverwritten",
+                                                           "content", "<p>exported rendering</p>",
+                                                           "syntax", NoteConstants.MARKDOWN_SYNTAX))),
+                            portalWiki.getWikiHome(),
+                            "overwrite",
+                            ROOT);
+
+    // the overwrite deletes the stored note and creates the imported one, under a name of its own
+    Page overwritten = noteService.getChildrenNoteOf(portalWiki.getWikiHome(), false, false)
+                                  .stream()
+                                  .filter(child -> "mdOverwritten".equals(child.getTitle()) && !child.getId().equals(stored.getId()))
+                                  .findFirst()
+                                  .orElse(null);
+    assertNotNull(overwritten);
+    assertFalse(noteService.isMarkdown(overwritten));
+    assertTrue(overwritten.getContent().contains("exported rendering"));
+  }
+
+  /**
+   * Writes an export file holding one note, given as its exported fields.
+   *
+   * @param exportedNote the note's fields, as an export writes them
+   * @return the file's path
+   * @throws Exception when the file cannot be written
+   */
+  private String writeImportFile(Map<String, Object> exportedNote) throws Exception {
+    File file = File.createTempFile("notesExport_md", ".json");
+    file.deleteOnExit();
+    new ObjectMapper().writeValue(file, Map.of("version", 1, "exportDate", 0, "notes", List.of(exportedNote)));
+    return file.getPath();
+  }
+
+  /**
    * Writes an export file holding one note, as an import reads it.
    *
    * @param name the imported note's name: the stored note's, for an update
@@ -698,6 +744,15 @@ public class TestMarkdownNoteService extends BaseTest {
     return file.getPath();
   }
 
+  /**
+   * Creates a Markdown note under the notebook's home, sending hostile
+   * content beside the source.
+   *
+   * @param name the note name and title
+   * @param source the Markdown source
+   * @return the created note
+   * @throws Exception when the service fails
+   */
   private Page createMarkdownNote(String name, String source) throws Exception {
     Page note = new Page(name, name);
     note.setSyntax(NoteConstants.MARKDOWN_SYNTAX);

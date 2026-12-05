@@ -2396,6 +2396,21 @@ public class NoteServiceImpl implements NoteService {
     return !isMarkdown(storedNote) && !storedNote.getContent().equals(importedNote.getContent());
   }
 
+  /**
+   * Makes a Markdown note read from an export a rich-text note holding its
+   * exported HTML. An export carries a note's syntax and HTML, never its
+   * Markdown source: imported as a Markdown note, it would be rendered from no
+   * source and saved empty (EXO-96501).
+   *
+   * @param note the note read from the export
+   */
+  private void importMarkdownNoteAsRichText(Page note) {
+    if (isMarkdown(note)) {
+      note.setSyntax(wikiService.getDefaultWikiSyntaxId());
+      note.setMarkdownContent(null);
+    }
+  }
+
   private void importNote(Page note,
                           Page parent,
                           Map<String, String> featuredImages,
@@ -2408,6 +2423,7 @@ public class NoteServiceImpl implements NoteService {
     Page targetNote = null;
     String originalNoteName = note.getName();
     String sourceNoteId = note.getId();
+    importMarkdownNoteAsRichText(note);
     File featuredImageFile = extractNoteFeaturedImageFileToImport(note, featuredImages);
     Page parent_ = getNoteOfNoteBookByName(wiki.getType(), wiki.getOwner(), parent.getName());
     if (parent_ == null) {
