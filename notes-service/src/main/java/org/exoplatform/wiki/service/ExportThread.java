@@ -638,7 +638,7 @@ import io.meeds.notes.model.NotePageProperties;
     Path file = Utils.getTempFolderFile(fileName);
     if (file != null) {
       try {
-        Path uniqueFile = Files.move(file, file.resolveSibling(UUID.randomUUID() + "_" + fileName));
+        Path uniqueFile = Files.move(file, file.resolveSibling(uniqueFileName(fileName)));
         exportedImages.add(uniqueFile.toRealPath());
         return uniqueFile.getFileName().toString();
       } catch (IOException | InvalidPathException e) {
@@ -646,6 +646,10 @@ import io.meeds.notes.model.NotePageProperties;
       }
     }
     return null;
+  }
+
+  private static String uniqueFileName(String fileName) {
+    return UUID.randomUUID() + "_" + fileName;
   }
 
   /**
@@ -683,11 +687,13 @@ import io.meeds.notes.model.NotePageProperties;
         if (imageFile != null && imageFile.getFileInfo() != null) {
           FileInfo fileInfo = imageFile.getFileInfo();
           String extension = "." + MimeTypeUtils.parseMimeType(fileInfo.getMimetype()).getSubtype();
-          String filePath = System.getProperty(TEMP_DIRECTORY_PATH) + File.separator + fileId + extension;
-          File file = new File(filePath);
-          FileUtils.copyInputStreamToFile(imageFile.getAsStream(), file);
-          exportedImages.add(file.toPath().toRealPath());
-          urlToReplaces.put(noteAttachmentRestUrl.concat(fileId), IMAGE_URL_REPLACEMENT_PREFIX.concat(file.getName()).concat(IMAGE_URL_REPLACEMENT_SUFFIX));
+          // The temporary folder is shared by every export, and an export deletes the files it registered:
+          // the image takes a name of its own, and is registered before it is written, so that a failed write leaves no file
+          Path file = Files.createFile(Path.of(System.getProperty(TEMP_DIRECTORY_PATH), uniqueFileName(fileId + extension)));
+          exportedImages.add(file.toRealPath());
+          FileUtils.copyInputStreamToFile(imageFile.getAsStream(), file.toFile());
+          urlToReplaces.put(noteAttachmentRestUrl.concat(fileId),
+                            IMAGE_URL_REPLACEMENT_PREFIX.concat(file.getFileName().toString()).concat(IMAGE_URL_REPLACEMENT_SUFFIX));
         }
       } catch (Exception exception) {
         log.error("Error when processing note content image", exception);
