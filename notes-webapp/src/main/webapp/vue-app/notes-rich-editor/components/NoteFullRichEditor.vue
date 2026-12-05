@@ -744,12 +744,6 @@ export default {
       this.$nextTick(() => this.checkPendingContent());
     },
     /**
-     * Takes a change of the Markdown source, as CKEditor's change does.
-     *
-     * @param {string} content the Markdown source
-     * @returns {void}
-     */
-    /**
      * Gives uploaded images of the Markdown editor their saved address.
      *
      * @param {object} savedSources the saved address of each `upload:<id>` address
@@ -758,6 +752,12 @@ export default {
     replaceMarkdownImages(savedSources) {
       this.$refs.markdownEditor?.replaceImageSources(savedSources);
     },
+    /**
+     * Takes a change of the Markdown source, as CKEditor's change does.
+     *
+     * @param {string} content the Markdown source
+     * @returns {void}
+     */
     markdownChanged(content) {
       if (this.noteObject.content === content) {
         return;
