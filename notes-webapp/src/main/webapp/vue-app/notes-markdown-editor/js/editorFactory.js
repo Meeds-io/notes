@@ -43,6 +43,22 @@ export function addUploadPreview(uploadId, file) {
 }
 
 /**
+ * Releases the local preview of an uploaded image, once the image has its
+ * saved address and is no longer shown from it.
+ *
+ * @param {string} src the image's `upload:<id>` address
+ * @returns {void}
+ */
+export function releaseUploadPreview(src) {
+  const uploadId = src?.startsWith(UPLOAD_SCHEME) ? src.substring(UPLOAD_SCHEME.length) : null;
+  const preview = uploadId && uploadPreviews.get(uploadId);
+  if (preview) {
+    URL.revokeObjectURL(preview);
+    uploadPreviews.delete(uploadId);
+  }
+}
+
+/**
  * Returns the address an image is shown from in the editor: its local preview
  * for an image uploaded but not saved yet, else its own address.
  *

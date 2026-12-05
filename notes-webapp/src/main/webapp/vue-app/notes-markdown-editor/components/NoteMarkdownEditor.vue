@@ -51,7 +51,7 @@
   </div>
 </template>
 <script>
-import { createMarkdownEditor, addUploadPreview, UPLOAD_SCHEME } from '../js/editorFactory.js';
+import { createMarkdownEditor, addUploadPreview, releaseUploadPreview, UPLOAD_SCHEME } from '../js/editorFactory.js';
 import { sourceEdit, linkEdit, imageEdit } from '../js/sourceFormatting.js';
 
 export default {
@@ -193,6 +193,7 @@ export default {
     /**
      * Gives images their saved address, in the document and in the source,
      * outside the undo history: the server attached the uploaded images.
+     * Their local previews are then released.
      *
      * @param {object} savedSources the saved address of each `upload:<id>` address
      * @returns {void}
@@ -211,6 +212,8 @@ export default {
       }
       Object.entries(savedSources).forEach(([uploadSource, savedSource]) => {
         this.source = this.source.split(`(${uploadSource}`).join(`(${savedSource}`);
+        // nothing shows the image from its local preview any more
+        releaseUploadPreview(uploadSource);
       });
     },
     /**
