@@ -27,17 +27,23 @@ import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -45,6 +51,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import org.apache.commons.io.FileUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.exoplatform.wiki.utils.Utils;
 import org.springframework.util.MimeTypeUtils;
 
@@ -76,6 +83,14 @@ import io.meeds.notes.model.NotePageProperties;
 
   private static final String            IMAGE_URL_REPLACEMENT_SUFFIX = "-//";
 
+  private static final Pattern           IMAGE_URL_REPLACEMENT_PATTERN =
+                                                                       Pattern.compile(Pattern.quote(IMAGE_URL_REPLACEMENT_PREFIX)
+                                                                           + "(.*?)" + Pattern.quote(IMAGE_URL_REPLACEMENT_SUFFIX));
+
+  private static final String            IMAGE_URL_REPLACEMENT_MASK_PREFIX = "exoNotesImageMarker";
+
+  private static final int               MAX_FILE_NAME_LENGTH         = 255;
+
    private static final String           CONTENT_LINK_TAG             = "content-link";
 
    private static final String           CONTENT_LINK_TAG_REPLACEMENT = "--content--link-to-insert";
@@ -99,6 +114,9 @@ import io.meeds.notes.model.NotePageProperties;
   private final ExportData               exportData;
 
   private final FileService              fileService;
+
+  // The real paths of the image files this export wrote: the only files a note content may add to the zip
+  private final Set<Path>                exportedImages               = new HashSet<>();
 
   public ExportThread(NoteService noteService,
                       WikiService wikiService,
@@ -164,6 +182,25 @@ import io.meeds.notes.model.NotePageProperties;
   }
 
   public void processExport(int exportId, String[] notesToExportIds, boolean exportAll, Identity identity) throws Exception {
+    try {
+      createExport(exportId, notesToExportIds, exportAll, identity);
+    } finally {
+      // however the export ends, cancelled or failed, none of the image files it wrote stays in the temporary folder
+      deleteExportedImages();
+    }
+  }
+
+  private void deleteExportedImages() {
+    for (Path file : exportedImages) {
+      try {
+        Files.deleteIfExists(file);
+      } catch (IOException e) {
+        log.warn("Cannot delete a temporary image file of the export", e);
+      }
+    }
+  }
+
+  private void createExport(int exportId, String[] notesToExportIds, boolean exportAll, Identity identity) throws Exception {
 
     File zipFile = null;
     List<List<File>> listFiles = new ArrayList<>();
@@ -312,18 +349,10 @@ import io.meeds.notes.model.NotePageProperties;
       temp = File.createTempFile("notesExport_" + new Date().getTime(), ".json");
       ObjectMapper mapper = new ObjectMapper();
       String json = mapper.writeValueAsString(notesExport);
-      String contentUpdated = json;
-      String fileName = "";
-      String filePath = "";
       exportResource.getAction().setJsonCreated(true);
       processNoteFeaturedImages(exportResource, notesExport.getNotes(), featuredImages);
       exportResource.getAction().setAction(ExportAction.UPDATING_IMAGES_URLS);
-      while (contentUpdated.contains(IMAGE_URL_REPLACEMENT_PREFIX)) {
-        fileName = contentUpdated.split(IMAGE_URL_REPLACEMENT_PREFIX)[1].split(IMAGE_URL_REPLACEMENT_SUFFIX)[0];
-        filePath = System.getProperty(TEMP_DIRECTORY_PATH) + File.separator + fileName;
-        files.add(new File(filePath));
-        contentUpdated = contentUpdated.replace(IMAGE_URL_REPLACEMENT_PREFIX + fileName + IMAGE_URL_REPLACEMENT_SUFFIX, "");
-      }
+      files.addAll(getExportedImageFiles(json));
       listFiles.add(files);
       listFiles.add(featuredImages);
       exportResource = notesExportService.getExportRessourceById(exportId);
@@ -515,20 +544,112 @@ import io.meeds.notes.model.NotePageProperties;
   }
 
   public List<File> getFilesfromContent(NoteToExport note, List<File> files) throws WikiException {
-    String contentUpdated = note.getContent();
-    String fileName = "";
-    String filePath = "";
-    while (contentUpdated.contains("//-")) {
-      fileName = contentUpdated.split("//-")[1].split("-//")[0];
-      filePath = System.getProperty(TEMP_DIRECTORY_PATH) + File.separator + fileName;
-      files.add(new File(filePath));
-      contentUpdated = contentUpdated.replace("//-" + fileName + "-//", "");
-    }
+    files.addAll(getExportedImageFiles(note.getContent()));
     List<NoteToExport> children = noteService.getChildrenNoteOf(note);
     for (NoteToExport child : children) {
       getFilesfromContent(child, files);
     }
     return files;
+  }
+
+  private List<File> getExportedImageFiles(String content) {
+    List<File> files = new ArrayList<>();
+    for (String fileName : getPossibleMarkerFileNames(content)) {
+      File file = Utils.getRegisteredTempFile(fileName, exportedImages);
+      if (file != null) {
+        files.add(file);
+      }
+    }
+    return files;
+  }
+
+  /**
+   * Gets the names that follow a marker prefix of the content, up to the next
+   * marker suffix, from every marker prefix: the ones a marker that precedes
+   * them has swallowed too, as the text of a note placed right before a marker
+   * of the export does. Only a registered file is exported, whatever the
+   * content names.
+   *
+   * @param content a note content
+   * @return the names that a marker of the content may carry
+   */
+  private Set<String> getPossibleMarkerFileNames(String content) {
+    Set<String> fileNames = new LinkedHashSet<>();
+    if (content != null) {
+      int suffix = -1;
+      int prefix = content.indexOf(IMAGE_URL_REPLACEMENT_PREFIX);
+      while (prefix >= 0) {
+        int nameStart = prefix + IMAGE_URL_REPLACEMENT_PREFIX.length();
+        if (suffix < nameStart) {
+          suffix = content.indexOf(IMAGE_URL_REPLACEMENT_SUFFIX, nameStart);
+          if (suffix < 0) {
+            break;
+          }
+        }
+        if (suffix - nameStart <= MAX_FILE_NAME_LENGTH) {
+          fileNames.add(content.substring(nameStart, suffix));
+        }
+        prefix = content.indexOf(IMAGE_URL_REPLACEMENT_PREFIX, prefix + 1);
+      }
+    }
+    return fileNames;
+  }
+
+  /**
+   * Registers the image files that the content processor wrote: the ones named
+   * by the markers of the content it returned. The processor is given the
+   * content with every marker prefix of the stored text masked, so that none
+   * of the markers it returns is, or is formed by, the stored text: a marker
+   * the stored content already holds names no file of the processor, and the
+   * text around the markers the processor adds cannot add a name to them.
+   * <p>
+   * The processor writes a file under the name of its image in the temporary
+   * folder, shared by every export: each file is renamed to a name of its own,
+   * and its marker rewritten, so that the images of two exports, or of two
+   * notes, that have the same name do not replace each other. The window
+   * between the write of the processor and the rename remains.
+   *
+   * @param maskedProcessedContent the content returned by the processor
+   * @return the content with the markers of the renamed files
+   */
+  private String registerProcessedImages(String maskedProcessedContent) {
+    if (maskedProcessedContent == null) {
+      return null;
+    }
+    Map<String, String> uniqueFileNames = new HashMap<>();
+    StringBuilder content = new StringBuilder();
+    Matcher matcher = IMAGE_URL_REPLACEMENT_PATTERN.matcher(maskedProcessedContent);
+    while (matcher.find()) {
+      String fileName = matcher.group(1);
+      if (!uniqueFileNames.containsKey(fileName)) {
+        uniqueFileNames.put(fileName, renameProcessedImage(fileName));
+      }
+      String uniqueFileName = uniqueFileNames.get(fileName);
+      matcher.appendReplacement(content,
+                                Matcher.quoteReplacement(uniqueFileName == null ? matcher.group() :
+                                                                                IMAGE_URL_REPLACEMENT_PREFIX + uniqueFileName
+                                                                                    + IMAGE_URL_REPLACEMENT_SUFFIX));
+    }
+    matcher.appendTail(content);
+    return content.toString();
+  }
+
+  private String renameProcessedImage(String fileName) {
+    Path file = Utils.getTempFolderFile(fileName);
+    if (file != null) {
+      try {
+        Path uniqueFile = Files.move(file, file.resolveSibling(uniqueFileName(fileName)));
+        exportedImages.add(uniqueFile.toRealPath());
+        return uniqueFile.getFileName().toString();
+      } catch (IOException | InvalidPathException e) {
+        log.warn("Cannot give a name of its own to the image file of the content processor", e);
+      }
+    }
+    return null;
+  }
+
+  private static String uniqueFileName(String fileName) {
+    return UUID.randomUUID() + "_" + fileName;
   }
 
   /**
@@ -566,10 +687,13 @@ import io.meeds.notes.model.NotePageProperties;
         if (imageFile != null && imageFile.getFileInfo() != null) {
           FileInfo fileInfo = imageFile.getFileInfo();
           String extension = "." + MimeTypeUtils.parseMimeType(fileInfo.getMimetype()).getSubtype();
-          String filePath = System.getProperty(TEMP_DIRECTORY_PATH) + File.separator + fileId + extension;
-          File file = new File(filePath);
-          FileUtils.copyInputStreamToFile(imageFile.getAsStream(), file);
-          urlToReplaces.put(noteAttachmentRestUrl.concat(fileId), IMAGE_URL_REPLACEMENT_PREFIX.concat(file.getName()).concat(IMAGE_URL_REPLACEMENT_SUFFIX));
+          // The temporary folder is shared by every export, and an export deletes the files it registered:
+          // the image takes a name of its own, and is registered before it is written, so that a failed write leaves no file
+          Path file = Files.createFile(Path.of(System.getProperty(TEMP_DIRECTORY_PATH), uniqueFileName(fileId + extension)));
+          exportedImages.add(file.toRealPath());
+          FileUtils.copyInputStreamToFile(imageFile.getAsStream(), file.toFile());
+          urlToReplaces.put(noteAttachmentRestUrl.concat(fileId),
+                            IMAGE_URL_REPLACEMENT_PREFIX.concat(file.getFileName().toString()).concat(IMAGE_URL_REPLACEMENT_SUFFIX));
         }
       } catch (Exception exception) {
         log.error("Error when processing note content image", exception);
@@ -580,7 +704,10 @@ import io.meeds.notes.model.NotePageProperties;
     if (!urlToReplaces.isEmpty()) {
       content = replaceUrl(note.getContent(), urlToReplaces);
     }
-    return htmlUploadImageProcessor.processImagesForExport(content);
+    String mask = IMAGE_URL_REPLACEMENT_MASK_PREFIX + UUID.randomUUID().toString().replace("-", "");
+    String processedContent = htmlUploadImageProcessor.processImagesForExport(content.replace(IMAGE_URL_REPLACEMENT_PREFIX,
+                                                                                            mask));
+    return StringUtils.replace(registerProcessedImages(processedContent), mask, IMAGE_URL_REPLACEMENT_PREFIX);
   }
 
   private String replaceUrl(String body, Map<String, String> urlToReplaces) {
