@@ -135,6 +135,11 @@ public class NoteServiceImpl implements NoteService {
 
   private static final String                             CONTENT_LINK_TAG_REPLACEMENT           = "--content--link-to-insert";
 
+  // The object type under which the Content addon registers, on the ACL
+  // service, the read and edit rights of an article, identified by the id of
+  // its page
+  private static final String                             ARTICLE_ACL_OBJECT_TYPE                = "news";
+
   // Matches the note id carried by a "content-link" anchor data-object attribute: data-object="notes:12345"
   private static final Pattern                            DATA_OBJECT_NOTE_ID_PATTERN            =
                                                                                 Pattern.compile("(data-object=\"notes:)(\\d+)");
@@ -1793,11 +1798,14 @@ public class NoteServiceImpl implements NoteService {
     String metadataType = isDraft ? NOTE_METADATA_DRAFT_PAGE_OBJECT_TYPE : NOTE_METADATA_PAGE_OBJECT_TYPE;
     Page note;
     if (isDraft) {
-      note = getDraftNoteById(String.valueOf(noteId), identity.getRemoteId());
+      note = identity == null ? null : getViewableDraftNote(noteId, identity.getRemoteId());
     } else {
       note = getNoteByIdAndLang(noteId, lang);
+      if (note != null && !note.isDeleted() && !canViewNoteCover(note, identity, versionNumber)) {
+        note = null;
+      }
     }
-    // A deleted note is answered like a missing one
+    // A deleted note, or one the user may not see, is answered like a missing one
     if (note == null || note.isDeleted()) {
       throw new ObjectNotFoundException("Note with id: " + noteId + " and lang: " + lang + " not found");
     }
@@ -3040,6 +3048,53 @@ public class NoteServiceImpl implements NoteService {
   private Identity getUserAclIdentity(long userIdentityId) {
     org.exoplatform.social.core.identity.model.Identity identity = identityManager.getIdentity(userIdentityId);
     return identity == null ? null : userAcl.getUserIdentity(identity.getRemoteId());
+  }
+
+  /**
+   * @param noteId id of a draft
+   * @param username the user reading the draft
+   * @return the draft, or null when the user cannot view it: a draft is
+   *         answered like a missing one to whoever may not read it
+   */
+  private DraftPage getViewableDraftNote(Long noteId, String username) throws WikiException {
+    try {
+      return getDraftNoteById(String.valueOf(noteId), username);
+    } catch (IllegalAccessException e) {
+      return null;
+    }
+  }
+
+  /**
+   * Checks whether a user may be served the cover of a published, not deleted
+   * note: a user who can view the note, or, for the cover the article
+   * publishes (never an older version's), a user who can read or edit the
+   * article, as the Content addon decides it: an article's readers, and the
+   * publishers who edit it, are not all members of its space, and an
+   * anonymous visitor reads an article published to all. These article rights
+   * are asked only of a user who cannot view the note, and a platform without
+   * the Content addon grants them to nobody. The edit right is asked of a
+   * signed-in user only: the Content addon resolves the security identity of
+   * the user it is asked about, which an anonymous visitor has none of.
+   *
+   * @param note published note
+   * @param identity the user, null when anonymous
+   * @param versionNumber the version whose cover is asked, null for the
+   *          published one
+   * @return true when the cover may be served to the user
+   */
+  private boolean canViewNoteCover(Page note,
+                                   org.exoplatform.social.core.identity.model.Identity identity,
+                                   Long versionNumber) {
+    String username = identity == null ? null : identity.getRemoteId();
+    if (canViewNote(note, username)) {
+      return true;
+    } else if (versionNumber != null || !userAcl.hasAclPlugin(ARTICLE_ACL_OBJECT_TYPE)) {
+      return false;
+    } else {
+      Identity aclIdentity = userAcl.getUserIdentity(username);
+      return userAcl.hasAccessPermission(ARTICLE_ACL_OBJECT_TYPE, note.getId(), aclIdentity)
+             || aclIdentity != null && userAcl.hasEditPermission(ARTICLE_ACL_OBJECT_TYPE, note.getId(), aclIdentity);
+    }
   }
 
   private boolean isDraftAuthor(DraftPage draftPage, String username) {
