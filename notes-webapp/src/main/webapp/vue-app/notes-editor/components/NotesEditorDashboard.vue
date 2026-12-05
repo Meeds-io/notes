@@ -51,6 +51,7 @@
       :editor-title-input-ref="'noteTitle'"
       :can-redact="canRedact"
       :is-posting="postingNote"
+      :markdown="markdown"
       @open-treeview="openTreeView"
       @post-note="postNote"
       @auto-save="autoSave"
@@ -145,7 +146,16 @@ export default {
       wikiPageObjectType: 'wikiPage',
       autosaveProcessedFromEditorExtension: false,
       extensionDataUpdated: false,
-      canRedact: null
+      canRedact: null,
+      markdownSyntax: 'markdown/1.0',
+      uploadScheme: 'upload:',
+      editorInitRequested: false,
+      // a draft opened by its own address, kept until the Markdown editor is ready
+      openedDraft: null,
+      // whether the note is a Markdown note: from the address for a new note,
+      // else from the note or draft read
+      markdown: false,
+      syntaxResolved: false
     };
   },
   computed: {
@@ -224,12 +234,11 @@ export default {
         this.autoSave();
       }
     },
-    canRedact(newVal) {
-      if (newVal !== null) {
-        this.$nextTick(() => {
-          this.$refs.editor?.initCKEditor();
-        });
-      }
+    canRedact() {
+      this.initEditor();
+    },
+    syntaxResolved() {
+      this.initEditor();
     }
   },
   created() {
@@ -252,14 +261,14 @@ export default {
     if (urlParams.has('translation')) {
       this.selectedLanguage = urlParams.get('translation');
     }
+    this.markdown = urlParams.get('syntax') === 'markdown';
+    this.syntaxResolved = !urlParams.has('noteId');
     if (urlParams.has('noteId')) {
       this.noteId = urlParams.get('noteId');
       const isDraft = urlParams.has('isDraft') && urlParams.get('isDraft') === 'true';
-      if (isDraft) {
-        this.getDraftNote(this.noteId);
-      } else {
-        this.getNote(this.noteId);
-      }
+      // a note that cannot be read opens the rich-text editor, as before
+      const read = isDraft ? this.getDraftNote(this.noteId) : this.getNote(this.noteId);
+      read.finally(() => this.resolveSyntax(null));
     } else {
       this.initActualNoteDone=true;
     }
@@ -412,6 +421,8 @@ export default {
           }
         }
         this.$notesService.saveDraftNote(draftNote, this.parentPageId).then(savedDraftNote => {
+          this.toEditedNote(savedDraftNote);
+          this.refreshSavedSource(draftNote.markdownContent, savedDraftNote.content);
           this.actualNote = {
             id: savedDraftNote.id,
             name: savedDraftNote.name,
@@ -464,8 +475,107 @@ export default {
     init() {
       this.$refs.editor.initCKEditor();
     },
+    /**
+     * Opens the note's editor once both its writing rights and its format are
+     * known: a Markdown note opens the Markdown editor.
+     *
+     * @returns {void}
+     */
+    initEditor() {
+      if (this.canRedact !== null && this.syntaxResolved && !this.editorInitRequested) {
+        this.editorInitRequested = true;
+        this.$nextTick(() => this.$refs.editor?.initCKEditor());
+      }
+    },
+    /**
+     * Takes the format of a note or draft read from the server, before the
+     * editor opens.
+     *
+     * @param {object} note the note or draft read
+     * @returns {void}
+     */
+    resolveSyntax(note) {
+      if (!this.syntaxResolved) {
+        this.markdown = this.isMarkdownNote(note);
+        this.syntaxResolved = true;
+      }
+    },
+    /**
+     * @param {object} note a note or draft
+     * @returns {boolean} whether it is a Markdown note
+     */
+    isMarkdownNote(note) {
+      return note?.syntax === this.markdownSyntax;
+    },
+    /**
+     * Reads a note or draft the server returned as the editor holds it: the
+     * body of a Markdown note is its source.
+     *
+     * @param {object} note the note or draft returned
+     * @returns {object} the same note, its body set to its source
+     */
+    toEditedNote(note) {
+      if (this.markdown && note) {
+        // a response without the source keeps the one edited
+        note.content = note.markdownContent ?? this.note?.content ?? '';
+      }
+      return note;
+    },
+    /**
+     * Adds to a note or draft sent to the server its Markdown source and
+     * format, for a Markdown note: the server renders its HTML.
+     *
+     * @param {object} note the note or draft to send
+     * @returns {object} the same note
+     */
+    withMarkdown(note) {
+      if (this.markdown) {
+        note.markdownContent = this.note.content || '';
+        note.syntax = this.markdownSyntax;
+      }
+      return note;
+    },
+    /**
+     * Gives the images uploaded in the editor the attachment address the
+     * server saved them under, leaving the rest of the editor as the user may
+     * have kept typing: a later save then sends that address, not the upload
+     * the server already took.
+     *
+     * @param {string} sentSource the source sent
+     * @param {string} savedSource the source the server saved
+     * @returns {void}
+     */
+    refreshSavedSource(sentSource, savedSource) {
+      if (!this.markdown || !sentSource?.includes(this.uploadScheme)) {
+        return;
+      }
+      const imageTargets = source => Array.from((source || '').matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)/g), match => match[1]);
+      const sentTargets = imageTargets(sentSource);
+      const savedTargets = imageTargets(savedSource);
+      const savedSources = {};
+      sentTargets.forEach((target, index) => {
+        if (target.startsWith(this.uploadScheme) && savedTargets[index] && savedTargets[index] !== target) {
+          savedSources[target] = savedTargets[index];
+        }
+      });
+      if (Object.keys(savedSources).length) {
+        this.$refs.editor?.replaceMarkdownImages(savedSources);
+      }
+    },
     editorReady(editor) {
       this.editor = editor;
+      if (this.markdown) {
+        this.actualNote.content = editor.getData();
+        const readNote = this.draftNote || this.openedDraft || this.loadedNote;
+        if (readNote?.id) {
+          this.fillNote(readNote);
+          this.displayDraftMessage();
+          this.initActualNoteDone = true;
+          this.newDraft = !this.draftNote && !this.openedDraft;
+        }
+        this.initDone = true;
+        return;
+      }
       this.actualNote.content = editor.getData();
       if (this.editor) {
         if (this.draftNote?.id || this.loadedNote?.id) {
@@ -480,6 +590,9 @@ export default {
     },
     attachRemoveMentionClickHandler() {
       const container = this.editor.document?.$;
+      if (!container) {
+        return;
+      }
       container.querySelectorAll('.atwho-inserted').forEach((el) => {
         const removeBtn = el.querySelector('.remove');
         if (removeBtn) {
@@ -513,13 +626,14 @@ export default {
         lang: this.note.lang,
         wikiType: this.note.wikiType,
         wikiOwner: this.note.wikiOwner,
-        content: this.$noteUtils.getContentToSave('notesContent', this.oembedMinWidth) || this.note.content,
+        content: this.contentToSave(),
         parentPageId: this.note?.draftPage && this.note?.targetPageId === this.parentPageId ? null : this.parentPageId,
         toBePublished: false,
         appName: this.appName,
         properties: properties,
         extensionDataUpdated: this.extensionDataUpdated
       };
+      this.withMarkdown(note);
       if (note.id) {
         this.updateNote(note);
       } else {
@@ -540,7 +654,8 @@ export default {
         note.name = urlParams.get('pageName');
       }
       return this.$notesService.updateNoteById(note).then(data => {
-        this.note = data;
+        this.note = this.toEditedNote(data);
+        this.refreshSavedSource(note.markdownContent, this.note.content);
         if (this.note.wikiType === 'user') {
           this.note.url = `${eXo.env.portal.context}/${eXo.env.portal.portalName}/${this.notePageUri}/${this.noteId}`;
         }
@@ -549,7 +664,7 @@ export default {
             content: data.content,
           }
         }));
-        this.originalNote = structuredClone(data);
+        this.originalNote = structuredClone(this.note);
         this.refreshSnackbarExtensions();
         const matchingSnackbarExtension = this.snackbarExtensions?.find(extension => extension.type === note.name);
         if (matchingSnackbarExtension) {
@@ -589,10 +704,11 @@ export default {
         document.dispatchEvent(new CustomEvent('update-processed-image-url', {detail: {
           content: data.content
         }}));
-        this.note = data;
+        this.note = this.toEditedNote(data);
+        this.refreshSavedSource(note.markdownContent, this.note.content);
         this.noteId = data.id;
         this.addParamToUrl('noteId', this.noteId);
-        this.originalNote = structuredClone(data);
+        this.originalNote = structuredClone(this.note);
         if (this.note.wikiType === 'user') {
           this.note.url = `${eXo.env.portal.context}/${eXo.env.portal.portalName}/${this.notePageUri}/${this.noteId}`;
         }
@@ -685,6 +801,7 @@ export default {
           // check if page has a draft
           latestDraft = Object.keys(latestDraft).length !== 0 ? latestDraft : null;
           if (latestDraft?.id) {
+            this.resolveSyntax(latestDraft);
             if (this.editor) {
               this.newDraft = false;
               this.fillNote(latestDraft);
@@ -697,6 +814,7 @@ export default {
           } else {
             return this.$notesService.getNoteById(id, lang)
               .then(data => {
+                this.resolveSyntax(data);
                 if (this.editor) {
                   this.fillNote(data);
                   this.newDraft = true;
@@ -710,7 +828,14 @@ export default {
     },
     getDraftNote(id) {
       return this.$notesService.getDraftNoteById(id,this.selectedLanguage).then(data => {
-        this.init();
+        this.resolveSyntax(data);
+        if (this.markdown && !this.editor) {
+          this.openedDraft = data;
+          return;
+        }
+        if (!this.markdown) {
+          this.init();
+        }
         this.fillNote(data);
         if (data?.id) {
           this.displayDraftMessage();
@@ -720,7 +845,11 @@ export default {
     },
     fillNote(data) {
       this.initActualNoteDone = false;
-      if (data) {
+      if (data && this.markdown) {
+        // a note read: its own source, empty when it has none yet
+        data.content = data.markdownContent || '';
+        this.fillMarkdownNote(data);
+      } else if (data) {
         data.content = this.$noteUtils.getContentToEdit(data.content);
         data.content= !data.parentPageId && (data.content===`<h1> Welcome to Space ${this.spaceDisplayName} Notes Home </h1>`) ? '' : data.content;
         this.note = data;
@@ -761,11 +890,46 @@ export default {
       }
       this.initActualNoteDone = true;
     },
+    /**
+     * Fills the editor with a Markdown note or draft: its source, as it is.
+     *
+     * @param {object} data the note or draft, its body set to its source
+     * @returns {void}
+     */
+    fillMarkdownNote(data) {
+      this.note = data;
+      this.selectedLanguage = data.lang;
+      this.getNoteLanguages();
+      this.originalNote = structuredClone(this.note);
+      this.actualNote = {
+        id: this.note.id,
+        name: this.note.name,
+        title: this.note.title,
+        content: this.note.content,
+        lang: this.note.lang,
+        author: this.note.author,
+        owner: this.note.owner,
+        breadcrumb: this.note.breadcrumb,
+        toBePublished: this.note.toBePublished,
+        properties: this.note?.properties
+      };
+      this.updateNoteContent(data.content);
+    },
+    /**
+     * @returns {string} the body to save: the Markdown source of a Markdown
+     *          note, else CKEditor's content prepared for storage
+     */
+    contentToSave() {
+      if (this.markdown) {
+        return this.note.content;
+      }
+      return this.$noteUtils.getContentToSave('notesContent', this.oembedMinWidth) || this.note.content;
+    },
     fillDraftNote() {
       const draftNote = {
         id: this.note.draftPage ? this.note.id : '',
         title: this.note.title,
-        content: this.$noteUtils.getContentToSave('notesContent', this.oembedMinWidth) || this.note.content,
+        content: this.contentToSave(),
         name: this.note.name,
         lang: this.note.lang,
         appName: this.appName,
@@ -775,6 +939,7 @@ export default {
         draftPage: true,
         properties: this.note?.properties
       };
+      this.withMarkdown(draftNote);
       if (this.note.draftPage && this.note.id) {
         draftNote.targetPageId = this.note.targetPageId;
       } else {
@@ -831,6 +996,8 @@ export default {
         }
       }
       this.$notesService.saveDraftNote(draftNote, this.parentPageId).then(savedDraftNote => {
+        this.toEditedNote(savedDraftNote);
+        this.refreshSavedSource(draftNote.markdownContent, savedDraftNote.content);
         document.dispatchEvent(new CustomEvent('update-processed-image-url', {detail: {
           content: savedDraftNote.content,
         }}));

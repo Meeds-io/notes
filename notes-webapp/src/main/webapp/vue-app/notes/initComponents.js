@@ -15,10 +15,12 @@ import NoteContentView from './components/NoteContentView.vue';
 import NoteEditorFeaturedImageDrawer from '../notes-rich-editor/components/note-properties/NoteEditorFeaturedImageDrawer.vue';
 import NoteEditorMetadataDrawer from '../notes-rich-editor/components/note-properties/NoteEditorMetadataDrawer.vue';
 import NotePage from './components/NotePage.vue';
+import NotesAddPageMenu from './components/NotesAddPageMenu.vue';
 
 const components = {
   'notes-overview': NotesOverview,
   'notes-page': NotePage,
+  'notes-add-page-menu': NotesAddPageMenu,
   'notes-actions-menu': NotesActionsMenu,
   'note-breadcrumb': NoteBreadcrumb,
   'note-import-drawer': NoteImportDrawer,

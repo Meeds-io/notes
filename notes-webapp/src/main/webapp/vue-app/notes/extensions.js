@@ -76,7 +76,8 @@ extensionRegistry.registerExtension('NotesMenu', 'menuActionMenu', {
   cssClass: 'ps-2 pe-4 action-menu-item',
   rank: 50,
   actionEvent: 'open-note-treeview',
-  enabled: (note) => !note?.parentPageId
+  // an export holds HTML only: a Markdown note would come back as rich text
+  enabled: (note) => !note?.parentPageId && note?.syntax !== 'markdown/1.0'
 });
 extensionRegistry.registerExtension('NotesMenu', 'menuActionMenu', {
   id: 'importNotes',
@@ -86,7 +87,7 @@ extensionRegistry.registerExtension('NotesMenu', 'menuActionMenu', {
   cssClass: 'ps-2 pe-4 action-menu-item',
   rank: 60,
   actionEvent: 'open-note-import-drawer',
-  enabled: (note) => !note?.parentPageId && note?.canImport
+  enabled: (note) => !note?.parentPageId && note?.canImport && note?.syntax !== 'markdown/1.0'
 });
 extensionRegistry.registerExtension('NotesMenu', 'menuActionMenu', {
   id: 'duplicateNote',

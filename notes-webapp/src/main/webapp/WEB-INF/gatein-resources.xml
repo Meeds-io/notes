@@ -609,4 +609,26 @@
     </depends>
   </module>
 
+  <!-- The Markdown note editor (tiptap). No load-group: the notes editor
+       requires it only when it opens a Markdown note, so no other page
+       downloads it. -->
+  <module>
+    <name>NotesMarkdownEditor</name>
+    <script>
+      <path>/javascript/notesMarkdownEditor.bundle.js</path>
+    </script>
+    <depends>
+      <module>vue</module>
+    </depends>
+    <depends>
+      <module>vuetify</module>
+    </depends>
+    <depends>
+      <module>eXoVueI18n</module>
+    </depends>
+    <depends>
+      <module>commonVueComponents</module>
+    </depends>
+  </module>
+
 </gatein-resources>

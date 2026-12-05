@@ -65,7 +65,18 @@
                   @input="waitUserTyping()"
                   @keydown.enter.prevent="focusEditor">
               </div>
-              <div class="formInputGroup white overflow-auto flex notes-content-wrapper px-5 pb-5">
+              <note-markdown-editor
+                v-if="markdown && markdownModuleLoaded"
+                ref="markdownEditor"
+                :value="noteObject.content"
+                :raw-html="!!noteObject.markdownHasRawHtml"
+                :placeholder="editorBodyPlaceHolder"
+                class="white notes-content-wrapper"
+                @ready="markdownEditorReady"
+                @change="markdownChanged" />
+              <div
+                v-else-if="!markdown"
+                class="formInputGroup white overflow-auto flex notes-content-wrapper px-5 pb-5">
                 <textarea
                   :id="editorBodyInputRef"
                   :ref="editorBodyInputRef"
@@ -132,7 +143,8 @@ export default {
       isPublishing: false,
       contentImageUploadProgress: false,
       pendingEditorContent: null,
-      editorExtensionSettings: {}
+      editorExtensionSettings: {},
+      markdownModuleLoaded: false
     };
   },
   props: {
@@ -281,6 +293,14 @@ export default {
       default: null
     },
     isPosting: {
+      type: Boolean,
+      default: false
+    },
+    /**
+     * Whether the note is a Markdown note: its body is then edited by the
+     * Markdown editor, required only for such a note, instead of CKEditor.
+     */
+    markdown: {
       type: Boolean,
       default: false
     }
@@ -494,7 +514,8 @@ export default {
       this.editor.focus();
     },
     setEditorData(content) {
-      content = this.replaceWithSuggesterClass(content || '');
+      // a Markdown source is text: the mention markup of CKEditor does not apply
+      content = this.markdown ? content || '' : this.replaceWithSuggesterClass(content || '');
 
       if (!this.editor || !this.instanceReady) {
         this.pendingEditorContent = content;
@@ -520,6 +541,9 @@ export default {
       return `<a href='${link}' class='${clazz}'>${label}</a>`;
     },
     includePage(note) {
+      if (this.markdown) {
+        return;
+      }
       const editorSelectedElement = this.editor?.getSelection()?.getStartElement();
       if (this.editor?.getSelection()?.getSelectedText()) {
         if (editorSelectedElement.is('a')) {
@@ -572,6 +596,9 @@ export default {
       this.editor.setData('');
     },
     async initCKEditor() {
+      if (this.markdown) {
+        return this.initMarkdownEditor();
+      }
       if (this.editor?.destroy) {
         this.editor.destroy(true);
       }
@@ -683,6 +710,62 @@ export default {
           }
         }
       });
+    },
+    /**
+     * Loads the Markdown editor's module, which mounts the editor.
+     *
+     * @returns {Promise} settled once the module is loaded
+     */
+    async initMarkdownEditor() {
+      await this.refreshEditorExtensions();
+      await new Promise((resolve, reject) => window.require(['SHARED/NotesMarkdownEditor'], resolve, reject));
+      this.markdownModuleLoaded = true;
+    },
+    /**
+     * Takes the mounted Markdown editor as this editor, behind the calls the
+     * notes editor makes on CKEditor.
+     *
+     * @param {object} markdownEditor the Markdown editor component
+     * @returns {void}
+     */
+    markdownEditorReady(markdownEditor) {
+      this.editor = {
+        markdown: true,
+        getData: () => markdownEditor.getContent(),
+        setData: content => markdownEditor.setContent(content),
+        focus: () => markdownEditor.focus(),
+        destroy: () => {
+          // the component destroys its editor with itself
+        },
+      };
+      window.setTimeout(() => this.setFocus(), 50);
+      this.$root.$applicationLoaded();
+      this.instanceReady = true;
+      this.$nextTick(() => this.checkPendingContent());
+    },
+    /**
+     * Takes a change of the Markdown source, as CKEditor's change does.
+     *
+     * @param {string} content the Markdown source
+     * @returns {void}
+     */
+    /**
+     * Gives uploaded images of the Markdown editor their saved address.
+     *
+     * @param {object} savedSources the saved address of each `upload:<id>` address
+     * @returns {void}
+     */
+    replaceMarkdownImages(savedSources) {
+      this.$refs.markdownEditor?.replaceImageSources(savedSources);
+    },
+    markdownChanged(content) {
+      if (this.noteObject.content === content) {
+        return;
+      }
+      this.noteContentInitialized = true;
+      this.waitUserTyping();
+      this.noteObject.content = content;
+      this.autoSave();
     },
     checkPendingContent() {
       if (this.pendingEditorContent !== null) {
@@ -819,6 +902,9 @@ export default {
       }, 1000);
     },
     bindNavigationRemoveListener() {
+      if (this.markdown) {
+        return;
+      }
       const removeTreeviewBtn = this.editor.document.getById('remove-treeview');
       if (!removeTreeviewBtn) {
         return;

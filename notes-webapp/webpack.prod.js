@@ -31,6 +31,7 @@ const config = {
     notesAnalyticsTableExtension: './src/main/webapp/vue-app/notes-analytics-table-extension/main.js',
     notesContentLinkExtension: './src/main/webapp/vue-app/content-link-extension/extensions.js',
     notesAiUxBindingExtension: './src/main/webapp/vue-app/notes-ai-ux-bindings/main.js',
+    notesMarkdownEditor: './src/main/webapp/vue-app/notes-markdown-editor/main.js',
   },
   output: {
     publicPath: '',
