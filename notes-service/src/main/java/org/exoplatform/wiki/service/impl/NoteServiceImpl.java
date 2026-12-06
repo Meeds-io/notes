@@ -28,6 +28,9 @@ import java.io.InputStream;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.regex.Matcher;
@@ -145,6 +148,9 @@ public class NoteServiceImpl implements NoteService {
 
   private static final Pattern                            IMAGES_IMPORT_PATTERN                  =
                                                                                 Pattern.compile("src=\"//-(.*?)-//\"");
+
+  // The files the notes import running on the current thread extracted: the only ones a note content may import as images
+  private static final ThreadLocal<Set<Path>>             IMPORTED_FILES                         = new ThreadLocal<>();
 
   private static final Log                                log                                    =
                                                               ExoLogger.getLogger(NoteServiceImpl.class);
@@ -1442,6 +1448,15 @@ public class NoteServiceImpl implements NoteService {
    */
   @Override
   public void importNotes(List<String> files, Page parent, String conflict, Identity userIdentity) throws Exception {
+    IMPORTED_FILES.set(getRealPaths(files));
+    try {
+      importExtractedNotes(files, parent, conflict, userIdentity);
+    } finally {
+      IMPORTED_FILES.remove();
+    }
+  }
+
+  private void importExtractedNotes(List<String> files, Page parent, String conflict, Identity userIdentity) throws Exception {
 
     Map<String, String> featuredImages = new HashMap<>();
     String notesFilePath = "";
@@ -3106,9 +3121,13 @@ public class NoteServiceImpl implements NoteService {
   private String processImportedNoteImages(Page note, long userIdentityId) {
     String processedContent = note.getContent();
     Matcher matcher = IMAGES_IMPORT_PATTERN.matcher(processedContent);
+    Set<String> processedFileNames = new HashSet<>();
     while (matcher.find()) {
-      String fileName = processedContent.split("src=\"//-")[1].split("-//")[0];
-      File file = new File(System.getProperty(TEMP_DIRECTORY_PATH) + File.separator + fileName);
+      String fileName = matcher.group(1);
+      File file = processedFileNames.add(fileName) ? getImportedImageFile(fileName) : null;
+      if (file == null) {
+        continue;
+      }
       try (InputStream inputStream = new FileInputStream(file)) {
         String mimeType = Files.probeContentType(file.toPath());
         FileItem fileItem = new FileItem(0L,
@@ -3143,6 +3162,24 @@ public class NoteServiceImpl implements NoteService {
       }
     }
     return processedContent;
+  }
+
+  private File getImportedImageFile(String fileName) {
+    return Utils.getRegisteredTempFile(fileName, IMPORTED_FILES.get());
+  }
+
+  private Set<Path> getRealPaths(List<String> files) {
+    Set<Path> realPaths = new HashSet<>();
+    if (files != null) {
+      for (String file : files) {
+        try {
+          realPaths.add(Paths.get(file).toRealPath());
+        } catch (IOException | InvalidPathException e) {
+          log.debug("An imported file can't be resolved, no note image can import it");
+        }
+      }
+    }
+    return realPaths;
   }
 
   private void broadcastPageVersionCreationEvent(String pageVersionId, String draftPageId, String previousPageVersionId) {
