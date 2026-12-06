@@ -1126,6 +1126,39 @@ public class NoteMcpToolTest {
   }
 
   /**
+   * A hit the user can no longer view, its right removed before its index
+   * entry follows, is left out like a deleted one, and the other hits are
+   * still listed (EXO-96629). Mutant: only a missing note left out.
+   *
+   * @throws Exception never
+   */
+  @Test
+  @SuppressWarnings({ "deprecation", "rawtypes", "unchecked" })
+  public void searchNotesShouldLeaveOutANoteTheUserCanNoLongerView() throws Exception { // NOSONAR
+    SearchResult hiddenHit = mock(SearchResult.class);
+    SearchResult liveHit = mock(SearchResult.class);
+    ObjectPageList wikiSearchResult = mock(ObjectPageList.class);
+    long hiddenNoteId = NOTE_ID + 2;
+    Page hiddenNote = mockPage(String.valueOf(hiddenNoteId), "Hidden");
+    Page note = mockPage(String.valueOf(NOTE_ID), "Note");
+
+    when(hiddenHit.getId()).thenReturn(hiddenNoteId);
+    when(liveHit.getId()).thenReturn(NOTE_ID);
+    when(wikiSearchResult.getAll()).thenReturn(List.of(hiddenHit, liveHit));
+    when(noteService.search(any(WikiSearchData.class))).thenReturn(wikiSearchResult);
+    when(noteService.getNoteByIdAndLang(eq(hiddenNoteId), eq(currentIdentity), eq(null), eq(null))).thenReturn(hiddenNote);
+    when(noteService.getNoteByIdAndLang(eq(NOTE_ID), eq(currentIdentity), eq(null), eq(null))).thenReturn(note);
+    when(noteService.canViewNote(hiddenNote, USER)).thenReturn(false);
+    when(noteService.canViewNote(note, USER)).thenReturn(true);
+    lenient().when(noteService.canEditNote(any(Page.class), eq(USER))).thenReturn(true);
+
+    List<NoteSearchHitModel> result = runWithConversationAndStaticMocks(() -> tool.searchNotes("note", null, null, null, false)).notes();
+
+    assertEquals(1, result.size());
+    assertEquals(NOTE_ID, result.get(0).noteId());
+  }
+
+  /**
    * Runs {@code searchNotes} with the given query and returns the
    * {@link WikiSearchData} handed to the note service.
    */

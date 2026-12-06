@@ -1455,14 +1455,18 @@ public class NoteMcpTool implements McpToolPlugin {
   }
 
   /**
-   * The index drops a deleted note asynchronously: a hit whose note is deleted,
-   * or gone, is left out instead of failing the whole search.
+   * The index follows a note's deletion and its rights asynchronously: a hit
+   * whose note is deleted, gone, or no longer viewable by the current user is
+   * left out instead of failing the whole search (EXO-96629).
+   *
+   * @param noteId the id of the note a search hit names
+   * @return the note, or null when it is deleted, gone or not viewable
    */
   @SneakyThrows
   private Page getSearchHitNote(long noteId) {
     try {
       return getNoteById(noteId);
-    } catch (ObjectNotFoundException e) {
+    } catch (ObjectNotFoundException | IllegalAccessException e) {
       return null;
     }
   }
