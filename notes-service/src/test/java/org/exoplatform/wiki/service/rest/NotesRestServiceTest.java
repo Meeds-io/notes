@@ -46,6 +46,7 @@ import javax.ws.rs.core.HttpHeaders;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Request;
 import javax.ws.rs.core.CacheControl;
+import javax.ws.rs.core.EntityTag;
 import javax.ws.rs.core.Response;
 import javax.ws.rs.core.UriInfo;
 
@@ -1078,6 +1079,66 @@ public class NotesRestServiceTest extends AbstractKernelTest {
     when(noteService.getNoteFeaturedImageInfo(1L, null, false, "150x150", 1L, null)).thenThrow(new RuntimeException());
     response = notesRestService.getFeaturedImageIllustration(request, 1L, false, null, "150x150", 12359547L, null);
     assertEquals(Response.Status.INTERNAL_SERVER_ERROR.getStatusCode(), response.getStatus());
+  }
+
+  /**
+   * The cover is served to the users who can view its note: no shared cache
+   * stores it, on any answer of the endpoint, the not-modified one included,
+   * and a refusal is answered as for a missing note. Mutants: the cover cache
+   * control without private; the not-modified answer without cache control.
+   *
+   * @throws Exception never
+   */
+  @Test
+  public void testTheIllustrationIsStoredByNoSharedCacheAndARefusalIsNotFound() throws Exception {
+    REST_UTILS.when(RestUtils::getCurrentUserIdentityId).thenReturn(1L);
+    NoteFeaturedImage noteFeaturedImage = new NoteFeaturedImage();
+    noteFeaturedImage.setId(123L);
+    noteFeaturedImage.setLastUpdated(new Date().getTime());
+    noteFeaturedImage.setMimeType("image/png");
+    when(noteService.getNoteFeaturedImageInfo(1L, null, false, "150x150", 1L, null)).thenReturn(noteFeaturedImage);
+    Request request = mock(Request.class);
+
+    // A versioned address is cached by the browser for a year, and by it only
+    Response response = notesRestService.getFeaturedImageIllustration(request, 1L, false, null, "150x150", 12359547L, null);
+    assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+    CacheControl cacheControl = (CacheControl) response.getMetadata().getFirst(HttpHeaders.CACHE_CONTROL);
+    assertTrue(cacheControl.isPrivate());
+    assertEquals(31536000, cacheControl.getMaxAge());
+
+    // An address with no version is not kept fresh, and is stored by no shared cache either
+    response = notesRestService.getFeaturedImageIllustration(request, 1L, false, null, "150x150", 0L, null);
+    assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+    cacheControl = (CacheControl) response.getMetadata().getFirst(HttpHeaders.CACHE_CONTROL);
+    assertTrue(cacheControl.isPrivate());
+    assertEquals(-1, cacheControl.getMaxAge());
+
+    // The not-modified answer repeats the cache control of the cover it validates
+    when(request.evaluatePreconditions(any(EntityTag.class))).thenReturn(Response.notModified());
+    response = notesRestService.getFeaturedImageIllustration(request, 1L, false, null, "150x150", 12359547L, null);
+    assertEquals(Response.Status.NOT_MODIFIED.getStatusCode(), response.getStatus());
+    cacheControl = (CacheControl) response.getMetadata().getFirst(HttpHeaders.CACHE_CONTROL);
+    assertTrue(cacheControl.isPrivate());
+    assertEquals(31536000, cacheControl.getMaxAge());
+
+    // The note service answers a user who cannot view the note as for a missing note: not found,
+    // with no body, which no cache stores; so does a note without cover, and a missing note id
+    when(noteService.getNoteFeaturedImageInfo(2L, null, false, "150x150", 1L, null)).thenThrow(new ObjectNotFoundException("note not found"));
+    response = notesRestService.getFeaturedImageIllustration(request, 2L, false, null, "150x150", 12359547L, null);
+    assertEquals(Response.Status.NOT_FOUND.getStatusCode(), response.getStatus());
+    assertNull(response.getEntity());
+    assertTrue(((CacheControl) response.getMetadata().getFirst(HttpHeaders.CACHE_CONTROL)).isNoStore());
+    when(noteService.getNoteFeaturedImageInfo(3L, null, false, "150x150", 1L, null)).thenReturn(null);
+    response = notesRestService.getFeaturedImageIllustration(request, 3L, false, null, "150x150", 12359547L, null);
+    assertEquals(Response.Status.NOT_FOUND.getStatusCode(), response.getStatus());
+    assertTrue(((CacheControl) response.getMetadata().getFirst(HttpHeaders.CACHE_CONTROL)).isNoStore());
+    response = notesRestService.getFeaturedImageIllustration(request, null, false, null, "150x150", 12359547L, null);
+    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+    assertTrue(((CacheControl) response.getMetadata().getFirst(HttpHeaders.CACHE_CONTROL)).isNoStore());
+    when(noteService.getNoteFeaturedImageInfo(4L, null, false, "150x150", 1L, null)).thenThrow(new RuntimeException());
+    response = notesRestService.getFeaturedImageIllustration(request, 4L, false, null, "150x150", 12359547L, null);
+    assertEquals(Response.Status.INTERNAL_SERVER_ERROR.getStatusCode(), response.getStatus());
+    assertTrue(((CacheControl) response.getMetadata().getFirst(HttpHeaders.CACHE_CONTROL)).isNoStore());
   }
 
   /**
