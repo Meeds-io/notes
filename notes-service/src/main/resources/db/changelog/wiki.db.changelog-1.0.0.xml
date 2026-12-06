@@ -629,4 +629,32 @@
     </addColumn>
   </changeSet>
 
+  <!-- EXO-96501: the Markdown source of a Markdown note, its versions and drafts; CONTENT keeps its rendered HTML -->
+  <changeSet author="notes" id="1.0.0-exo-96501-01">
+    <addColumn tableName="WIKI_PAGES">
+      <column name="MARKDOWN_CONTENT" type="CLOB"/>
+    </addColumn>
+    <addColumn tableName="WIKI_PAGE_VERSIONS">
+      <column name="MARKDOWN_CONTENT" type="CLOB"/>
+    </addColumn>
+    <addColumn tableName="WIKI_DRAFT_PAGES">
+      <column name="MARKDOWN_CONTENT" type="CLOB"/>
+    </addColumn>
+  </changeSet>
+
+  <changeSet author="notes" id="1.0.0-exo-96501-02" dbms="mysql">
+    <sql>
+      ALTER TABLE WIKI_PAGES MODIFY COLUMN MARKDOWN_CONTENT longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+      ALTER TABLE WIKI_PAGE_VERSIONS MODIFY COLUMN MARKDOWN_CONTENT longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+      ALTER TABLE WIKI_DRAFT_PAGES MODIFY COLUMN MARKDOWN_CONTENT longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+    </sql>
+    <rollback>
+      <sql>
+        ALTER TABLE WIKI_PAGES MODIFY COLUMN MARKDOWN_CONTENT longtext;
+        ALTER TABLE WIKI_PAGE_VERSIONS MODIFY COLUMN MARKDOWN_CONTENT longtext;
+        ALTER TABLE WIKI_DRAFT_PAGES MODIFY COLUMN MARKDOWN_CONTENT longtext;
+      </sql>
+    </rollback>
+  </changeSet>
+
 </databaseChangeLog>

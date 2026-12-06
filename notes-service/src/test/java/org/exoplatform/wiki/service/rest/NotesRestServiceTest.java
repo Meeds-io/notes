@@ -28,6 +28,7 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.reset;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -1400,4 +1401,278 @@ public class NotesRestServiceTest extends AbstractKernelTest {
     doThrow(new EntityNotFoundException("Note to update not found")).when(noteService).updateNotesPosition(eq(reorder), any());
     assertEquals(Response.Status.NOT_FOUND.getStatusCode(), notesRestService.reorderNotes(reorder).getStatus());
   }
+
+
+  /**
+   * A new note keeps Markdown, and only Markdown, from the client; any other
+   * syntax falls back to the default (EXO-96501).
+   *
+   * @throws Exception when the endpoint fails
+   */
+  @Test
+  public void testCreateNoteWhitelistsMarkdownSyntax() throws Exception {
+    when(identity.getUserId()).thenReturn("userId");
+    when(noteBookService.getWikiByTypeAndOwner("portal", "classic")).thenReturn(new Wiki("portal", "classic"));
+    when(noteBookService.getDefaultWikiSyntaxId()).thenReturn("xhtml/1.0");
+    ArgumentCaptor<Page> created = ArgumentCaptor.forClass(Page.class);
+    when(noteService.createNote(any(Wiki.class), any(), created.capture(), any(org.exoplatform.services.security.Identity.class)))
+                                                                                                                                .thenReturn(markdownNote("source"));
+    for (String syntax : new String[] { NoteConstants.MARKDOWN_SYNTAX, "evil/1.0", null }) {
+      PageEntity request = new PageEntity();
+      request.setTitle("md" + syntax);
+      request.setWikiType("portal");
+      request.setWikiOwner("classic");
+      request.setSyntax(syntax);
+      request.setMarkdownContent("# T\n");
+      assertEquals(Response.Status.OK.getStatusCode(), notesRestService.createNote(request).getStatus());
+    }
+    assertEquals(List.of(NoteConstants.MARKDOWN_SYNTAX, "xhtml/1.0", "xhtml/1.0"),
+                 created.getAllValues().stream().map(Page::getSyntax).toList());
+    assertEquals("# T\n", created.getAllValues().get(0).getMarkdownContent());
+  }
+
+  /**
+   * A draft keeps Markdown from the client only when it is the draft of a new
+   * note; a draft of an existing note gets the default, and the service gives
+   * it its note's format (EXO-96501).
+   *
+   * @throws Exception when the endpoint fails
+   */
+  @Test
+  public void testSaveDraftKeepsMarkdownOnlyForANewNote() throws Exception {
+    when(identity.getUserId()).thenReturn("userId");
+    when(noteBookService.getWikiByTypeAndOwner("portal", "classic")).thenReturn(new Wiki("portal", "classic"));
+    when(noteBookService.getDefaultWikiSyntaxId()).thenReturn("xhtml/1.0");
+    Page target = markdownNote("source");
+    target.setCanView(true);
+    when(noteService.getNoteById("1")).thenReturn(target);
+    // a draft of an existing note is saved only for a user who may edit it
+    when(noteService.getNoteById("1", identity)).thenReturn(target);
+    DraftPage savedDraft = new DraftPage();
+    savedDraft.setContent("");
+    ArgumentCaptor<DraftPage> newNoteDraft = ArgumentCaptor.forClass(DraftPage.class);
+    when(noteService.createDraftForNewPage(newNoteDraft.capture(), anyLong(), anyLong())).thenReturn(savedDraft);
+    ArgumentCaptor<DraftPage> existingNoteDraft = ArgumentCaptor.forClass(DraftPage.class);
+    when(noteService.createDraftForExistPage(existingNoteDraft.capture(), eq(target), any(), anyLong(), any())).thenReturn(savedDraft);
+
+    notesRestService.saveDraft(markdownDraftRequest(null));
+    notesRestService.saveDraft(markdownDraftRequest("1"));
+
+    assertEquals(NoteConstants.MARKDOWN_SYNTAX, newNoteDraft.getValue().getSyntax());
+    assertEquals("# draft\n", newNoteDraft.getValue().getMarkdownContent());
+    assertEquals("xhtml/1.0", existingNoteDraft.getValue().getSyntax());
+    assertEquals("# draft\n", existingNoteDraft.getValue().getMarkdownContent());
+  }
+
+  /**
+   * An edit of a Markdown note through the PUT by id stores the edited
+   * source; the rendered body the client sends back is not what is compared
+   * (EXO-96501).
+   *
+   * @throws Exception when the endpoint fails
+   */
+  @Test
+  public void testUpdateNoteByIdStoresTheEditedSource() throws Exception {
+    Page stored = markdownNote("# v1\n");
+    List<String> updates = stubMarkdownUpdates(stored);
+    PageEntity request = markdownUpdateRequest(null, "# v2\n");
+    request.setContent("<p>rendered and sanitized</p>");
+
+    assertEquals(Response.Status.OK.getStatusCode(), notesRestService.updateNoteById("1", request).getStatus());
+
+    assertEquals(List.of("update EDIT_PAGE_CONTENT null # v2\n", "version null # v2\n"), updates);
+  }
+
+  /**
+   * A PUT on a Markdown note whose source is unchanged, or absent, creates no
+   * version, whatever HTML it carries (R15, EXO-96501).
+   *
+   * @throws Exception when the endpoint fails
+   */
+  @Test
+  public void testUpdateNoteByIdWithUnchangedOrNoSourceCreatesNoVersion() throws Exception {
+    Page stored = markdownNote("# v1\n");
+    List<String> updates = stubMarkdownUpdates(stored);
+    for (String source : new String[] { "# v1\n", null }) {
+      PageEntity request = markdownUpdateRequest(null, source);
+      request.setContent("<p>the rendered body sent back</p>");
+      assertEquals(Response.Status.OK.getStatusCode(), notesRestService.updateNoteById("1", request).getStatus());
+    }
+    assertEquals(List.of(), updates);
+    assertEquals("# v1\n", stored.getMarkdownContent());
+  }
+
+  /**
+   * A title-only and a properties-only PUT on a Markdown translation version
+   * that translation's own source, never the default one; a content PUT on it
+   * saves the default note with its own source and versions the translation
+   * with the edited one, whether or not its title changes too (EXO-96501).
+   *
+   * @throws Exception when the endpoint fails
+   */
+  @Test
+  public void testUpdateNoteByIdOnATranslationVersionsItsOwnSource() throws Exception {
+    Page stored = markdownNote("# default\n");
+    PageVersion french = new PageVersion();
+    french.setMarkdownContent("# fr\n");
+    when(noteService.getPublishedVersionByPageIdAndLang(1L, "fr")).thenReturn(french);
+    List<String> updates = stubMarkdownUpdates(stored);
+
+    PageEntity titleOnly = markdownUpdateRequest("fr", null);
+    titleOnly.setTitle("Titre");
+    notesRestService.updateNoteById("1", titleOnly);
+    assertEquals("version fr # fr\n", updates.get(updates.size() - 1));
+
+    stored.setLang(null);
+    stored.setTitle("Note");
+    stored.setMarkdownContent("# default\n");
+    PageEntity propertiesOnly = markdownUpdateRequest("fr", null);
+    PagePropertiesEntity properties = new PagePropertiesEntity();
+    properties.setNoteId(1L);
+    properties.setSummary("un résumé");
+    properties.setFeaturedImage(new FeaturedImageEntity(null, null, null, null, null, false));
+    propertiesOnly.setProperties(properties);
+    notesRestService.updateNoteById("1", propertiesOnly);
+    assertEquals("version fr # fr\n", updates.get(updates.size() - 1));
+
+    stored.setLang(null);
+    stored.setMarkdownContent("# default\n");
+    updates.clear();
+    notesRestService.updateNoteById("1", markdownUpdateRequest("fr", "# fr v2\n"));
+    assertEquals(List.of("update EDIT_PAGE_CONTENT null # default\n", "version fr # fr v2\n"), updates);
+
+    stored.setLang(null);
+    stored.setTitle("Note");
+    stored.setMarkdownContent("# default\n");
+    updates.clear();
+    PageEntity titleAndContent = markdownUpdateRequest("fr", "# fr v3\n");
+    titleAndContent.setTitle("Titre 3");
+    notesRestService.updateNoteById("1", titleAndContent);
+    assertEquals(List.of("update EDIT_PAGE_CONTENT_AND_TITLE null # default\n", "version fr # fr v3\n"), updates);
+  }
+
+  /**
+   * The note reads never rewrite and save a Markdown note, even when its HTML
+   * holds the strings the read-time migrations look for; its source is
+   * returned raw, with its raw-HTML flag (EXO-96501).
+   *
+   * @throws Exception when the endpoint fails
+   */
+  @Test
+  public void testReadsNeverSaveAMarkdownNote() throws Exception {
+    when(noteService.isMarkdown(any())).thenCallRealMethod();
+    when(identity.getUserId()).thenReturn("userId");
+    String source = "<div class=\"wiki-children-pages ck-widget\">x</div>\n\n<script>alert(1)</script>\n";
+    Page note = markdownNote(source);
+    note.setWikiType("group");
+    note.setWikiOwner("/spaces/test");
+    note.setContent("<p>&lt;div class=&quot;wiki-children-pages ck-widget&quot;&gt; " + Utils.NOTE_LINK + "x-////-y-////-z-//\"</p>");
+    when(noteService.getNoteByIdAndLang(1L, identity, "source", "en")).thenReturn(note);
+    when(noteBookService.getWikiByTypeAndOwner("group", "/spaces/test")).thenReturn(new Wiki("group", "/spaces/test"));
+    when(noteService.getNoteOfNoteBookByName("group", "/spaces/test", "1", identity, "source")).thenReturn(note);
+
+    // a linked note the link migration would resolve, so that it would rewrite and save the note
+    Page linked = new Page("z");
+    linked.setId("9");
+    when(noteService.getNoteOfNoteBookByName("group", "/spaces/test", "z")).thenReturn(linked);
+
+    // by name first: each read sanitizes the content of the note it returns
+    Response byName = notesRestService.getNote("group", "/spaces/test", "1", "source", "en");
+    Response byId = notesRestService.getNoteById("1", null, null, false, "source", "en", false);
+
+    assertEquals(Response.Status.OK.getStatusCode(), byId.getStatus());
+    assertEquals(Response.Status.OK.getStatusCode(), byName.getStatus());
+    verify(noteService, never()).updateNote(any(Page.class));
+    Page read = (Page) byId.getEntity();
+    assertEquals(source, read.getMarkdownContent());
+    assertTrue(read.isMarkdownHasRawHtml());
+  }
+
+  /**
+   * Builds a stored Markdown note the current user can manage.
+   *
+   * @param source its stored source
+   * @return the note
+   */
+  private Page markdownNote(String source) {
+    Page note = new Page("Note", "Note");
+    note.setId("1");
+    note.setWikiType("group");
+    note.setWikiOwner("/spaces/team");
+    note.setSyntax(NoteConstants.MARKDOWN_SYNTAX);
+    note.setMarkdownContent(source);
+    note.setContent("<p>stored html</p>");
+    note.setCanManage(true);
+    return note;
+  }
+
+  /**
+   * Builds a PUT request on the stored Markdown note, title and properties
+   * unchanged.
+   *
+   * @param lang the request's language
+   * @param source the request's source
+   * @return the request
+   */
+  private PageEntity markdownUpdateRequest(String lang, String source) {
+    PageEntity request = new PageEntity();
+    request.setId("1");
+    request.setName("Note");
+    request.setTitle("Note");
+    request.setContent("<p>stored html</p>");
+    request.setWikiType("group");
+    request.setWikiOwner("/spaces/team");
+    request.setLang(lang);
+    request.setMarkdownContent(source);
+    return request;
+  }
+
+  /**
+   * Builds a Markdown draft request in the portal notebook.
+   *
+   * @param targetPageId the target note id, null for a new note
+   * @return the request
+   */
+  private DraftPageEntity markdownDraftRequest(String targetPageId) {
+    DraftPageEntity request = new DraftPageEntity();
+    request.setTitle("draft");
+    request.setWikiType("portal");
+    request.setWikiOwner("classic");
+    request.setTargetPageId(targetPageId);
+    request.setSyntax(NoteConstants.MARKDOWN_SYNTAX);
+    request.setMarkdownContent("# draft\n");
+    return request;
+  }
+
+  /**
+   * Stubs the service for PUTs on a stored Markdown note and records, at
+   * each call, what the update and the version would store.
+   *
+   * @param stored the stored note
+   * @return the records, "update TYPE lang source" and "version lang source"
+   * @throws Exception when stubbing fails
+   */
+  private List<String> stubMarkdownUpdates(Page stored) throws Exception {
+    List<String> records = new ArrayList<>();
+    when(noteService.isMarkdown(any())).thenCallRealMethod();
+    when(identity.getUserId()).thenReturn("userId");
+    when(noteService.getNoteById("1", identity)).thenReturn(stored);
+    doAnswer(invocation -> {
+      Page page = invocation.getArgument(0);
+      records.add("update " + invocation.getArgument(1) + " " + page.getLang() + " " + page.getMarkdownContent());
+      return page;
+    }).when(noteService).updateNote(any(Page.class), any(PageUpdateType.class), any(org.exoplatform.services.security.Identity.class));
+    doAnswer(invocation -> {
+      Page page = invocation.getArgument(0);
+      records.add("version " + page.getLang() + " " + page.getMarkdownContent());
+      return null;
+    }).when(noteService).createVersionOfNote(any(Page.class), anyString(), anyBoolean());
+    doAnswer(invocation -> {
+      Page page = invocation.getArgument(0);
+      records.add("version " + page.getLang() + " " + page.getMarkdownContent());
+      return null;
+    }).when(noteService).createVersionOfNote(any(Page.class), anyString());
+    return records;
+  }
+
 }

@@ -28,4 +28,7 @@ public interface NoteConstants {
 
   /** The message code of a move or reorder under the moved note or one of its descendants. */
   String MOVE_DESTINATION_IS_DESCENDANT = "notes.move.destination.isDescendant";
+
+  /** The syntax of a note written in Markdown (EXO-96501); its CONTENT holds the server's rendering. */
+  String MARKDOWN_SYNTAX = "markdown/1.0";
 }

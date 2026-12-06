@@ -57,6 +57,9 @@ public class PageEntity implements Serializable {
 
   private String               syntax;
 
+  /** The Markdown source of a Markdown note, null on a rich-text one. */
+  private String               markdownContent;
+
   private String               appName;
 
   private String               lang;
