@@ -2373,8 +2373,8 @@ public class TestNoteService extends BaseTest {
     space = spaceService.createSpace(space, "root");
     spaceService.addMember(space, "mary");
     if (restrictedToRedactors) {
-      space.setRedactors(new String[] { "root" });
-      space = spaceService.updateSpace(space);
+      spaceService.addRedactor(space, "root");
+      space = spaceService.getSpaceById(space.getId());
     }
     return space;
   }
