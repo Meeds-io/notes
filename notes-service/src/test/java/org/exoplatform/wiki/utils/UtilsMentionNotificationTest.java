@@ -96,11 +96,11 @@ class UtilsMentionNotificationTest {
   }
 
   /**
-   * A space note still builds and sends its mention notification, with the
+   * A space note still builds and sends the mention notification, carrying the
    * space's id: the guard skips only the notes that belong to no space.
    */
   @Test
-  void spaceNoteWithAMentionSendsTheMentionNotification() {
+  void spaceNoteSendsTheMentionNotificationWithTheSpaceId() {
     String spaceGroupId = "/spaces/team";
     Page note = note(spaceGroupId, "A note for the team");
     Space space = new Space();
