@@ -266,7 +266,8 @@ export default {
       // A new note goes into its parent's notebook: the parent tells whether it is a personal note
       this.$notesService.getNoteById(this.parentPageId)
         .then(parentNote => this.noteBookType = this.noteBookType || parentNote?.wikiType)
-        // An unreadable parent leaves the type to the first draft saved
+        // A failed read leaves the type unknown until a draft is saved; a parent the user
+        // cannot read refuses that draft too, so the type then stays unknown
         .catch(() => console.debug('Error while reading the parent note of a new note'));
     }
     this.retrieveSpaceInformation(this.spaceGroupId);
