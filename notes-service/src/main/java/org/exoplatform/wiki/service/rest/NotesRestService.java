@@ -160,11 +160,16 @@ public class NotesRestService implements ResourceContainer {
   private static final long           CACHE_DURATION_MILLISECONDS = CACHE_DURATION_SECONDS * 1000L;
 
   private static final CacheControl   ILLUSTRATION_CACHE_CONTROL  = new CacheControl();
+
+  private static final CacheControl   ILLUSTRATION_PRIVATE_CACHE_CONTROL = new CacheControl();
   
   private static final String         DRAFTS_NOTE_TYPE            = "drafts";
 
   static {
+    // The cover is served to the users who can view its note or read its article: no shared cache stores it
+    ILLUSTRATION_CACHE_CONTROL.setPrivate(true);
     ILLUSTRATION_CACHE_CONTROL.setMaxAge(CACHE_DURATION_SECONDS);
+    ILLUSTRATION_PRIVATE_CACHE_CONTROL.setPrivate(true);
   }
   
 
@@ -1520,7 +1525,7 @@ public class NotesRestService implements ResourceContainer {
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
           @ApiResponse(responseCode = "500", description = "Internal server error"),
           @ApiResponse(responseCode = "400", description = "Invalid query input"),
-          @ApiResponse(responseCode = "404", description = "Resource not found") })
+          @ApiResponse(responseCode = "404", description = "Resource not found, or not viewable by the user") })
   public Response getFeaturedImageIllustration(@Context Request request,
                                        @Parameter(description = "target note id", required = true) @PathParam("noteId") Long noteId,
                                        @Parameter(description = "target version language", required = true) @QueryParam("isDraft") boolean isDraft,
@@ -1530,7 +1535,7 @@ public class NotesRestService implements ResourceContainer {
                                        @Parameter(description = "Optional version number") @QueryParam("versionNumber") Long versionNumber) {
 
     if (noteId == null) {
-      return Response.status(Response.Status.BAD_REQUEST).entity("note id is mandatory").build();
+      return Response.status(Response.Status.BAD_REQUEST).entity("note id is mandatory").cacheControl(cc).build();
     }
     try {
       NoteFeaturedImage noteFeaturedImage = noteService.getNoteFeaturedImageInfo(noteId,
@@ -1540,7 +1545,7 @@ public class NotesRestService implements ResourceContainer {
                                                                                  RestUtils.getCurrentUserIdentityId(),
                                                                                  versionNumber);
       if (noteFeaturedImage == null) {
-        return Response.status(HTTPStatus.NOT_FOUND).build();
+        return Response.status(HTTPStatus.NOT_FOUND).cacheControl(cc).build();
       }
       Long lastUpdated = noteFeaturedImage.getLastUpdated();
       EntityTag eTag = new EntityTag(lastUpdated + noteId + lang + size, true);
@@ -1552,15 +1557,15 @@ public class NotesRestService implements ResourceContainer {
         if (lastModified > 0) {
           builder.lastModified(new Date(lastUpdated));
           builder.expires(new Date(System.currentTimeMillis() + CACHE_DURATION_MILLISECONDS));
-          builder.cacheControl(ILLUSTRATION_CACHE_CONTROL);
         }
       }
-      return builder.build();
+      // The not-modified answer repeats the cache control of the cover it validates
+      return builder.cacheControl(lastModified > 0 ? ILLUSTRATION_CACHE_CONTROL : ILLUSTRATION_PRIVATE_CACHE_CONTROL).build();
     } catch (ObjectNotFoundException e) {
-      return Response.status(Response.Status.NOT_FOUND).build();
+      return Response.status(Response.Status.NOT_FOUND).cacheControl(cc).build();
     } catch (Exception e) {
       LOG.error("An error occurred while getting featured image illustration", e);
-      return Response.serverError().build();
+      return Response.serverError().cacheControl(cc).build();
     }
   }
   
