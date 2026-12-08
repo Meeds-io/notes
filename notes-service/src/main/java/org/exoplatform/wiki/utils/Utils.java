@@ -24,6 +24,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayDeque;
@@ -180,6 +181,8 @@ public class Utils {
    */
   public static final String                                     UNREADABLE_LANG_BODY             =
                                                                                       "{\"message\":\"" + UNREADABLE_LANG_MESSAGE + "\"}";
+
+  private static final String                                    TEMP_DIRECTORY_PATH              = "java.io.tmpdir";
 
   private static final String                                    NOTES_APPLICATION_CONTENT_ID     = "notes/Notes";
 
@@ -793,6 +796,53 @@ public class Utils {
       this.exists = exists;
       this.expirationTime = expirationTime;
     }
+  }
+
+  /**
+   * Resolves a file name carried by a note content to a file of the temporary
+   * folder. Only a plain file name whose real path stays in that folder and is
+   * one of the registered files is resolved: nothing else is ever opened.
+   *
+   * @param fileName file name found in a note content
+   * @param registeredFiles real paths of the files that the running import or
+   *          export wrote
+   * @return the registered file, else null
+   */
+  public static File getRegisteredTempFile(String fileName, Set<Path> registeredFiles) {
+    Path file = registeredFiles == null ? null : getTempFolderFile(fileName);
+    return file != null && registeredFiles.contains(file) ? file.toFile() : null;
+  }
+
+  /**
+   * Resolves a file name carried by a note content to an existing regular file
+   * of the temporary folder: the name must be a plain file name and the real
+   * path of the file must stay in that folder.
+   *
+   * @param fileName file name found in a note content
+   * @return the real path of the file, else null
+   */
+  public static Path getTempFolderFile(String fileName) {
+    if (isPlainFileName(fileName)) {
+      try {
+        Path tempFolder = Paths.get(System.getProperty(TEMP_DIRECTORY_PATH)).toRealPath();
+        Path file = tempFolder.resolve(fileName).toRealPath();
+        if (file.startsWith(tempFolder) && Files.isRegularFile(file)) {
+          return file;
+        }
+      } catch (IOException | InvalidPathException e) {
+        LOG.debug("A note content file name does not name an existing file of the temporary folder");
+        return null;
+      }
+    }
+    LOG.debug("A note content file name does not name a file of the temporary folder");
+    return null;
+  }
+
+  private static boolean isPlainFileName(String fileName) {
+    return StringUtils.isNotBlank(fileName)
+           && !StringUtils.containsAny(fileName, '/', '\\')
+           && !".".equals(fileName)
+           && !"..".equals(fileName);
   }
 
   public static List<String> unzip(String zipFilePath, String folderPath) throws IOException {
