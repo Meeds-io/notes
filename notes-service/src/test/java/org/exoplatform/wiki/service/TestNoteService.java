@@ -141,6 +141,27 @@ public class TestNoteService extends BaseTest {
     super.tearDown();
   }
 
+  /**
+   * A personal note belongs to no space: a text holding an email address,
+   * which matches the mention pattern, is created and then updated with the
+   * broadcast both paths use, without the mention notification failing on the
+   * missing space.
+   */
+  public void testPersonalNoteWithAnEmailAddressIsCreatedAndUpdated() throws Exception {
+    Wiki wiki = getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "john");
+    Identity john = new Identity("john");
+    Page note = new Page("personalNoteWithEmail", "Personal note with an email");
+    note.setContent("Write to john.doe@example.com");
+
+    Page createdNote = noteService.createNote(wiki, "Home", note, john);
+    assertNotNull(createdNote);
+
+    createdNote.setContent("Write to jane.doe@example.com");
+    noteService.updateNote(createdNote, PageUpdateType.EDIT_PAGE_CONTENT, john);
+
+    assertEquals("Write to jane.doe@example.com", noteService.getNoteById(createdNote.getId()).getContent());
+  }
+
   public void testGetGroupPageById() throws WikiException, IllegalAccessException {
     Wiki wiki = getOrCreateWiki(wikiService, PortalConfig.GROUP_TYPE, USERS_GROUP);
     Identity root = ROOT_IDENTITY;

@@ -924,6 +924,11 @@ public class Utils {
     SpaceService spaceService = CommonsUtils.getService(SpaceService.class);
     IdentityManager identityManager = CommonsUtils.getService(IdentityManager.class);
     Space space = spaceService.getSpaceByGroupId(note.getWikiOwner());
+    if (space == null) {
+      // A personal or a site note belongs to no space: the mention
+      // notification, addressed to a space's members, is not sent for it
+      return;
+    }
     org.exoplatform.social.core.identity.model.Identity identity = identityManager.getOrCreateUserIdentity(note.getAuthor());
     String authorAvatarUrl = LinkProviderUtils.getUserAvatarUrl(identity.getProfile());
     String authorProfileUrl = identity.getProfile().getUrl();
