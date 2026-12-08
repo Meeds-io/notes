@@ -114,24 +114,16 @@ public class ExportThreadImagesTest {
   private File                          tempFolder;
 
   @Before
-  public void saveThreadState() {
+  public void saveTheThreadStateAndUseATempFolderOfItsOwn() throws IOException {
     initialState = ConversationState.getCurrent();
-  }
-
-  @Before
-  public void useATempFolderOfItsOwn() throws IOException {
     initialTempFolder = System.getProperty("java.io.tmpdir");
     tempFolder = Files.createTempDirectory("exportThreadImages").toFile();
     System.setProperty("java.io.tmpdir", tempFolder.getPath());
   }
 
   @After
-  public void restoreThreadState() {
+  public void restoreTheThreadStateAndDeleteTheTempFolder() throws IOException {
     ConversationState.setCurrent(initialState);
-  }
-
-  @After
-  public void deleteTheTempFolder() throws IOException {
     System.setProperty("java.io.tmpdir", initialTempFolder);
     FileUtils.deleteDirectory(tempFolder);
   }
@@ -171,7 +163,7 @@ public class ExportThreadImagesTest {
   }
 
   @Test
-  public void theThreadsStateComesBackWhenTheProcessorFails() throws Exception {
+  public void theThreadsStateComesBackWhenTheProcessorFails() {
     ConversationState previousState = new ConversationState(new Identity("previous"));
     ConversationState.setCurrent(previousState);
     Identity exporter = new Identity("exporter");
