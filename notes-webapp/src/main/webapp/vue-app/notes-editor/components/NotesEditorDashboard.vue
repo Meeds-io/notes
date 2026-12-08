@@ -119,7 +119,7 @@ export default {
       noteNavigationDisplayed: false,
       spaceGroupId: null,
       targetSpaceId: null,
-      parentNoteBookType: null,
+      noteBookType: null,
       mentionBlockedMessageDisplayed: false,
       oembedMinWidth: 300,
       selectedLanguage: null,
@@ -149,7 +149,7 @@ export default {
   computed: {
     mentionBlocked() {
       // A personal note can be read by its owner only: mentioning someone in it is not allowed
-      return (this.note?.wikiType || this.parentNoteBookType) === 'user';
+      return this.noteBookType === 'user';
     },
     saveOrUpdateDisabled() {
       return this.notValidTitle || this.postingNote || (this.noteNotModified
@@ -194,6 +194,12 @@ export default {
     }
   },
   watch: {
+    'note.wikiType'(wikiType) {
+      // Kept apart from the note: a dropped draft resets the note without its notebook type
+      if (wikiType) {
+        this.noteBookType = wikiType;
+      }
+    },
     'note.title'() {
       if (this.note?.title !== this.actualNote.title ) {
         this.autoSave();
@@ -259,7 +265,7 @@ export default {
     if (!this.noteId && this.parentPageId) {
       // A new note goes into its parent's notebook: the parent tells whether it is a personal note
       this.$notesService.getNoteById(this.parentPageId)
-        .then(parentNote => this.parentNoteBookType = parentNote?.wikiType);
+        .then(parentNote => this.noteBookType = this.noteBookType || parentNote?.wikiType);
     }
     this.retrieveSpaceInformation(this.spaceGroupId);
     if (urlParams.has('owner')) {
