@@ -507,13 +507,16 @@ public class NoteMcpTool implements McpToolPlugin {
     if (!noteService.canEditNote(note, currentUserAclIdentity.getUserId())) {
       throw new IllegalAccessException(NOTE_EDIT_DENIED);
     }
+    // A Markdown note takes the argument as its source, which the service
+    // renders; converting it to HTML here would lose the source (EXO-96501)
+    boolean markdown = noteService.isMarkdown(note);
     String lang = resolveLanguage(noteId, language);
     if (lang == null) {
       if (StringUtils.isNotBlank(title)) {
         note.setTitle(title);
       }
       if (StringUtils.isNotBlank(htmlContent)) {
-        note.setContent(markdownToHtml(htmlContent));
+        setNoteContent(note, htmlContent, markdown);
       }
       note = noteService.updateNote(note, PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE, currentUserAclIdentity);
     } else {
@@ -527,6 +530,7 @@ public class NoteMcpTool implements McpToolPlugin {
       if (langNote != null && StringUtils.equalsIgnoreCase(langNote.getLang(), lang)) {
         note.setTitle(langNote.getTitle());
         note.setContent(langNote.getContent());
+        note.setMarkdownContent(langNote.getMarkdownContent());
         if (langNote.getProperties() != null) {
           note.setProperties(langNote.getProperties());
         }
@@ -541,13 +545,30 @@ public class NoteMcpTool implements McpToolPlugin {
         note.setTitle(title);
       }
       if (StringUtils.isNotBlank(htmlContent)) {
-        note.setContent(markdownToHtml(htmlContent));
+        setNoteContent(note, htmlContent, markdown);
       }
     }
     noteService.createVersionOfNote(note, currentUserAclIdentity.getUserId(), true);
     WikiPageParams noteParams = new WikiPageParams(note.getWikiType(), note.getWikiOwner(), note.getName());
     noteService.removeDraftOfNote(noteParams, lang);
     return readNote(noteId, lang); // the version just written, not the default
+  }
+
+  /**
+   * Sets the content an update_note call gives: the source of a Markdown note,
+   * which the service renders, or the HTML of a rich-text note, converted from
+   * Markdown as before.
+   *
+   * @param note the note to update
+   * @param content the tool's content argument
+   * @param markdown whether the note is written in Markdown
+   */
+  private void setNoteContent(Page note, String content, boolean markdown) {
+    if (markdown) {
+      note.setMarkdownContent(content);
+    } else {
+      note.setContent(markdownToHtml(content));
+    }
   }
 
   @SneakyThrows

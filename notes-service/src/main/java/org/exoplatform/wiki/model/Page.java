@@ -54,6 +54,12 @@ public class Page{
 
   private String                          syntax;
 
+  /** The Markdown source of a Markdown note, null on a rich-text one. */
+  private String                          markdownContent;
+
+  /** Set on a Markdown note read through REST: its source holds raw HTML, which the visual editor would drop. */
+  private boolean                         markdownHasRawHtml;
+
   private String                          title;
 
   private String                          comment;
@@ -142,6 +148,7 @@ public class Page{
     this.updatedDate = other.updatedDate;
     this.content = other.content;
     this.syntax = other.syntax;
+    this.markdownContent = other.markdownContent;
     this.title = other.title;
     this.comment = other.comment;
 

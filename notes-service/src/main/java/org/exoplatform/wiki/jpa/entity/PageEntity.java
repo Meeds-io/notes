@@ -131,4 +131,25 @@ public class PageEntity extends BasePageEntity {
   @Column(name = "POSITION")
   private Integer position;
 
+  /** The Markdown source of a Markdown note, null on a rich-text one; {@code CONTENT} holds its rendered HTML. */
+  @Column(name = "MARKDOWN_CONTENT")
+  private String markdownContent;
+
+  /**
+   * Returns the Markdown source.
+   *
+   * @return the Markdown source, null on a rich-text note
+   */
+  public String getMarkdownContent() {
+    return markdownContent;
+  }
+
+  /**
+   * Sets the Markdown source.
+   *
+   * @param markdownContent the Markdown source, null on a rich-text note
+   */
+  public void setMarkdownContent(String markdownContent) {
+    this.markdownContent = markdownContent;
+  }
 }

@@ -74,6 +74,7 @@ public class EntityBuilder {
     page.setParentPageId(pageEntity.getParentPageId());
     page.setParentPageName(pageEntity.getParentPageName());
     page.setContent(pageEntity.getContent());
+    page.setMarkdownContent(pageEntity.getMarkdownContent());
     page.setWikiType(pageEntity.getWikiType());
     page.setWikiOwner(pageEntity.getWikiOwner());
     page.setAppName(pageEntity.getAppName());
@@ -98,6 +99,7 @@ public class EntityBuilder {
     draftPage.setParentPageId(draftPageEntity.getParentPageId());
     draftPage.setParentPageName(draftPageEntity.getParentPageName());
     draftPage.setContent(draftPageEntity.getContent());
+    draftPage.setMarkdownContent(draftPageEntity.getMarkdownContent());
     draftPage.setWikiType(draftPageEntity.getWikiType());
     draftPage.setWikiOwner(draftPageEntity.getWikiOwner());
     draftPage.setAppName(draftPageEntity.getAppName());
