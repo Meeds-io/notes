@@ -139,6 +139,9 @@ CKEDITOR.editorConfig = function (config) {
               config.onMentionBlocked?.();
             }
             callback.call(this, []);
+            // At.js opens its box to show 'Search in progress', then 'Not found'
+            // on an empty answer: close it, so the list does not open at all
+            this.$input?.atwho('hide');
           } else {
             peopleProvider.call(this, query, callback);
           }
