@@ -48,6 +48,8 @@
       :editor-title-input-ref="'noteTitle'"
       :can-redact="canRedact"
       :is-posting="postingNote"
+      :mention-blocked="mentionBlocked"
+      @mention-blocked="displayMentionBlockedMessage"
       @open-treeview="openTreeView"
       @post-note="postNote"
       @auto-save="autoSave"
@@ -117,6 +119,8 @@ export default {
       noteNavigationDisplayed: false,
       spaceGroupId: null,
       targetSpaceId: null,
+      parentNoteBookType: null,
+      mentionBlockedMessageDisplayed: false,
       oembedMinWidth: 300,
       selectedLanguage: null,
       translations: null,
@@ -143,6 +147,10 @@ export default {
     };
   },
   computed: {
+    mentionBlocked() {
+      // A personal note can be read by its owner only: mentioning someone in it is not allowed
+      return (this.note?.wikiType || this.parentNoteBookType) === 'user';
+    },
     saveOrUpdateDisabled() {
       return this.notValidTitle || this.postingNote || (this.noteNotModified
                                 && !this.propertiesModified && !this.draftNote && !this.note.draftPage) || this.savingDraft;
@@ -247,6 +255,11 @@ export default {
       this.spaceGroupId  = urlParams.get('spaceGroupId');
       this.spaceDisplayName  = urlParams.get('spaceName');
       this.note.parentPageId = this.parentPageId;
+    }
+    if (!this.noteId && this.parentPageId) {
+      // A new note goes into its parent's notebook: the parent tells whether it is a personal note
+      this.$notesService.getNoteById(this.parentPageId)
+        .then(parentNote => this.parentNoteBookType = parentNote?.wikiType);
     }
     this.retrieveSpaceInformation(this.spaceGroupId);
     if (urlParams.has('owner')) {
@@ -753,6 +766,15 @@ export default {
         alertLinkCallback: message?.linkCallback,
         alertLink: message.alertLink
       }}));
+    },
+    displayMentionBlockedMessage() {
+      if (!this.mentionBlockedMessageDisplayed) {
+        this.mentionBlockedMessageDisplayed = true;
+        this.displayMessage({
+          type: 'info',
+          message: this.$t('notes.message.mentionInPersonalNoteNotAllowed'),
+        });
+      }
     },
     closeAlertMessage() {
       document.dispatchEvent(new CustomEvent('close-alert-message'));
