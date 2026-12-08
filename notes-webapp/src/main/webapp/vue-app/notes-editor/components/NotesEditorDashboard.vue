@@ -265,7 +265,9 @@ export default {
     if (!this.noteId && this.parentPageId) {
       // A new note goes into its parent's notebook: the parent tells whether it is a personal note
       this.$notesService.getNoteById(this.parentPageId)
-        .then(parentNote => this.noteBookType = this.noteBookType || parentNote?.wikiType);
+        .then(parentNote => this.noteBookType = this.noteBookType || parentNote?.wikiType)
+        // An unreadable parent leaves the type to the first draft saved
+        .catch(() => console.debug('Error while reading the parent note of a new note'));
     }
     this.retrieveSpaceInformation(this.spaceGroupId);
     if (urlParams.has('owner')) {
