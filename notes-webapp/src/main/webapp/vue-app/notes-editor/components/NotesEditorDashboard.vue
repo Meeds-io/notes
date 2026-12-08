@@ -149,7 +149,7 @@ export default {
   computed: {
     mentionBlocked() {
       // A personal note can be read by its owner only: mentioning someone in it is not allowed
-      return this.noteBookType === 'user';
+      return this.noteBookType?.toLowerCase?.() === 'user';
     },
     saveOrUpdateDisabled() {
       return this.notValidTitle || this.postingNote || (this.noteNotModified
