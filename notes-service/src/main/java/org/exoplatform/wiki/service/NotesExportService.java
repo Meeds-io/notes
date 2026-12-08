@@ -34,6 +34,7 @@ import org.exoplatform.commons.file.services.FileService;
 import org.picocontainer.Startable;
 
 import org.exoplatform.services.security.Identity;
+import org.exoplatform.social.attachment.AttachmentService;
 import org.exoplatform.social.common.service.HTMLUploadImageProcessor;
 
 public class NotesExportService implements Startable {
@@ -50,14 +51,18 @@ public class NotesExportService implements Startable {
 
   private final FileService                 fileService;
 
+  private final AttachmentService           attachmentService;
+
   public NotesExportService(NoteService noteService,
                             WikiService wikiService,
                             HTMLUploadImageProcessor htmlUploadImageProcessor,
-                            FileService fileService) {
+                            FileService fileService,
+                            AttachmentService attachmentService) {
     this.noteService = noteService;
     this.wikiService = wikiService;
     this.htmlUploadImageProcessor = htmlUploadImageProcessor;
     this.fileService = fileService;
+    this.attachmentService = attachmentService;
     this.exportThreadPool =
                           Executors.newCachedThreadPool(new BasicThreadFactory.Builder().namingPattern("Notes-Export-File-%d")
                                                                                         .build());
@@ -93,7 +98,8 @@ public class NotesExportService implements Startable {
                                                 this,
                                                 htmlUploadImageProcessor,
                                                 new ExportData(exportId, notesToExportIds, exportAll, identity),
-                                                fileService),
+                                                fileService,
+                                                attachmentService),
                                exportThreadPool);
   }
 
