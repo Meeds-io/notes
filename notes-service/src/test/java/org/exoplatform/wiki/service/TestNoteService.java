@@ -1407,7 +1407,7 @@ public class TestNoteService extends BaseTest {
     noteService.updateNotesPosition(validReorder, root);
 
     NoteReorder reorder1 = new NoteReorder();
-    reorder1.setPageId("10");
+    reorder1.setPageId(String.valueOf(Long.MAX_VALUE));
 
     Exception notFoundException = assertThrows(Exception.class, () -> {
       noteService.updateNotesPosition(reorder1, root);
