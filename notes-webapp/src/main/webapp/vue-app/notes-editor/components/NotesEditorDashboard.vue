@@ -48,6 +48,8 @@
       :editor-title-input-ref="'noteTitle'"
       :can-redact="canRedact"
       :is-posting="postingNote"
+      :mention-blocked="mentionBlocked"
+      @mention-blocked="displayMentionBlockedMessage"
       @open-treeview="openTreeView"
       @post-note="postNote"
       @auto-save="autoSave"
@@ -117,6 +119,8 @@ export default {
       noteNavigationDisplayed: false,
       spaceGroupId: null,
       targetSpaceId: null,
+      noteBookType: null,
+      mentionBlockedMessageDisplayed: false,
       oembedMinWidth: 300,
       selectedLanguage: null,
       translations: null,
@@ -143,6 +147,10 @@ export default {
     };
   },
   computed: {
+    mentionBlocked() {
+      // A personal note can be read by its owner only: mentioning someone in it is not allowed
+      return this.noteBookType?.toLowerCase?.() === 'user';
+    },
     saveOrUpdateDisabled() {
       return this.notValidTitle || this.postingNote || (this.noteNotModified
                                 && !this.propertiesModified && !this.draftNote && !this.note.draftPage) || this.savingDraft;
@@ -186,6 +194,12 @@ export default {
     }
   },
   watch: {
+    'note.wikiType'(wikiType) {
+      // Kept apart from the note: a dropped draft resets the note without its notebook type
+      if (wikiType) {
+        this.noteBookType = wikiType;
+      }
+    },
     'note.title'() {
       if (this.note?.title !== this.actualNote.title ) {
         this.autoSave();
@@ -247,6 +261,14 @@ export default {
       this.spaceGroupId  = urlParams.get('spaceGroupId');
       this.spaceDisplayName  = urlParams.get('spaceName');
       this.note.parentPageId = this.parentPageId;
+    }
+    if (!this.noteId && this.parentPageId) {
+      // A new note goes into its parent's notebook: the parent tells whether it is a personal note
+      this.$notesService.getNoteById(this.parentPageId)
+        .then(parentNote => this.noteBookType = this.noteBookType || parentNote?.wikiType)
+        // A failed read leaves the type unknown until a draft is saved; a parent the user
+        // cannot read refuses that draft too, so the type then stays unknown
+        .catch(() => console.debug('Error while reading the parent note of a new note'));
     }
     this.retrieveSpaceInformation(this.spaceGroupId);
     if (urlParams.has('owner')) {
@@ -753,6 +775,15 @@ export default {
         alertLinkCallback: message?.linkCallback,
         alertLink: message.alertLink
       }}));
+    },
+    displayMentionBlockedMessage() {
+      if (!this.mentionBlockedMessageDisplayed) {
+        this.mentionBlockedMessageDisplayed = true;
+        this.displayMessage({
+          type: 'info',
+          message: this.$t('notes.message.mentionInPersonalNoteNotAllowed'),
+        });
+      }
     },
     closeAlertMessage() {
       document.dispatchEvent(new CustomEvent('close-alert-message'));
