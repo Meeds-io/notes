@@ -28,6 +28,9 @@ import java.io.InputStream;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.regex.Matcher;
@@ -135,6 +138,11 @@ public class NoteServiceImpl implements NoteService {
 
   private static final String                             CONTENT_LINK_TAG_REPLACEMENT           = "--content--link-to-insert";
 
+  // The object type under which the Content addon registers, on the ACL
+  // service, the read and edit rights of an article, identified by the id of
+  // its page
+  private static final String                             ARTICLE_ACL_OBJECT_TYPE                = "news";
+
   // Matches the note id carried by a "content-link" anchor data-object attribute: data-object="notes:12345"
   private static final Pattern                            DATA_OBJECT_NOTE_ID_PATTERN            =
                                                                                 Pattern.compile("(data-object=\"notes:)(\\d+)");
@@ -145,6 +153,9 @@ public class NoteServiceImpl implements NoteService {
 
   private static final Pattern                            IMAGES_IMPORT_PATTERN                  =
                                                                                 Pattern.compile("src=\"//-(.*?)-//\"");
+
+  // The files the notes import running on the current thread extracted: the only ones a note content may import as images
+  private static final ThreadLocal<Set<Path>>             IMPORTED_FILES                         = new ThreadLocal<>();
 
   private static final Log                                log                                    =
                                                               ExoLogger.getLogger(NoteServiceImpl.class);
@@ -1442,6 +1453,15 @@ public class NoteServiceImpl implements NoteService {
    */
   @Override
   public void importNotes(List<String> files, Page parent, String conflict, Identity userIdentity) throws Exception {
+    IMPORTED_FILES.set(getRealPaths(files));
+    try {
+      importExtractedNotes(files, parent, conflict, userIdentity);
+    } finally {
+      IMPORTED_FILES.remove();
+    }
+  }
+
+  private void importExtractedNotes(List<String> files, Page parent, String conflict, Identity userIdentity) throws Exception {
 
     Map<String, String> featuredImages = new HashMap<>();
     String notesFilePath = "";
@@ -1793,11 +1813,14 @@ public class NoteServiceImpl implements NoteService {
     String metadataType = isDraft ? NOTE_METADATA_DRAFT_PAGE_OBJECT_TYPE : NOTE_METADATA_PAGE_OBJECT_TYPE;
     Page note;
     if (isDraft) {
-      note = getDraftNoteById(String.valueOf(noteId), identity.getRemoteId());
+      note = identity == null ? null : getViewableDraftNote(noteId, identity.getRemoteId());
     } else {
       note = getNoteByIdAndLang(noteId, lang);
+      if (note != null && !note.isDeleted() && !canViewNoteCover(note, identity, versionNumber)) {
+        note = null;
+      }
     }
-    // A deleted note is answered like a missing one
+    // A deleted note, or one the user may not see, is answered like a missing one
     if (note == null || note.isDeleted()) {
       throw new ObjectNotFoundException("Note with id: " + noteId + " and lang: " + lang + " not found");
     }
@@ -3042,6 +3065,53 @@ public class NoteServiceImpl implements NoteService {
     return identity == null ? null : userAcl.getUserIdentity(identity.getRemoteId());
   }
 
+  /**
+   * @param noteId id of a draft
+   * @param username the user reading the draft
+   * @return the draft, or null when the user cannot view it: a draft is
+   *         answered like a missing one to whoever may not read it
+   */
+  private DraftPage getViewableDraftNote(Long noteId, String username) throws WikiException {
+    try {
+      return getDraftNoteById(String.valueOf(noteId), username);
+    } catch (IllegalAccessException e) {
+      return null;
+    }
+  }
+
+  /**
+   * Checks whether a user may be served the cover of a published, not deleted
+   * note: a user who can view the note, or, for the cover the article
+   * publishes (never an older version's), a user who can read or edit the
+   * article, as the Content addon decides it: an article's readers, and the
+   * publishers who edit it, are not all members of its space, and an
+   * anonymous visitor reads an article published to all. These article rights
+   * are asked only of a user who cannot view the note, and a platform without
+   * the Content addon grants them to nobody. The edit right is asked of a
+   * signed-in user only: the Content addon resolves the security identity of
+   * the user it is asked about, which an anonymous visitor has none of.
+   *
+   * @param note published note
+   * @param identity the user, null when anonymous
+   * @param versionNumber the version whose cover is asked, null for the
+   *          published one
+   * @return true when the cover may be served to the user
+   */
+  private boolean canViewNoteCover(Page note,
+                                   org.exoplatform.social.core.identity.model.Identity identity,
+                                   Long versionNumber) {
+    String username = identity == null ? null : identity.getRemoteId();
+    if (canViewNote(note, username)) {
+      return true;
+    } else if (versionNumber != null || !userAcl.hasAclPlugin(ARTICLE_ACL_OBJECT_TYPE)) {
+      return false;
+    } else {
+      Identity aclIdentity = userAcl.getUserIdentity(username);
+      return userAcl.hasAccessPermission(ARTICLE_ACL_OBJECT_TYPE, note.getId(), aclIdentity)
+             || aclIdentity != null && userAcl.hasEditPermission(ARTICLE_ACL_OBJECT_TYPE, note.getId(), aclIdentity);
+    }
+  }
+
   private boolean isDraftAuthor(DraftPage draftPage, String username) {
     return draftPage != null && StringUtils.isNotBlank(username) && StringUtils.equals(draftPage.getAuthor(), username);
   }
@@ -3106,9 +3176,13 @@ public class NoteServiceImpl implements NoteService {
   private String processImportedNoteImages(Page note, long userIdentityId) {
     String processedContent = note.getContent();
     Matcher matcher = IMAGES_IMPORT_PATTERN.matcher(processedContent);
+    Set<String> processedFileNames = new HashSet<>();
     while (matcher.find()) {
-      String fileName = processedContent.split("src=\"//-")[1].split("-//")[0];
-      File file = new File(System.getProperty(TEMP_DIRECTORY_PATH) + File.separator + fileName);
+      String fileName = matcher.group(1);
+      File file = processedFileNames.add(fileName) ? getImportedImageFile(fileName) : null;
+      if (file == null) {
+        continue;
+      }
       try (InputStream inputStream = new FileInputStream(file)) {
         String mimeType = Files.probeContentType(file.toPath());
         FileItem fileItem = new FileItem(0L,
@@ -3143,6 +3217,24 @@ public class NoteServiceImpl implements NoteService {
       }
     }
     return processedContent;
+  }
+
+  private File getImportedImageFile(String fileName) {
+    return Utils.getRegisteredTempFile(fileName, IMPORTED_FILES.get());
+  }
+
+  private Set<Path> getRealPaths(List<String> files) {
+    Set<Path> realPaths = new HashSet<>();
+    if (files != null) {
+      for (String file : files) {
+        try {
+          realPaths.add(Paths.get(file).toRealPath());
+        } catch (IOException | InvalidPathException e) {
+          log.debug("An imported file can't be resolved, no note image can import it");
+        }
+      }
+    }
+    return realPaths;
   }
 
   private void broadcastPageVersionCreationEvent(String pageVersionId, String draftPageId, String previousPageVersionId) {
