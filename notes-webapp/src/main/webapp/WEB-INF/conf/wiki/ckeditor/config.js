@@ -123,4 +123,30 @@ CKEDITOR.editorConfig = function (config) {
   config.format_tags = 'p;h1;h2;h3';
 
   Object.keys(configOptions).forEach(k => config[k] = configOptions[k]);
+
+  // Whether the note is a personal one is known only once the note, or its
+  // parent, is loaded, after this configuration is read: the people list asks
+  // the editor each time it would open. Providers are registered by name for
+  // the whole page, so this one gets its own name and leaves 'exo:people' as is
+  const peopleProvider = config.suggester?.providers?.['exo:people'];
+  if (peopleProvider) {
+    config.suggester = Object.assign({}, config.suggester, {
+      sourceProviders: ['notes:people'],
+      providers: {
+        'notes:people': function(query, callback) {
+          if (config.isMentionBlocked?.()) {
+            if (query?.length) {
+              config.onMentionBlocked?.();
+            }
+            callback.call(this, []);
+            // At.js opens its box to show 'Search in progress', then 'Not found'
+            // on an empty answer: close it, so the list does not open at all
+            this.$input?.atwho('hide');
+          } else {
+            peopleProvider.call(this, query, callback);
+          }
+        },
+      },
+    });
+  }
 };

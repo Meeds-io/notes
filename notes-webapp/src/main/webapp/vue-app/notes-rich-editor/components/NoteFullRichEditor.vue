@@ -178,6 +178,10 @@ export default {
       type: Boolean,
       default: false
     },
+    mentionBlocked: {
+      type: Boolean,
+      default: false
+    },
     publishButtonText: {
       type: String,
       default: null
@@ -487,6 +491,9 @@ export default {
         spacePrettyName: self.suggesterSpacePrettyName,
         spaceId: self.suggesterSpaceId,
         spaceGroupId: self.spaceGroupId,
+        // Read by the people list of the notes editor configuration each time it would open
+        isMentionBlocked: () => self.mentionBlocked,
+        onMentionBlocked: () => self.$emit('mention-blocked'),
         imagesDownloadFolder: self.imagesDownloadFolder,
         toolbarLocation: 'top',
         extraAllowedContent: 'table[summary];img[style,class,src,referrerpolicy,alt,width,height];span(*)[*]{*}; span[data-atwho-at-query,data-atwho-at-value,contenteditable]; a[*];i[*];',
