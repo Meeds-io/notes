@@ -950,15 +950,23 @@ public interface NoteService {
   Long saveNoteFeaturedImage(Page note, NoteFeaturedImage featuredImage) throws Exception;
 
   /**
-   * Get Note featured Image by its given id
+   * Get Note featured Image by its given id, for a user. A missing or deleted
+   * note, and a note the user cannot view, are answered the same way. The
+   * cover of a published note is also served to a user who can read or edit
+   * the article the note is, as the Content addon decides it when it is
+   * installed (an anonymous user reads, never edits, an article published to
+   * all), but never the cover of one of its older versions. The cover of a
+   * draft is served to whoever can view the draft.
    *
    * @param noteId Note id
    * @param lang note version language
    * @param isDraft is target not a draft
    * @param thumbnailSize featured image thumbnail size
-   * @param userIdentityId user identity id
+   * @param userIdentityId user identity id, 0 when anonymous
    * @param versionNumber note version number
-   * @return {@link NoteFeaturedImage}
+   * @return {@link NoteFeaturedImage}, or null when the note has no cover
+   * @throws ObjectNotFoundException when the note does not exist, is deleted,
+   *           or the user cannot view it
    */
   NoteFeaturedImage getNoteFeaturedImageInfo(Long noteId, String lang, boolean isDraft, String thumbnailSize, long userIdentityId, Long versionNumber) throws Exception;
 

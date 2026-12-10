@@ -107,6 +107,7 @@ import org.exoplatform.wiki.storage.NoteDataStorage;
 import io.meeds.notes.model.NoteFeaturedImage;
 import io.meeds.notes.model.NotePageProperties;
 import io.meeds.notes.service.NotePageViewService;
+import io.meeds.portal.plugin.AclPlugin;
 import io.meeds.social.cms.service.CMSService;
 import io.meeds.social.cms.service.CMSServiceImpl;
 
@@ -3649,15 +3650,12 @@ public class TestNoteService extends BaseTest {
     Long noteId = Long.valueOf(note.getId());
     String sourceParentId = noteService.getNoteById(note.getId()).getParentPageId();
 
-    // The owner gets the illustration, and so does a user who is not a viewer of the notebook: an
-    // article's readers get its image through the same endpoint
+    // The owner gets the illustration, and a user who is not a viewer of the notebook does not
     this.bindMockedUploadService();
     noteService.saveNoteMetadata(createNotePageProperties(noteId, "alt text", "summary"), null, rootIdentityId);
-    NoteFeaturedImage ownerImage = noteService.getNoteFeaturedImageInfo(noteId, null, false, null, rootIdentityId, null);
-    assertNotNull(ownerImage);
-    NoteFeaturedImage readerImage = noteService.getNoteFeaturedImageInfo(noteId, null, false, null, maryIdentityId, null);
-    assertNotNull(readerImage);
-    assertEquals(ownerImage.getId(), readerImage.getId());
+    assertNotNull(noteService.getNoteFeaturedImageInfo(noteId, null, false, null, rootIdentityId, null));
+    assertThrows(ObjectNotFoundException.class,
+                 () -> noteService.getNoteFeaturedImageInfo(noteId, null, false, null, maryIdentityId, null));
 
     // A reorder that moves the note under a deleted note is refused, and the note stays where it was
     assertTrue(noteService.deleteNote(PortalConfig.USER_TYPE, "root", parent.getName()));
@@ -3685,6 +3683,236 @@ public class TestNoteService extends BaseTest {
     deletedNote.setTargetParentId(sourceParentId);
     Exception notFound = assertThrows(Exception.class, () -> noteService.updateNotesPosition(deletedNote, ROOT_IDENTITY));
     assertEquals("Note to update not found", notFound.getMessage());
+  }
+
+  /**
+   * The cover of a published note is served to a user who can view the note, and
+   * only to such a user, but for the cover an article publishes: the Content
+   * addon's article rights admit a user who reads the article without being a
+   * member of its space, and one who edits it (a content publisher), and an
+   * anonymous visitor gets the cover of an article Content shows them (published
+   * to all), and nothing else. Anyone else is answered as for a missing note, the
+   * article rights are not asked for a deleted note, and the edit right is asked
+   * of a signed-in user only: Content resolves the security identity of the user
+   * it is asked about, which an anonymous visitor has none of, and fails.
+   * Mutants: the view check removed; the article rights asked with no check of
+   * their plugin; extended to a version's cover; the edit right dropped; an
+   * anonymous visitor never asked; the edit right asked for an anonymous
+   * visitor; a deleted note asked.
+   *
+   * @throws Exception never
+   */
+  public void testANoteCoverIsServedOnlyToItsViewersAndToTheReadersOfItsArticle() throws Exception {
+    startSessionAs("root");
+    long rootIdentityId = getIdentityId("root");
+    long maryIdentityId = getIdentityId("mary");
+    this.bindMockedUploadService();
+
+    // A cover in the personal notebook of root, and one in a space mary is not a member of
+    Page rootNote = createUserNote("root", ROOT_IDENTITY, "coverOfARootNote");
+    Long rootNoteId = Long.valueOf(rootNote.getId());
+    Long rootCoverId = noteService.saveNoteMetadata(createNotePageProperties(rootNoteId, "alt text", "summary"),
+                                                    null,
+                                                    rootIdentityId)
+                                  .getFeaturedImage()
+                                  .getId();
+    Space space = new Space();
+    space.setDisplayName("coverReaders");
+    space.setRegistration(Space.CLOSED);
+    space.setVisibility(Space.PRIVATE);
+    space = spaceService.createSpace(space, "root");
+    Wiki spaceWiki = getOrCreateWiki(wikiService, PortalConfig.GROUP_TYPE, space.getGroupId());
+    Page spaceNote = noteService.createNote(spaceWiki, "Home", new Page("coverOfASpaceNote", "coverOfASpaceNote"), ROOT_IDENTITY);
+    Long spaceNoteId = Long.valueOf(spaceNote.getId());
+    Long spaceCoverId = noteService.saveNoteMetadata(createNotePageProperties(spaceNoteId, "alt text", "summary"),
+                                                     null,
+                                                     rootIdentityId)
+                                   .getFeaturedImage()
+                                   .getId();
+
+    // Without the Content addon: a viewer gets the cover, a user with no right and an anonymous
+    // user do not, as for a note that does not exist
+    unregisterArticleAclPlugin();
+    assertEquals(rootCoverId, noteService.getNoteFeaturedImageInfo(rootNoteId, null, false, null, rootIdentityId, null).getId());
+    assertEquals(spaceCoverId, noteService.getNoteFeaturedImageInfo(spaceNoteId, null, false, null, rootIdentityId, null).getId());
+    assertThrows(ObjectNotFoundException.class,
+                 () -> noteService.getNoteFeaturedImageInfo(rootNoteId, null, false, null, maryIdentityId, null));
+    assertThrows(ObjectNotFoundException.class,
+                 () -> noteService.getNoteFeaturedImageInfo(spaceNoteId, null, false, null, maryIdentityId, null));
+    assertThrows(ObjectNotFoundException.class,
+                 () -> noteService.getNoteFeaturedImageInfo(spaceNoteId, null, false, null, 0L, null));
+    assertThrows(ObjectNotFoundException.class,
+                 () -> noteService.getNoteFeaturedImageInfo(Long.MAX_VALUE, null, false, null, maryIdentityId, null));
+
+    // A member of the space views its notes, so gets their cover
+    spaceService.addMember(space, "mary");
+    assertEquals(spaceCoverId, noteService.getNoteFeaturedImageInfo(spaceNoteId, null, false, null, maryIdentityId, null).getId());
+    assertThrows(ObjectNotFoundException.class,
+                 () -> noteService.getNoteFeaturedImageInfo(rootNoteId, null, false, null, maryIdentityId, null));
+
+    // An article's readers: Content's right is asked by the page's id, for a view
+    Set<String> articlesPublishedToAll = new HashSet<>();
+    Set<String> articleReaders = new HashSet<>();
+    Set<String> articleEditors = new HashSet<>();
+    List<String> askedPermissions = new ArrayList<>();
+    registerArticleAclPlugin(articlesPublishedToAll, articleReaders, articleEditors, askedPermissions);
+    try {
+      assertThrows(ObjectNotFoundException.class,
+                   () -> noteService.getNoteFeaturedImageInfo(rootNoteId, null, false, null, maryIdentityId, null));
+      assertThrows(ObjectNotFoundException.class,
+                   () -> noteService.getNoteFeaturedImageInfo(rootNoteId, null, false, null, 0L, null));
+      articleReaders.add("mary:" + rootNoteId);
+      assertEquals(rootCoverId, noteService.getNoteFeaturedImageInfo(rootNoteId, null, false, null, maryIdentityId, null).getId());
+      assertTrue(askedPermissions.contains(AclPlugin.VIEW_PERMISSION_TYPE + ":mary:" + rootNoteId));
+
+      // A reader of one article gets no other note's cover, nor the cover of an older version
+      Page otherNote = createUserNote("root", ROOT_IDENTITY, "coverOfAnotherRootNote");
+      Long otherNoteId = Long.valueOf(otherNote.getId());
+      noteService.saveNoteMetadata(createNotePageProperties(otherNoteId, "alt text", "summary"), null, rootIdentityId);
+      assertThrows(ObjectNotFoundException.class,
+                   () -> noteService.getNoteFeaturedImageInfo(otherNoteId, null, false, null, maryIdentityId, null));
+      assertThrows(ObjectNotFoundException.class,
+                   () -> noteService.getNoteFeaturedImageInfo(rootNoteId, null, false, null, maryIdentityId, 1L));
+
+      // An article published to all is shown to any user, and to an anonymous visitor: the right is
+      // asked of Content with no identity. A plain note, a space's note and a version stay refused
+      articleReaders.clear();
+      articlesPublishedToAll.add(String.valueOf(rootNoteId));
+      assertEquals(rootCoverId, noteService.getNoteFeaturedImageInfo(rootNoteId, null, false, null, maryIdentityId, null).getId());
+      assertEquals(rootCoverId, noteService.getNoteFeaturedImageInfo(rootNoteId, null, false, null, 0L, null).getId());
+      assertTrue(askedPermissions.contains(AclPlugin.VIEW_PERMISSION_TYPE + ":null:" + rootNoteId));
+      assertThrows(ObjectNotFoundException.class,
+                   () -> noteService.getNoteFeaturedImageInfo(rootNoteId, null, false, null, 0L, 1L));
+      assertThrows(ObjectNotFoundException.class,
+                   () -> noteService.getNoteFeaturedImageInfo(otherNoteId, null, false, null, 0L, null));
+      assertThrows(ObjectNotFoundException.class,
+                   () -> noteService.getNoteFeaturedImageInfo(otherNoteId, null, false, null, maryIdentityId, null));
+      assertThrows(ObjectNotFoundException.class,
+                   () -> noteService.getNoteFeaturedImageInfo(spaceNoteId, null, false, null, 0L, null));
+
+      // A user who edits an article, a content publisher who is not a member of its space, gets its cover
+      // as the editor shows it; the edit right is not an anonymous visitor's (it is not even asked of
+      // Content for a visitor), nor another article's, nor an older version's
+      Page editedNote = createUserNote("root", ROOT_IDENTITY, "coverOfAnEditedArticle");
+      Long editedNoteId = Long.valueOf(editedNote.getId());
+      Long editedCoverId = noteService.saveNoteMetadata(createNotePageProperties(editedNoteId, "alt text", "summary"),
+                                                        null,
+                                                        rootIdentityId)
+                                      .getFeaturedImage()
+                                      .getId();
+      assertThrows(ObjectNotFoundException.class,
+                   () -> noteService.getNoteFeaturedImageInfo(editedNoteId, null, false, null, maryIdentityId, null));
+      articleEditors.add("mary:" + editedNoteId);
+      assertEquals(editedCoverId,
+                   noteService.getNoteFeaturedImageInfo(editedNoteId, null, false, null, maryIdentityId, null).getId());
+      assertTrue(askedPermissions.contains(AclPlugin.EDIT_PERMISSION_TYPE + ":mary:" + editedNoteId));
+      assertThrows(ObjectNotFoundException.class,
+                   () -> noteService.getNoteFeaturedImageInfo(editedNoteId, null, false, null, 0L, null));
+      assertThrows(ObjectNotFoundException.class,
+                   () -> noteService.getNoteFeaturedImageInfo(editedNoteId, null, false, null, maryIdentityId, 1L));
+      assertThrows(ObjectNotFoundException.class,
+                   () -> noteService.getNoteFeaturedImageInfo(otherNoteId, null, false, null, maryIdentityId, null));
+
+      // A deleted article answers as a missing note, for its readers and editors too, and Content is
+      // not asked about it
+      articleEditors.add("mary:" + rootNoteId);
+      assertTrue(noteService.deleteNote(PortalConfig.USER_TYPE, "root", rootNote.getName()));
+      int askedBeforeDeletedNote = askedPermissions.size();
+      assertThrows(ObjectNotFoundException.class,
+                   () -> noteService.getNoteFeaturedImageInfo(rootNoteId, null, false, null, maryIdentityId, null));
+      assertThrows(ObjectNotFoundException.class,
+                   () -> noteService.getNoteFeaturedImageInfo(rootNoteId, null, false, null, 0L, null));
+      assertEquals(askedBeforeDeletedNote, askedPermissions.size());
+
+      // Whatever the anonymous visitor asked above, Content was never asked for its edit right
+      assertTrue(askedPermissions.stream().anyMatch(asked -> asked.startsWith(AclPlugin.VIEW_PERMISSION_TYPE + ":null:")));
+      assertTrue(askedPermissions.stream().noneMatch(asked -> asked.startsWith(AclPlugin.EDIT_PERMISSION_TYPE + ":null:")));
+    } finally {
+      unregisterArticleAclPlugin();
+    }
+  }
+
+  /**
+   * The cover of a draft is served to who can view the draft, and a user who
+   * cannot, or an anonymous one, is answered as for a missing draft, not by a
+   * refusal that tells the draft exists. Mutant: the refusal let through.
+   *
+   * @throws Exception never
+   */
+  public void testADraftCoverIsAnsweredAsMissingToWhoCannotViewTheDraft() throws Exception {
+    startSessionAs("root");
+    long rootIdentityId = getIdentityId("root");
+    long maryIdentityId = getIdentityId("mary");
+    this.bindMockedUploadService();
+    Space space = new Space();
+    space.setDisplayName("draftCoverReaders");
+    space.setRegistration(Space.CLOSED);
+    space.setVisibility(Space.PRIVATE);
+    space = spaceService.createSpace(space, "root");
+    NotePageProperties properties = createNotePageProperties(0L, "alt text", "summary");
+    properties.setDraft(true);
+    DraftPage draft = new DraftPage();
+    draft.setTitle("draftWithACover");
+    draft.setContent("draftWithACover");
+    draft.setWikiOwner(space.getGroupId());
+    draft.setProperties(properties);
+    draft = noteService.createDraftForNewPage(draft, new Date().getTime(), rootIdentityId);
+    Long draftId = Long.valueOf(draft.getId());
+
+    assertNotNull(noteService.getNoteFeaturedImageInfo(draftId, null, true, null, rootIdentityId, null));
+    assertThrows(ObjectNotFoundException.class,
+                 () -> noteService.getNoteFeaturedImageInfo(draftId, null, true, null, maryIdentityId, null));
+    assertThrows(ObjectNotFoundException.class,
+                 () -> noteService.getNoteFeaturedImageInfo(draftId, null, true, null, 0L, null));
+    assertThrows(ObjectNotFoundException.class,
+                 () -> noteService.getNoteFeaturedImageInfo(Long.MAX_VALUE, null, true, null, maryIdentityId, null));
+  }
+
+  /**
+   * Registers, as the Content addon's plugin does on the ACL service, the
+   * rights on an article of the "news" object type, decided by the identifier
+   * of the article's page. As Content does, the view right is decided for an
+   * anonymous visitor too (a null identity): an article published to all is
+   * read by anyone. The edit right is not: Content resolves the security
+   * identity of the user it is asked about, and fails on a null one. Each right
+   * asked is recorded as permission:user:page, with the user "null" for an
+   * anonymous visitor.
+   */
+  private void registerArticleAclPlugin(Set<String> publishedToAll,
+                                        Set<String> readers,
+                                        Set<String> editors,
+                                        List<String> asked) {
+    getContainer().getComponentInstanceOfType(UserACL.class).addAclPlugin(new AclPlugin() {
+      @Override
+      public String getObjectType() {
+        return "news";
+      }
+
+      @Override
+      public boolean hasPermission(String objectId, String permissionType, Identity identity) {
+        String user = identity == null ? null : identity.getUserId();
+        asked.add(permissionType + ":" + user + ":" + objectId);
+        if (AclPlugin.VIEW_PERMISSION_TYPE.equals(permissionType)) {
+          return publishedToAll.contains(objectId) || (user != null && readers.contains(user + ":" + objectId));
+        } else if (AclPlugin.EDIT_PERMISSION_TYPE.equals(permissionType)) {
+          if (user == null) {
+            throw new IllegalStateException("Error occurred while retrieving security identity of user null");
+          }
+          return editors.contains(user + ":" + objectId);
+        } else {
+          return false;
+        }
+      }
+    });
+  }
+
+  // The ACL service holds no way to remove a plugin, which then stays registered for the next
+  // tests, where a platform without the Content addon is the case this test case starts from
+  private void unregisterArticleAclPlugin() throws Exception {
+    UserACL userAcl = getContainer().getComponentInstanceOfType(UserACL.class);
+    Field field = UserACL.class.getDeclaredField("aclPlugins");
+    field.setAccessible(true);
+    ((Map<?, ?>) field.get(userAcl)).remove("news");
   }
 
   public void testADeletedNoteIsNeitherExportedNorEdited() throws Exception {
