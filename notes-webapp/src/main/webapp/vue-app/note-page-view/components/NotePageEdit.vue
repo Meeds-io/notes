@@ -269,7 +269,7 @@ export default {
       if (element) {
         if (fixed) {
           element.style.top = `${this.topbarHeight}px`;
-          element.classList.add('white');
+          element.classList.add('application-background');
           element.classList.add('no-border-radius');
           element.style.position = 'fixed';
           if (right) {
@@ -290,7 +290,7 @@ export default {
           element.style.left = '';
           element.classList.remove('elevation-1');
           element.classList.remove('no-border-radius');
-          element.classList.remove('white');
+          element.classList.remove('application-background');
           element.style.transform = 'initial';
           element.style.top = 'initial';
           element.style.width = 'initial';
