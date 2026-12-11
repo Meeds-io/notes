@@ -168,7 +168,7 @@ public class NoteMcpTool implements McpToolPlugin {
 
   private static final Pattern    DATE_ONLY            = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
 
-  private static final Pattern    WITH_OFFSET          = Pattern.compile(".*T.*(Z|[+-]\\d{2}(:?\\d{2})?)");
+  private static final Pattern    WITH_OFFSET          = Pattern.compile(".*T.*(Z|[+-]\\d{2}:\\d{2})");
 
   private WikiService             wikiService;
 
@@ -275,9 +275,10 @@ public class NoteMcpTool implements McpToolPlugin {
    * from the search index. Without {@code since}, the whole tree: the home
    * note and every nested note, each with its created and updated dates. With
    * {@code since}, a flat list of the notes created or updated on or after it,
-   * the most recently updated first, at most {@code limit}, read with one
-   * query: a space can hold thousands of notes, which the whole tree would
-   * return at once. Drafts and deleted notes are never listed. The current
+   * the most recently updated first, at most {@code limit}, read in batches
+   * of at least 50 with each candidate's parents walked to keep only the home
+   * note's tree: a space can hold thousands of notes, which the whole tree
+   * would return at once. Drafts and deleted notes are never listed. The current
    * user must be able to view the space.
    *
    * @param spaceId the id of the space whose notes to read

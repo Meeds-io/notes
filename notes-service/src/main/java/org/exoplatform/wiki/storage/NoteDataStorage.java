@@ -32,6 +32,7 @@ import java.util.Calendar;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -606,7 +607,10 @@ public class NoteDataStorage {
    * the chain of its parents reaches the home page, so the list holds exactly
    * {@code limit} pages when that many match, whatever the others hold. Each
    * page's verdict is kept for the call, so a shared ancestor is read once;
-   * a chain longer than {@value #MAX_NOTE_TREE_DEPTH} is not followed.
+   * a chain longer than {@value #MAX_NOTE_TREE_DEPTH} is not followed. A page
+   * is listed once: the batches are read one after the other, so under
+   * concurrent edits the list is best-effort, a page edited meanwhile may be
+   * missed but never repeated.
    *
    * @param wikiType the notebook type
    * @param wikiOwner the notebook owner
@@ -625,13 +629,15 @@ public class NoteDataStorage {
     int batchSize = Math.max(limit, RECENT_BATCH_SIZE);
     Map<Long, Boolean> inTree = new HashMap<>();
     List<Page> pages = new ArrayList<>();
+    Set<Long> accepted = new HashSet<>();
     int offset = 0;
     List<PageEntity> batch;
     do {
       batch = pageDAO.getRecentPagesOfWiki(wikiType, wikiOwner, since, offset, batchSize);
       offset += batch.size();
       for (PageEntity candidate : batch) {
-        if (pages.size() < limit && isInTree(candidate, homePageId, inTree)) {
+        if (pages.size() < limit && !accepted.contains(candidate.getId()) && isInTree(candidate, homePageId, inTree)) {
+          accepted.add(candidate.getId());
           pages.add(convertPageEntityToPage(candidate));
         }
       }
