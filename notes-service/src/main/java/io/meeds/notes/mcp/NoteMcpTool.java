@@ -1357,6 +1357,8 @@ public class NoteMcpTool implements McpToolPlugin {
     NoteRootTreeModel rootTreeModel = new NoteRootTreeModel(Long.parseLong(rootNote.getId()),
                                                             rootNote.getTitle(),
                                                             links.getUrl(rootNote),
+                                                            formatDate(rootNote.getCreatedDate()),
+                                                            formatDate(rootNote.getUpdatedDate()),
                                                             null,
                                                             spaceId);
     addChildren(rootNote, rootTreeModel, links);
@@ -1368,6 +1370,8 @@ public class NoteMcpTool implements McpToolPlugin {
     NoteTreeModel noteTreeModel = new NoteTreeModel(Long.parseLong(note.getId()),
                                                     note.getTitle(),
                                                     links.getUrl(note),
+                                                    formatDate(note.getCreatedDate()),
+                                                    formatDate(note.getUpdatedDate()),
                                                     null);
     addChildren(note, noteTreeModel, links);
     return noteTreeModel;

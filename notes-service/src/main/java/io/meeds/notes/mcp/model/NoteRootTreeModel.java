@@ -42,9 +42,11 @@ public class NoteRootTreeModel extends NoteTreeModel {
   public NoteRootTreeModel(long noteId,
                            String title,
                            String url,
+                           String createdDate,
+                           String updatedDate,
                            List<NoteTreeModel> childNotes,
                            Long spaceId) {
-    super(noteId, title, url, childNotes);
+    super(noteId, title, url, createdDate, updatedDate, childNotes);
     this.spaceId = spaceId;
   }
 
