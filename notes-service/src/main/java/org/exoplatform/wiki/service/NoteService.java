@@ -633,8 +633,9 @@ public interface NoteService {
   /**
    * Reads, from the database, the notes of a notebook's tree that are not deleted
    * and were created or updated on or after a date, the most recently updated
-   * first, with one query. Drafts are not notes of the notebook and are not
-   * listed.
+   * first. They are read in batches of at least 50, each candidate's parents
+   * walked to keep only the home note's tree. Drafts are not notes of the
+   * notebook and are not listed.
    * <p>
    * No permission is checked: like {@link #getNotesOfWiki(String, String)},
    * it is a storage read for trusted callers, who check what they serve.
