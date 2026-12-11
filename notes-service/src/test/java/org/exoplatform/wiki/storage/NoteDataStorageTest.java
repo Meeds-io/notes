@@ -124,6 +124,48 @@ public class NoteDataStorageTest extends BaseWikiJPAIntegrationTest {
                         .toList());
   }
 
+  /**
+   * The batches of the recent notes query are followed to the end: more than
+   * one batch of pages outside the tree, all newer than the two notes of the
+   * tree, still leaves exactly those two notes, each once, with a limit of 2;
+   * and the home note itself, updated after the date, is listed. Mutants: the
+   * offset not advanced between batches or the loop continued on a short batch
+   * (both loop forever, the timeout fails the test), the walk started at the
+   * parent so that the home note is not in its own tree, a page returned
+   * twice.
+   *
+   * @throws Exception when the notebook can't be created
+   */
+  @Test(timeout = 120_000L)
+  public void testGetRecentPagesOfWikiFollowsTheBatchesAndListsTheHome() throws Exception {
+    Wiki wiki = new Wiki();
+    wiki.setType("group");
+    wiki.setOwner("/spaces/recentbatches");
+    wiki = storage.createWiki(wiki);
+    long homeId = Long.parseLong(wiki.getWikiHome().getId());
+    org.exoplatform.wiki.jpa.entity.WikiEntity wikiEntity = wikiDAO.find(Long.parseLong(wiki.getId()));
+    PageEntity home = pageDAO.find(homeId);
+    long since = System.currentTimeMillis() + 86_400_000L;
+    PageEntity noteA = pageDAO.create(recentPage(wikiEntity, home, "noteA", since + 2_000L));
+    PageEntity noteB = pageDAO.create(recentPage(wikiEntity, home, "noteB", since + 1_000L));
+    PageEntity articles = pageDAO.create(recentPage(wikiEntity, null, "Articles", since + 5_000L));
+    for (int i = 0; i < 120; i++) {
+      pageDAO.create(recentPage(wikiEntity, i % 2 == 0 ? articles : null, "article" + i, since + 10_000L + i));
+    }
+
+    List<Page> recent = storage.getRecentPagesOfWiki("group", "/spaces/recentbatches", homeId, new Date(since), 2);
+
+    assertEquals(List.of(String.valueOf(noteA.getId()), String.valueOf(noteB.getId())),
+                 recent.stream().map(Page::getId).toList());
+
+    home.setUpdatedDate(new Date(since + 50_000L));
+    pageDAO.update(home);
+    List<Page> withHome = storage.getRecentPagesOfWiki("group", "/spaces/recentbatches", homeId, new Date(since), 3);
+
+    assertEquals(List.of(String.valueOf(homeId), String.valueOf(noteA.getId()), String.valueOf(noteB.getId())),
+                 withHome.stream().map(Page::getId).toList());
+  }
+
   private PageEntity recentPage(org.exoplatform.wiki.jpa.entity.WikiEntity wiki, PageEntity parent, String name, long updated) {
     PageEntity page = new PageEntity();
     page.setWiki(wiki);
