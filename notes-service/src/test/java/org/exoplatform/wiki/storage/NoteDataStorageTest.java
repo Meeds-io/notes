@@ -129,14 +129,14 @@ public class NoteDataStorageTest extends BaseWikiJPAIntegrationTest {
    * one batch of pages outside the tree, all newer than the two notes of the
    * tree, still leaves exactly those two notes, each once, with a limit of 2;
    * and the home note itself, updated after the date, is listed. Mutants: the
-   * offset not advanced between batches or the loop continued on a short batch
-   * (both loop forever, the timeout fails the test), the walk started at the
-   * parent so that the home note is not in its own tree, a page returned
-   * twice.
+   * walk started at the parent so that the home note is not in its own tree,
+   * a page returned twice. The loop's own mutants (offset not advanced, short
+   * batch not ending it) are killed by {@code NoteDataStorageRecentBatchesTest},
+   * since this class runs under the JUnit 3 runner.
    *
    * @throws Exception when the notebook can't be created
    */
-  @Test(timeout = 120_000L)
+  @Test
   public void testGetRecentPagesOfWikiFollowsTheBatchesAndListsTheHome() throws Exception {
     Wiki wiki = new Wiki();
     wiki.setType("group");
