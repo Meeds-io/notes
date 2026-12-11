@@ -166,7 +166,7 @@ public class NoteToolDefinitionSpaceScopeTest {
     assertEquals(List.of("is_favorites"), declared.get("search_notes").getSpaceScope().getFalseOnlyArgs());
     assertEquals(List.of("query", "offset", "limit"), allowed(declared.get("search_notes")));
     assertEquals(List.of("title", "summary", "html_content"), allowed(declared.get("create_space_note")));
-    assertEquals(List.of(), allowed(declared.get("get_space_note_tree")));
+    assertEquals(List.of("since", "limit"), allowed(declared.get("get_space_note_tree")));
   }
 
   /**

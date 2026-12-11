@@ -1219,6 +1219,14 @@ public class NoteServiceImpl implements NoteService {
    * {@inheritDoc}
    */
   @Override
+  public List<Page> getRecentNotesOfWiki(String noteType, String noteOwner, Date since, int limit) {
+    return dataStorage.getRecentPagesOfWiki(noteType, noteOwner, since, limit);
+  }
+
+  /**
+   * {@inheritDoc}
+   */
+  @Override
   public boolean isExisting(String noteBookType, String noteBookOwner, String noteId) throws WikiException {
     return getNoteByRootPermission(noteBookType, noteBookOwner, noteId) != null;
   }

@@ -19,6 +19,7 @@
 package org.exoplatform.wiki.service;
 
 import java.io.IOException;
+import java.util.Date;
 import java.util.List;
 
 import io.meeds.notes.rest.model.NoteReorder;
@@ -628,6 +629,23 @@ public interface NoteService {
    * @return one entry per page that is not deleted
    */
   List<PageTreeEntry> getPageTreeOfWiki(String noteType, String noteOwner);
+
+  /**
+   * Reads, from the database, the notes of a notebook that are not deleted
+   * and were created or updated on or after a date, the most recently updated
+   * first, with one query. Drafts are not notes of the notebook and are not
+   * listed.
+   * <p>
+   * No permission is checked: like {@link #getNotesOfWiki(String, String)},
+   * it is a storage read for trusted callers, who check what they serve.
+   *
+   * @param noteType the notebook type: portal, group or user
+   * @param noteOwner the notebook owner
+   * @param since the earliest creation or update date, inclusive
+   * @param limit the most notes to return
+   * @return the notes, by updated date descending
+   */
+  List<Page> getRecentNotesOfWiki(String noteType, String noteOwner, Date since, int limit);
 
   /**
    * Check if the given note is existing

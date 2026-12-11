@@ -58,7 +58,7 @@ public class NoteToolDefinitionUpgradesTest {
    * that it is the way to list a period's notes.
    * Mutants: the {@code created_date} or {@code updated_date} mention, or the
    * sentence on the notes search may not find yet, or the one on the period,
-   * dropped from the description.
+   * or the one on {@code since}, dropped from the description.
    *
    * @throws Exception when the shipped definitions can't be read
    */
@@ -70,6 +70,26 @@ public class NoteToolDefinitionUpgradesTest {
     assertTrue(description, description.contains("including one published to the stream or saved a moment ago, "
         + "which search_notes may not find yet"));
     assertTrue(description, description.contains("use it to list a space's notes created or updated in a period"));
+    assertTrue(description, description.contains("pass since, the period's start, to list the notes created or updated "
+        + "since then, most recently updated first"));
+  }
+
+  /**
+   * The tree tool's input schema offers the optional {@code since} string and
+   * {@code limit} integer, and requires only {@code space_id}.
+   * Mutants: {@code since} or {@code limit} dropped or typed otherwise, made
+   * required, which would break the call that reads the whole tree.
+   *
+   * @throws Exception when the shipped definitions can't be read
+   */
+  @Test
+  public void treeToolOffersAnOptionalSinceAndLimit() throws Exception {
+    JsonNode schema = definition("get_space_note_tree").path("input_schema");
+
+    assertEquals("string", schema.path("properties").path("since").path("type").asString());
+    assertEquals("integer", schema.path("properties").path("limit").path("type").asString());
+    assertEquals(1, schema.path("required").size());
+    assertEquals("space_id", schema.path("required").get(0).asString());
   }
 
   /**
