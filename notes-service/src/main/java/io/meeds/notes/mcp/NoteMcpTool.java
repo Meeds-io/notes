@@ -24,6 +24,7 @@ import static io.meeds.mcp.server.util.McpToolUtils.markdownToHtml;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -118,6 +119,12 @@ public class NoteMcpTool implements McpToolPlugin {
   /** The most items a list tool returns in one call. */
   static final int                MAX_LIMIT            = 100;
 
+  /** The notes {@code get_space_note_tree} lists with {@code since} when the caller sets no limit. */
+  static final int                DEFAULT_SINCE_LIMIT  = 20;
+
+  /** The most notes {@code get_space_note_tree} lists with {@code since}. */
+  static final int                MAX_SINCE_LIMIT      = 50;
+
   /** The characters {@code get_note} returns in a part when the caller sets no number. */
   static final int                DEFAULT_PART_CHARS   = 40_000;
 
@@ -158,12 +165,6 @@ public class NoteMcpTool implements McpToolPlugin {
   private static final String     SORT_BY_DATE     = "date";
 
   private static final String     SORT_DESC        = "desc";
-
-  /** The notes {@code get_space_note_tree} lists with {@code since} when the caller sets no limit. */
-  static final int                DEFAULT_SINCE_LIMIT  = 20;
-
-  /** The most notes {@code get_space_note_tree} lists with {@code since}. */
-  static final int                MAX_SINCE_LIMIT      = 50;
 
   private static final Pattern    DATE_ONLY            = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
 
@@ -303,7 +304,11 @@ public class NoteMcpTool implements McpToolPlugin {
     Date sinceDate = parseSince(since, userZone());
     int usedLimit = Math.clamp(getInteger(limit, DEFAULT_SINCE_LIMIT), 1, MAX_SINCE_LIMIT);
     // one more note than the limit is read, to tell whether others follow
-    List<Page> notes = noteService.getRecentNotesOfWiki(rootNote.getWikiType(), rootNote.getWikiOwner(), sinceDate, usedLimit + 1);
+    List<Page> notes = noteService.getRecentNotesOfWiki(rootNote.getWikiType(),
+                                                       rootNote.getWikiOwner(),
+                                                       Long.parseLong(rootNote.getId()),
+                                                       sinceDate,
+                                                       usedLimit + 1);
     NoteLinks links = new NoteLinks();
     List<NoteRecentModel> models = notes.stream()
                                         .limit(usedLimit)
@@ -317,7 +322,7 @@ public class NoteMcpTool implements McpToolPlugin {
    *
    * @param since a date {@code YYYY-MM-DD}, read as the start of that day in
    *          the zone, or an ISO-8601 date-time: one with an offset or
-   *          {@code Z} is read as such, one without is read in the zone
+   *          {@code Z} is read strictly as such, one without is read in the zone
    * @param zone the time zone of the current user
    * @return the instant it designates
    * @throws IllegalArgumentException when it is neither
@@ -328,7 +333,7 @@ public class NoteMcpTool implements McpToolPlugin {
       if (DATE_ONLY.matcher(value).matches()) {
         return Date.from(LocalDate.parse(value).atStartOfDay(zone).toInstant());
       } else if (WITH_OFFSET.matcher(value).matches()) {
-        return McpToolUtils.toDate(value);
+        return Date.from(OffsetDateTime.parse(value).toInstant());
       } else {
         return Date.from(LocalDateTime.parse(value).atZone(zone).toInstant());
       }
