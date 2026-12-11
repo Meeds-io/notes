@@ -1,0 +1,20 @@
+{
+  "tools": [
+    {
+      "name": "get_space_note_tree",
+      "replaced_definitions": [
+        "e217044ac6b469180fe11120f95f0a700578a182dbdde4bd64215de29bedf103",
+        "5af2ce9a0e3de5e1374b762d2eb0fdf2558f5d48a83188676f6c85e632dc6602"
+      ]
+    },
+    {
+      "name": "search_notes",
+      "replaced_definitions": [
+        "9d2bfbba12eee2ab1867a8bd9589339a3a4d7c607a06e35fe0ddfc730b3750aa",
+        "544599544233b1042b72986e254caf85c268a230a5eaac0c5b51812a2bdb7ec5",
+        "f591af6e464d5b923c445a5c0665839a030a680d8b2cba6e75a34525fad6a54d",
+        "90a060a4ff32bdfbbd064be870a7eba521bfb2f7cc6671156720dcc8f4b86628"
+      ]
+    }
+  ]
+}
