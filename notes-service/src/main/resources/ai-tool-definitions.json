@@ -4,13 +4,21 @@
     {
       "name": "get_space_note_tree",
       "title": "Get a space note",
-      "description": "Retrieve the full notes tree of a space's notebook: the root (home) note and every nested note with their ids, created_date and updated_date. Read from the notebook itself, it holds every note, including one published to the stream or saved a moment ago, which search_notes may not find yet: use it to list a space's notes created or updated in a period. Use it also to find a note id or a parent note id before other note tools.",
+      "description": "Retrieve the full notes tree of a space's notebook: the root (home) note and every nested note with their ids, created_date and updated_date. Read from the notebook itself, it holds every note, including one published to the stream or saved a moment ago, which search_notes may not find yet: use it to list a space's notes created or updated in a period. For that, pass since, the period's start, to list the notes created or updated since then, most recently updated first; without it the whole tree is returned, which is long for a large space. Use it also to find a note id or a parent note id before other note tools.",
       "input_schema": {
         "type": "object",
         "properties": {
           "space_id": {
             "type": "integer",
             "description": "Id of the space whose notes tree to read (the numeric 'space_id' from get_my_spaces / get_all_spaces). This is NOT a space name, a group id, or a note id. Resolve the name to its id first, or ask the user which space they mean."
+          },
+          "since": {
+            "type": "string",
+            "description": "Optional start of a period, a date 'YYYY-MM-DD' or an ISO-8601 date-time, read in the user's time zone when it has none (e.g. today's date for the notes of today). When given, the tool returns a flat list of the notes created or updated on or after it, most recently updated first, instead of the whole tree. Omit it to read the whole tree."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Optional, with since only: the maximum number of notes to return (default 20, max 50). While has_more is true, narrow the period or raise the limit."
           }
         },
         "required": [
@@ -23,7 +31,7 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
-      "space_scope": { "space_arg": "space_id" }
+      "space_scope": { "space_arg": "space_id", "allowed_args": ["since", "limit"] }
     },
     {
       "name": "get_note",

@@ -22,15 +22,22 @@ import static io.meeds.mcp.server.tool.util.McpToolPluginUtils.getInteger;
 import static io.meeds.mcp.server.util.McpToolUtils.formatDate;
 import static io.meeds.mcp.server.util.McpToolUtils.markdownToHtml;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TimeZone;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -82,6 +89,8 @@ import io.meeds.mcp.server.tool.util.UserToolUtils;
 import io.meeds.mcp.server.util.McpToolUtils;
 import io.meeds.notes.mcp.model.NoteBreadcrumbModel;
 import io.meeds.notes.mcp.model.NoteModel;
+import io.meeds.notes.mcp.model.NoteRecentCollectionModel;
+import io.meeds.notes.mcp.model.NoteRecentModel;
 import io.meeds.notes.mcp.model.NoteRootTreeModel;
 import io.meeds.notes.mcp.model.NoteSearchCollectionModel;
 import io.meeds.notes.mcp.model.NoteSearchHitModel;
@@ -149,6 +158,16 @@ public class NoteMcpTool implements McpToolPlugin {
   private static final String     SORT_BY_DATE     = "date";
 
   private static final String     SORT_DESC        = "desc";
+
+  /** The notes {@code get_space_note_tree} lists with {@code since} when the caller sets no limit. */
+  static final int                DEFAULT_SINCE_LIMIT  = 20;
+
+  /** The most notes {@code get_space_note_tree} lists with {@code since}. */
+  static final int                MAX_SINCE_LIMIT      = 50;
+
+  private static final Pattern    DATE_ONLY            = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
+
+  private static final Pattern    WITH_OFFSET          = Pattern.compile(".*T.*(Z|[+-]\\d{2}(:?\\d{2})?)");
 
   private WikiService             wikiService;
 
@@ -250,9 +269,97 @@ public class NoteMcpTool implements McpToolPlugin {
     }
   }
 
-  public NoteRootTreeModel getSpaceNoteTree(long spaceId) throws ObjectNotFoundException, IllegalAccessException {
+  /**
+   * Reads a space's notes as the current user, from the notebook itself, not
+   * from the search index. Without {@code since}, the whole tree: the home
+   * note and every nested note, each with its created and updated dates. With
+   * {@code since}, a flat list of the notes created or updated on or after it,
+   * the most recently updated first, at most {@code limit}, read with one
+   * query: a space can hold thousands of notes, which the whole tree would
+   * return at once. Drafts and deleted notes are never listed. The current
+   * user must be able to view the space.
+   *
+   * @param spaceId the id of the space whose notes to read
+   * @param since the start of a period, a date {@code YYYY-MM-DD} or an
+   *          ISO-8601 date-time, read in the current user's time zone when it
+   *          carries none; null or blank for the whole tree
+   * @param limit with {@code since}, the most notes, {@value #DEFAULT_SINCE_LIMIT}
+   *          when null or 0, clamped to 1 and {@value #MAX_SINCE_LIMIT}
+   * @return the {@link NoteRootTreeModel} tree without {@code since}, the
+   *         {@link NoteRecentCollectionModel} list with it
+   * @throws ObjectNotFoundException when the space doesn't exist or has no
+   *           notes
+   * @throws IllegalAccessException when the current user can't access the
+   *           space
+   * @throws IllegalArgumentException when {@code since} is not a date
+   */
+  public Object getSpaceNoteTree(long spaceId,
+                                 String since,
+                                 Integer limit) throws ObjectNotFoundException, IllegalAccessException {
     Page rootNote = getSpaceParentPage(spaceId);
-    return toNoteRootTreeModel(rootNote, spaceId);
+    if (StringUtils.isBlank(since)) {
+      return toNoteRootTreeModel(rootNote, spaceId);
+    }
+    Date sinceDate = parseSince(since, userZone());
+    int usedLimit = Math.clamp(getInteger(limit, DEFAULT_SINCE_LIMIT), 1, MAX_SINCE_LIMIT);
+    // one more note than the limit is read, to tell whether others follow
+    List<Page> notes = noteService.getRecentNotesOfWiki(rootNote.getWikiType(), rootNote.getWikiOwner(), sinceDate, usedLimit + 1);
+    NoteLinks links = new NoteLinks();
+    List<NoteRecentModel> models = notes.stream()
+                                        .limit(usedLimit)
+                                        .map(note -> toNoteRecentModel(note, links))
+                                        .toList();
+    return new NoteRecentCollectionModel(spaceId, models, usedLimit, notes.size() > usedLimit);
+  }
+
+  /**
+   * Reads the start of a period a tool is given.
+   *
+   * @param since a date {@code YYYY-MM-DD}, read as the start of that day in
+   *          the zone, or an ISO-8601 date-time: one with an offset or
+   *          {@code Z} is read as such, one without is read in the zone
+   * @param zone the time zone of the current user
+   * @return the instant it designates
+   * @throws IllegalArgumentException when it is neither
+   */
+  static Date parseSince(String since, ZoneId zone) {
+    String value = since.trim();
+    try {
+      if (DATE_ONLY.matcher(value).matches()) {
+        return Date.from(LocalDate.parse(value).atStartOfDay(zone).toInstant());
+      } else if (WITH_OFFSET.matcher(value).matches()) {
+        return McpToolUtils.toDate(value);
+      } else {
+        return Date.from(LocalDateTime.parse(value).atZone(zone).toInstant());
+      }
+    } catch (DateTimeParseException | IllegalArgumentException e) {
+      throw new IllegalArgumentException("'since' must be a date YYYY-MM-DD or an ISO-8601 date-time, got '%s'".formatted(since), e);
+    }
+  }
+
+  /**
+   * @return the current user's time zone, the server's when their profile
+   *         carries none
+   */
+  private static ZoneId userZone() {
+    TimeZone timeZone = McpToolUtils.getUserTimeZone();
+    return timeZone == null ? ZoneId.systemDefault() : timeZone.toZoneId();
+  }
+
+  /**
+   * Maps a note to a flat item of the list {@code since} asks for.
+   *
+   * @param note the note
+   * @param links the builder of the note's link
+   * @return the item, with its parent's id when it has one
+   */
+  private NoteRecentModel toNoteRecentModel(Page note, NoteLinks links) {
+    return new NoteRecentModel(Long.parseLong(note.getId()),
+                               note.getTitle(),
+                               links.getUrl(note),
+                               formatDate(note.getCreatedDate()),
+                               formatDate(note.getUpdatedDate()),
+                               StringUtils.isBlank(note.getParentPageId()) ? null : Long.valueOf(note.getParentPageId()));
   }
 
   /**

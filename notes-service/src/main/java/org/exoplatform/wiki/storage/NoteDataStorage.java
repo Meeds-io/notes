@@ -593,6 +593,30 @@ public class NoteDataStorage {
                   .toList();
   }
 
+  /**
+   * Reads the pages of a notebook that are not deleted and were created or
+   * updated on or after a date, the most recently updated first, in one
+   * query.
+   *
+   * @param wikiType the notebook type
+   * @param wikiOwner the notebook owner
+   * @param since the earliest creation or update date, inclusive
+   * @param limit the most pages to return
+   * @return the pages, converted
+   */
+  public List<Page> getRecentPagesOfWiki(String wikiType, String wikiOwner, Date since, int limit) {
+    if (StringUtils.isBlank(wikiOwner)) {
+      throw new IllegalArgumentException("wikiOwner is mandatory argument");
+    }
+    if (StringUtils.isBlank(wikiType)) {
+      throw new IllegalArgumentException("wikiType is mandatory argument");
+    }
+    return pageDAO.getRecentPagesOfWiki(wikiType, wikiOwner, since, limit)
+                  .stream()
+                  .map(EntityConverter::convertPageEntityToPage)
+                  .toList();
+  }
+
   public List<Page> getPagesOfWiki(String wikiType, String wikiOwner) {
     if (StringUtils.isBlank(wikiOwner)) {
       throw new IllegalArgumentException("wikiOwner is mandatory argument");
