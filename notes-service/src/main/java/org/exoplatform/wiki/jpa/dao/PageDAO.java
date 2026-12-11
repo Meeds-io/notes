@@ -19,6 +19,7 @@
 package org.exoplatform.wiki.jpa.dao;
 
 import java.util.Arrays;
+import java.util.Date;
 import java.util.List;
 
 import org.apache.commons.collections.CollectionUtils;
@@ -93,6 +94,30 @@ public class PageDAO extends WikiBaseDAO<PageEntity, Long> {
     return getEntityManager().createNamedQuery("wikiPage.getPageTreeOfWiki", Object[].class)
                              .setParameter(TYPE_PARAM, wikiType)
                              .setParameter(OWNER_PARAM, wikiOwner)
+                             .getResultList();
+  }
+
+  /**
+   * Reads, with one query, the pages of a notebook that are not deleted and
+   * were created or updated on or after a date, the most recently updated
+   * first.
+   *
+   * @param wikiType the notebook type
+   * @param wikiOwner the notebook owner, a group notebook's with or without
+   *          its leading slash
+   * @param since the earliest creation or update date, inclusive
+   * @param limit the most pages to return
+   * @return the pages, by updated date descending then page id descending
+   */
+  public List<PageEntity> getRecentPagesOfWiki(String wikiType, String wikiOwner, Date since, int limit) {
+    if (wikiType.toUpperCase().equals(WikiType.GROUP.name())) {
+      wikiOwner = validateGroupWikiOwner(wikiOwner);
+    }
+    return getEntityManager().createNamedQuery("wikiPage.getRecentPagesOfWiki", PageEntity.class)
+                             .setParameter(TYPE_PARAM, wikiType)
+                             .setParameter(OWNER_PARAM, wikiOwner)
+                             .setParameter("since", since)
+                             .setMaxResults(limit)
                              .getResultList();
   }
 
