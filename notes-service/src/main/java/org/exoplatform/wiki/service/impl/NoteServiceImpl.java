@@ -1219,8 +1219,8 @@ public class NoteServiceImpl implements NoteService {
    * {@inheritDoc}
    */
   @Override
-  public List<Page> getRecentNotesOfWiki(String noteType, String noteOwner, Date since, int limit) {
-    return dataStorage.getRecentPagesOfWiki(noteType, noteOwner, since, limit);
+  public List<Page> getRecentNotesOfWiki(String noteType, String noteOwner, long homeNoteId, Date since, int limit) {
+    return dataStorage.getRecentPagesOfWiki(noteType, noteOwner, homeNoteId, since, limit);
   }
 
   /**

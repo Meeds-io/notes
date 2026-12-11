@@ -631,7 +631,7 @@ public interface NoteService {
   List<PageTreeEntry> getPageTreeOfWiki(String noteType, String noteOwner);
 
   /**
-   * Reads, from the database, the notes of a notebook that are not deleted
+   * Reads, from the database, the notes of a notebook's tree that are not deleted
    * and were created or updated on or after a date, the most recently updated
    * first, with one query. Drafts are not notes of the notebook and are not
    * listed.
@@ -641,11 +641,14 @@ public interface NoteService {
    *
    * @param noteType the notebook type: portal, group or user
    * @param noteOwner the notebook owner
+   * @param homeNoteId the id of the notebook's home note: only it and the
+   *          notes below it are listed, as in the notes tree, not the other
+   *          parentless pages the notebook may hold
    * @param since the earliest creation or update date, inclusive
    * @param limit the most notes to return
    * @return the notes, by updated date descending
    */
-  List<Page> getRecentNotesOfWiki(String noteType, String noteOwner, Date since, int limit);
+  List<Page> getRecentNotesOfWiki(String noteType, String noteOwner, long homeNoteId, Date since, int limit);
 
   /**
    * Check if the given note is existing

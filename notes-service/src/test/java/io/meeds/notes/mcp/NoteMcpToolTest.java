@@ -313,7 +313,7 @@ public class NoteMcpToolTest {
       mcp.when(() -> McpToolUtils.formatDate(any(Date.class)))
          .thenAnswer(invocation -> "date-" + invocation.<Date> getArgument(0).getTime());
       commons.when(CommonsUtils::getCurrentDomain).thenReturn("https://meeds.test");
-      result = tool.getSpaceNoteTree(SPACE_ID, null, null);
+      result = (NoteRootTreeModel) tool.getSpaceNoteTree(SPACE_ID, null, null);
     }
 
     assertEquals("date-" + rootCreated.getTime(), result.getCreatedDate());
@@ -347,10 +347,11 @@ public class NoteMcpToolTest {
     when(wikiService.getWikiByTypeAndOwner(WIKI_TYPE, GROUP_ID)).thenReturn(wiki);
     when(wiki.getWikiHome()).thenReturn(root);
     when(noteService.getNoteById("1")).thenReturn(root);
-    when(noteService.getRecentNotesOfWiki(eq(WIKI_TYPE), eq(GROUP_ID), any(Date.class), eq(3))).thenReturn(List.of(newest,
+    when(noteService.getRecentNotesOfWiki(eq(WIKI_TYPE), eq(GROUP_ID), eq(1L), any(Date.class), eq(3))).thenReturn(List.of(newest,
                                                                                                                   older,
                                                                                                                   oldest));
 
+    userTimeZone = "Europe/Paris";
     NoteRecentCollectionModel result = (NoteRecentCollectionModel) runWithStaticMocks(() -> tool.getSpaceNoteTree(SPACE_ID,
                                                                                                                   "2026-12-10",
                                                                                                                   2));
@@ -365,8 +366,9 @@ public class NoteMcpToolTest {
     assertEquals("2024-01-01T00:00:00Z", result.notes().get(0).createdDate());
     assertEquals("2024-01-01T00:00:00Z", result.notes().get(0).updatedDate());
     ArgumentCaptor<Date> since = ArgumentCaptor.forClass(Date.class);
-    verify(noteService).getRecentNotesOfWiki(eq(WIKI_TYPE), eq(GROUP_ID), since.capture(), eq(3));
-    assertEquals(java.time.Instant.parse("2026-12-10T00:00:00Z").toEpochMilli(), since.getValue().getTime());
+    verify(noteService).getRecentNotesOfWiki(eq(WIKI_TYPE), eq(GROUP_ID), eq(1L), since.capture(), eq(3));
+    // 2026-12-10 is the start of the day in the user's zone, Europe/Paris, not UTC
+    assertEquals(java.time.Instant.parse("2026-12-09T23:00:00Z").toEpochMilli(), since.getValue().getTime());
     verify(noteService, never()).getChildrenNoteOf(any(Page.class), anyBoolean(), anyBoolean());
   }
 
@@ -386,7 +388,7 @@ public class NoteMcpToolTest {
     when(wikiService.getWikiByTypeAndOwner(WIKI_TYPE, GROUP_ID)).thenReturn(wiki);
     when(wiki.getWikiHome()).thenReturn(root);
     when(noteService.getNoteById("1")).thenReturn(root);
-    when(noteService.getRecentNotesOfWiki(eq(WIKI_TYPE), eq(GROUP_ID), any(Date.class), anyInt())).thenReturn(List.of(root));
+    when(noteService.getRecentNotesOfWiki(eq(WIKI_TYPE), eq(GROUP_ID), eq(1L), any(Date.class), anyInt())).thenReturn(List.of(root));
 
     NoteRecentCollectionModel byDefault = (NoteRecentCollectionModel) runWithStaticMocks(() -> tool.getSpaceNoteTree(SPACE_ID,
                                                                                                                      "2026-12-10",
@@ -406,9 +408,9 @@ public class NoteMcpToolTest {
     assertEquals(50, tooMany.usedLimit());
     assertEquals(1, negative.usedLimit());
     assertFalse(byDefault.hasMore());
-    verify(noteService, times(2)).getRecentNotesOfWiki(eq(WIKI_TYPE), eq(GROUP_ID), any(Date.class), eq(21));
-    verify(noteService).getRecentNotesOfWiki(eq(WIKI_TYPE), eq(GROUP_ID), any(Date.class), eq(51));
-    verify(noteService).getRecentNotesOfWiki(eq(WIKI_TYPE), eq(GROUP_ID), any(Date.class), eq(2));
+    verify(noteService, times(2)).getRecentNotesOfWiki(eq(WIKI_TYPE), eq(GROUP_ID), eq(1L), any(Date.class), eq(21));
+    verify(noteService).getRecentNotesOfWiki(eq(WIKI_TYPE), eq(GROUP_ID), eq(1L), any(Date.class), eq(51));
+    verify(noteService).getRecentNotesOfWiki(eq(WIKI_TYPE), eq(GROUP_ID), eq(1L), any(Date.class), eq(2));
   }
 
   /**
@@ -424,7 +426,7 @@ public class NoteMcpToolTest {
     when(spaceService.canViewSpace(space, USER)).thenReturn(false);
 
     assertThrows(IllegalAccessException.class, () -> tool.getSpaceNoteTree(SPACE_ID, "2026-12-10", 5));
-    verify(noteService, never()).getRecentNotesOfWiki(any(), any(), any(), anyInt());
+    verify(noteService, never()).getRecentNotesOfWiki(any(), any(), anyLong(), any(), anyInt());
 
     when(spaceService.canViewSpace(space, USER)).thenReturn(true);
     Wiki wiki = mockWiki();
@@ -437,7 +439,7 @@ public class NoteMcpToolTest {
     Object blank = runWithStaticMocks(() -> tool.getSpaceNoteTree(SPACE_ID, "  ", null));
 
     assertTrue(blank instanceof NoteRootTreeModel);
-    verify(noteService, never()).getRecentNotesOfWiki(any(), any(), any(), anyInt());
+    verify(noteService, never()).getRecentNotesOfWiki(any(), any(), anyLong(), any(), anyInt());
   }
 
   @Test(expected = ObjectNotFoundException.class)
@@ -3000,12 +3002,15 @@ public class NoteMcpToolTest {
     return space;
   }
 
+  /** The time zone of the current user in {@link #runWithStaticMocks}, UTC unless a test sets another. */
+  private String userTimeZone = "UTC";
+
   private <T> T runWithStaticMocks(CheckedSupplier<T> supplier) throws Exception { // NOSONAR
     try (MockedStatic<McpToolUtils> mcp = mockStatic(McpToolUtils.class);
         MockedStatic<CommonsUtils> commons = mockStatic(CommonsUtils.class);
         MockedStatic<UserToolUtils> users = mockStatic(UserToolUtils.class)) {
 
-      mcp.when(McpToolUtils::getUserTimeZone).thenReturn(TimeZone.getTimeZone("UTC"));
+      mcp.when(McpToolUtils::getUserTimeZone).thenReturn(TimeZone.getTimeZone(userTimeZone));
       mcp.when(() -> McpToolUtils.formatDate(any(Date.class))).thenReturn("2024-01-01T00:00:00Z");
       mcp.when(() -> McpToolUtils.markdownToHtml(anyString()))
          .thenAnswer(invocation -> "<p>" + invocation.getArgument(0) + "</p>");
