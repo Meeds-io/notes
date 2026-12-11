@@ -39,6 +39,15 @@ public class NoteRootTreeModel extends NoteTreeModel {
   @JsonProperty("space_id")
   private Long spaceId;
 
+  /**
+   * @param noteId the home note's id
+   * @param title the home note's title
+   * @param url the home note's URL
+   * @param createdDate the date the home note was created
+   * @param updatedDate the date the home note was last updated
+   * @param childNotes the notes below it
+   * @param spaceId the id of the space whose notebook it is the home of
+   */
   public NoteRootTreeModel(long noteId,
                            String title,
                            String url,
