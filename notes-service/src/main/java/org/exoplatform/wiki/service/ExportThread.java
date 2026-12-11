@@ -64,7 +64,9 @@ import org.exoplatform.container.PortalContainer;
 import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
+import org.exoplatform.services.security.ConversationState;
 import org.exoplatform.services.security.Identity;
+import org.exoplatform.social.attachment.AttachmentService;
 import org.exoplatform.social.common.service.HTMLUploadImageProcessor;
 import org.exoplatform.wiki.WikiException;
 import org.exoplatform.wiki.model.ExportList;
@@ -115,6 +117,8 @@ import io.meeds.notes.model.NotePageProperties;
 
   private final FileService              fileService;
 
+  private final AttachmentService        attachmentService;
+
   // The real paths of the image files this export wrote: the only files a note content may add to the zip
   private final Set<Path>                exportedImages               = new HashSet<>();
 
@@ -123,13 +127,15 @@ import io.meeds.notes.model.NotePageProperties;
                       NotesExportService notesExportService,
                       HTMLUploadImageProcessor htmlUploadImageProcessor,
                       ExportData exportData,
-                      FileService fileService) {
+                      FileService fileService,
+                      AttachmentService attachmentService) {
     this.noteService = noteService;
     this.wikiService = wikiService;
     this.notesExportService = notesExportService;
     this.htmlUploadImageProcessor = htmlUploadImageProcessor;
     this.exportData = exportData;
     this.fileService = fileService;
+    this.attachmentService = attachmentService;
   }
 
   public static void cleanUp(List<File> files) throws IOException {
@@ -673,7 +679,7 @@ import io.meeds.notes.model.NotePageProperties;
       }
     }
 
-    List<String> contentImageIds = Utils.getContentImagesIds(content, note.getAttachmentObjectType(), note.getId());
+    List<String> contentImageIds = getAttachedContentImagesIds(content, note);
     if (!contentImageIds.isEmpty()) {
       String noteAttachmentRestUrl = new StringBuilder("/portal/rest/v1/social/attachments/")
               .append(note.getAttachmentObjectType())
@@ -705,9 +711,39 @@ import io.meeds.notes.model.NotePageProperties;
       content = replaceUrl(note.getContent(), urlToReplaces);
     }
     String mask = IMAGE_URL_REPLACEMENT_MASK_PREFIX + UUID.randomUUID().toString().replace("-", "");
-    String processedContent = htmlUploadImageProcessor.processImagesForExport(content.replace(IMAGE_URL_REPLACEMENT_PREFIX,
-                                                                                            mask));
+    String processedContent = processImagesAsExporter(content.replace(IMAGE_URL_REPLACEMENT_PREFIX, mask));
     return StringUtils.replace(registerProcessedImages(processedContent), mask, IMAGE_URL_REPLACEMENT_PREFIX);
+  }
+
+  /**
+   * The ids of the files the content shows as images of the note and the note has
+   * attached: the address of an image in a content is not proof that its file
+   * belongs to the note, so a file attached to another object is left out.
+   */
+  private List<String> getAttachedContentImagesIds(String content, Page note) {
+    List<String> contentImageIds = Utils.getContentImagesIds(content, note.getAttachmentObjectType(), note.getId());
+    if (contentImageIds.isEmpty()) {
+      return contentImageIds;
+    }
+    List<String> attachedFileIds = attachmentService.getAttachmentFileIds(note.getAttachmentObjectType(), note.getId());
+    return contentImageIds.stream().filter(attachedFileIds::contains).toList();
+  }
+
+  /**
+   * The content processor reads the file each image of the content points at
+   * with the rights of the identity bound to the calling thread. The thread,
+   * taken from a pool shared by the exports, carries none: the exporter's state
+   * is bound for the duration of this call only, and the state the thread
+   * carried is put back when it ends, however it ends.
+   */
+  private String processImagesAsExporter(String content) {
+    ConversationState previousState = ConversationState.getCurrent();
+    ConversationState.setCurrent(new ConversationState(exportData.getIdentity()));
+    try {
+      return htmlUploadImageProcessor.processImagesForExport(content);
+    } finally {
+      ConversationState.setCurrent(previousState);
+    }
   }
 
   private String replaceUrl(String body, Map<String, String> urlToReplaces) {

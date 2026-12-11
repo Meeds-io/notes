@@ -2591,7 +2591,7 @@ public class TestNoteService extends BaseTest {
   }
 
   public void testExportKeepsItsAttachmentImageWhenAnotherExportOfTheSameImageEnds() throws Exception {
-    registerNoteAttachmentPlugins();
+    AttachmentService attachmentService = registerNoteAttachmentPlugins();
     startSessionAs("root");
     String initialTempFolder = System.getProperty("java.io.tmpdir");
     File base = Files.createTempDirectory("notesImageEnds96497").toFile();
@@ -2622,7 +2622,8 @@ public class TestNoteService extends BaseTest {
                                                         notesExportService,
                                                         processor,
                                                         new ExportData(otherExportId, noteIds, exportAll, ROOT_IDENTITY),
-                                                        fileService);
+                                                        fileService,
+                                                        attachmentService);
             otherExportImage.set(otherExport.processImagesForExport(note));
             imagesWhileBothExportsRun.set(imagesOf(tempFolder, fileId).length);
             otherExport.processExport(otherExportId, noteIds, exportAll, ROOT_IDENTITY);
@@ -2653,7 +2654,7 @@ public class TestNoteService extends BaseTest {
   }
 
   public void testExportDeletesTheAttachmentImageItFailedToWrite() throws Exception {
-    registerNoteAttachmentPlugins();
+    AttachmentService attachmentService = registerNoteAttachmentPlugins();
     startSessionAs("root");
     String initialTempFolder = System.getProperty("java.io.tmpdir");
     File base = Files.createTempDirectory("notesImageFailedWrite96497").toFile();
@@ -2680,7 +2681,8 @@ public class TestNoteService extends BaseTest {
                                              notesExportService,
                                              processor,
                                              new ExportData(296560, new String[] { note.getId() }, true, ROOT_IDENTITY),
-                                             failingFileService);
+                                             failingFileService,
+                                             attachmentService);
       // The note is exported with the address of its image, as no image was written, and the export that ends deletes
       // the part of the image it wrote
       assertTrue(export.processImagesForExport(note).contains(address));
