@@ -25,6 +25,8 @@ import static org.junit.Assert.assertTrue;
 
 import java.io.File;
 import java.net.URL;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -46,11 +48,15 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public class NoteToolDefinitionUpgradesTest {
 
-  /** The digest of {@code get_space_note_tree} as shipped before EXO-97238. */
-  private static final String BASE_TREE_DIGEST   = "5af2ce9a0e3de5e1374b762d2eb0fdf2558f5d48a83188676f6c85e632dc6602";
-
-  /** The digest of {@code search_notes} as shipped before EXO-97238. */
-  private static final String BASE_SEARCH_DIGEST = "90a060a4ff32bdfbbd064be870a7eba521bfb2f7cc6671156720dcc8f4b86628";
+  /**
+   * The commits of {@code feature/rtd} that shipped each earlier definition of
+   * the two tools; their definitions are kept as test resources, under
+   * {@code note-tool-definitions-history/<commit>.json}: 8a8b971e6 (moved from
+   * the AI add-on), 21a3297c8 (parameters described), e1b33e780
+   * ({@code search_notes} sorted by update) and 97c4eb5dd (compact search hits,
+   * the base of EXO-97238).
+   */
+  private static final List<String> SHIPPED_COMMITS = List.of("8a8b971e6", "21a3297c8", "e1b33e780", "97c4eb5dd");
 
   /**
    * The tree tool says it returns the dates of each note, that it reads the
@@ -115,32 +121,42 @@ public class NoteToolDefinitionUpgradesTest {
   }
 
   /**
-   * For each of the two reworded tools, the upgrade file lists the digest of
-   * the definition shipped before, so a persisted copy is replaced, and never
+   * For each of the two reworded tools, the upgrade file lists exactly the
+   * digests of the definitions shipped before, computed here from those
+   * definitions, so a persisted copy of any of them is replaced, and never
    * the digest of the definition shipped now, which would make the next
    * change of it look like an administrator's edit.
-   * Mutants: a tool's entry dropped, its base digest dropped or mistyped, the
+   * Mutants: a tool's entry dropped, a digest dropped, mistyped or added, the
    * current digest listed, a tool name misspelled.
    *
-   * @throws Exception when the shipped files can't be read
+   * @throws Exception when the shipped files or the earlier definitions
+   *           can't be read
    */
   @Test
-  public void upgradeFileListsTheBaseDigestAndNeverTheCurrentOne() throws Exception {
+  public void upgradeFileListsEveryEarlierDigestAndNeverTheCurrentOne() throws Exception {
     Map<String, SimpleToolDefinition> tools = tools();
     Map<String, Set<String>> replaced = McpToolUtils.parseToolDefinitionUpgrades(resource("ai-tool-definition-upgrades.json"))
                                                      .stream()
                                                      .collect(Collectors.toMap(ToolDefinitionUpgrade::name,
                                                                                upgrade -> Set.copyOf(upgrade.replacedDefinitions())));
+    Map<String, Set<String>> shipped = new HashMap<>();
+    for (String commit : SHIPPED_COMMITS) {
+      for (SimpleToolDefinition tool : McpToolUtils.parseToolDefinitions(testResource("note-tool-definitions-history/"
+          + commit + ".json"))) {
+        shipped.computeIfAbsent(tool.getName(), name -> new HashSet<>())
+               .add(McpToolUtils.definitionDigest(tool.getDescription(), tool.getInputSchema()));
+      }
+    }
 
     assertEquals(Set.of("get_space_note_tree", "search_notes"), replaced.keySet());
-    assertTrue(replaced.get("get_space_note_tree").contains(BASE_TREE_DIGEST));
-    assertTrue(replaced.get("search_notes").contains(BASE_SEARCH_DIGEST));
     replaced.forEach((name, digests) -> {
       SimpleToolDefinition tool = tools.get(name);
       assertNotNull(name, tool);
       String current = McpToolUtils.definitionDigest(tool.getDescription(), tool.getInputSchema());
+      Set<String> earlier = new HashSet<>(shipped.get(name));
+      earlier.remove(current);
+      assertEquals(name, earlier, digests);
       assertFalse(name + " lists its current digest", digests.contains(current));
-      digests.forEach(digest -> assertTrue(digest, digest.matches("[0-9a-f]{64}")));
     });
   }
 
@@ -175,6 +191,16 @@ public class NoteToolDefinitionUpgradesTest {
    */
   private static URL resource(String name) throws Exception {
     URL classes = NoteMcpTool.class.getProtectionDomain().getCodeSource().getLocation();
+    return new File(new File(classes.toURI()), name).toURI().toURL();
+  }
+
+  /**
+   * @param name a file of the notes service's test resources
+   * @return its URL, in the module's own test classes folder
+   * @throws Exception when the folder can't be resolved
+   */
+  private static URL testResource(String name) throws Exception {
+    URL classes = NoteToolDefinitionUpgradesTest.class.getProtectionDomain().getCodeSource().getLocation();
     return new File(new File(classes.toURI()), name).toURI().toURL();
   }
 
