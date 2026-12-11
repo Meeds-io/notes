@@ -19,7 +19,6 @@
 package io.meeds.notes.mcp;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
@@ -304,14 +303,21 @@ public class NoteMcpToolTest {
     when(noteService.getChildrenNoteOf(root, false, false)).thenReturn(Collections.singletonList(child));
     when(noteService.getChildrenNoteOf(child, false, false)).thenReturn(Collections.emptyList());
 
-    NoteRootTreeModel result = runWithStaticMocks(() -> tool.getSpaceNoteTree(SPACE_ID));
+    NoteRootTreeModel result;
+    // each date formats to its own text, so a date left out or swapped shows
+    try (MockedStatic<McpToolUtils> mcp = mockStatic(McpToolUtils.class);
+        MockedStatic<CommonsUtils> commons = mockStatic(CommonsUtils.class)) {
+      mcp.when(() -> McpToolUtils.formatDate(any(Date.class)))
+         .thenAnswer(invocation -> "date-" + invocation.<Date> getArgument(0).getTime());
+      commons.when(CommonsUtils::getCurrentDomain).thenReturn("https://meeds.test");
+      result = tool.getSpaceNoteTree(SPACE_ID);
+    }
 
-    assertEquals(McpToolUtils.formatDate(rootCreated), result.getCreatedDate());
-    assertEquals(McpToolUtils.formatDate(rootUpdated), result.getUpdatedDate());
+    assertEquals("date-" + rootCreated.getTime(), result.getCreatedDate());
+    assertEquals("date-" + rootUpdated.getTime(), result.getUpdatedDate());
     NoteTreeModel childModel = result.getChildNotes().get(0);
-    assertEquals(McpToolUtils.formatDate(childCreated), childModel.getCreatedDate());
-    assertEquals(McpToolUtils.formatDate(childUpdated), childModel.getUpdatedDate());
-    assertNotEquals(childModel.getCreatedDate(), childModel.getUpdatedDate());
+    assertEquals("date-" + childCreated.getTime(), childModel.getCreatedDate());
+    assertEquals("date-" + childUpdated.getTime(), childModel.getUpdatedDate());
   }
 
   @Test(expected = ObjectNotFoundException.class)
