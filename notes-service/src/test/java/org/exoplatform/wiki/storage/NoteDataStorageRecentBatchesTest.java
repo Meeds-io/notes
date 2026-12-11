@@ -63,10 +63,9 @@ public class NoteDataStorageRecentBatchesTest {
    * the two notes of the tree: with a limit of 2 the loop asks offsets 0, 50
    * and 100, in that order and once each, and returns those two notes. The DAO
    * fails the test on a repeated offset or a fourth call.
-   * Mutants: the offset not advanced (a repeated offset), the loop continued
-   * after a short batch ({@code == batchSize} replaced by true: a fourth
-   * call), the limit counted on the candidates read instead of the notes
-   * accepted (no note returned).
+   * Mutants: the offset not advanced (a repeated offset), the limit counted
+   * on the candidates read instead of the notes accepted (no note returned).
+   * The loop continued after a short batch is the next test's.
    */
   @Test
   public void batchesAreFollowedUntilTheLimitIsFilled() {
