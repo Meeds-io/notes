@@ -84,6 +84,58 @@ public class NoteDataStorageTest extends BaseWikiJPAIntegrationTest {
     assertTrue(StringUtils.isEmpty(wikiHomePage.getContent()));
   }
 
+  /**
+   * The recent notes of a notebook are those of its tree: the home note and
+   * the notes below it. A parentless page of the same notebook, such as the
+   * « Articles » root of a space's news articles (one of which exists as soon
+   * as an article is scheduled), is not in the tree, nor are its children and
+   * grandchildren, however recent they are. Read on the real engine; the
+   * newer articles come first in the date order, so the limit is filled past
+   * them. Mutants: the subtree check removed (the articles are returned), the
+   * check limited to the first level under the home, the limit counted on the
+   * candidates instead of the accepted notes.
+   *
+   * @throws Exception when the notebook can't be created
+   */
+  @Test
+  public void testGetRecentPagesOfWikiReturnsOnlyTheTreeOfTheHome() throws Exception {
+    Wiki wiki = new Wiki();
+    wiki.setType("group");
+    wiki.setOwner("/spaces/recentstorage");
+    wiki = storage.createWiki(wiki);
+    long homeId = Long.parseLong(wiki.getWikiHome().getId());
+    org.exoplatform.wiki.jpa.entity.WikiEntity wikiEntity = wikiDAO.find(Long.parseLong(wiki.getId()));
+    PageEntity home = pageDAO.find(homeId);
+    long since = System.currentTimeMillis() + 86_400_000L;
+    PageEntity note = pageDAO.create(recentPage(wikiEntity, home, "note", since + 10_000L));
+    PageEntity subNote = pageDAO.create(recentPage(wikiEntity, note, "subNote", since + 8_000L));
+    PageEntity articles = pageDAO.create(recentPage(wikiEntity, null, "Articles", since + 20_000L));
+    PageEntity article = pageDAO.create(recentPage(wikiEntity, articles, "article", since + 30_000L));
+    pageDAO.create(recentPage(wikiEntity, article, "articleChild", since + 40_000L));
+
+    List<Page> recent = storage.getRecentPagesOfWiki("group", "/spaces/recentstorage", homeId, new Date(since), 10);
+
+    assertEquals(List.of(String.valueOf(note.getId()), String.valueOf(subNote.getId())),
+                 recent.stream().map(Page::getId).toList());
+    assertEquals(List.of(String.valueOf(note.getId())),
+                 storage.getRecentPagesOfWiki("group", "/spaces/recentstorage", homeId, new Date(since), 1)
+                        .stream()
+                        .map(Page::getId)
+                        .toList());
+  }
+
+  private PageEntity recentPage(org.exoplatform.wiki.jpa.entity.WikiEntity wiki, PageEntity parent, String name, long updated) {
+    PageEntity page = new PageEntity();
+    page.setWiki(wiki);
+    page.setParentPage(parent);
+    page.setName(name);
+    page.setTitle(name);
+    page.setDeleted(false);
+    page.setCreatedDate(new Date(updated));
+    page.setUpdatedDate(new Date(updated));
+    return page;
+  }
+
   @Test
   public void testParentPageOfPage() throws WikiException {
     // Given

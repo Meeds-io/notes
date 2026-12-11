@@ -209,8 +209,8 @@ public class PageDAOTest extends BaseWikiJPAIntegrationTest {
    * notebook's are left out, and a group notebook's owner is found with or
    * without its leading slash. Mutants: the bound made exclusive, the
    * created-date branch dropped, the deleted filter or the notebook join
-   * dropped, the order ascending or without the id tie-break, the limit not
-   * applied.
+   * dropped, the order ascending or without the id tie-break, the limit or
+   * the offset not applied.
    */
   @Test
   public void testGetRecentPagesOfWiki() {
@@ -232,14 +232,16 @@ public class PageDAOTest extends BaseWikiJPAIntegrationTest {
     pageDAO.create(datedPage(wiki, home, "deleted", since.getTime(), since.getTime() + 9_000L, true));
     pageDAO.create(datedPage(otherWiki, null, "other", since.getTime(), since.getTime() + 9_000L, false));
 
-    List<PageEntity> recent = pageDAO.getRecentPagesOfWiki("group", "spaces/recent", since, 10);
+    List<PageEntity> recent = pageDAO.getRecentPagesOfWiki("group", "spaces/recent", since, 0, 10);
 
     assertEquals(List.of(sameUpdate.getId(), updatedLater.getId(), exactlySince.getId(), createdRecently.getId()),
                  recent.stream().map(PageEntity::getId).toList());
-    assertEquals(4, pageDAO.getRecentPagesOfWiki("group", "/spaces/recent", since, 10).size());
+    assertEquals(4, pageDAO.getRecentPagesOfWiki("group", "/spaces/recent", since, 0, 10).size());
     assertEquals(List.of(sameUpdate.getId(), updatedLater.getId()),
-                 pageDAO.getRecentPagesOfWiki("group", "/spaces/recent", since, 2).stream().map(PageEntity::getId).toList());
-    assertTrue(pageDAO.getRecentPagesOfWiki("group", "/spaces/recent", new Date(since.getTime() + 20_000L), 10).isEmpty());
+                 pageDAO.getRecentPagesOfWiki("group", "/spaces/recent", since, 0, 2).stream().map(PageEntity::getId).toList());
+    assertEquals(List.of(exactlySince.getId(), createdRecently.getId()),
+                 pageDAO.getRecentPagesOfWiki("group", "/spaces/recent", since, 2, 10).stream().map(PageEntity::getId).toList());
+    assertTrue(pageDAO.getRecentPagesOfWiki("group", "/spaces/recent", new Date(since.getTime() + 20_000L), 0, 10).isEmpty());
   }
 
   private PageEntity datedPage(WikiEntity wiki, PageEntity parent, String name, long created, long updated, boolean deleted) {
