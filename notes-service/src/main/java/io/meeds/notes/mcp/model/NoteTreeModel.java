@@ -42,6 +42,14 @@ public class NoteTreeModel {
 
   private String              url;
 
+  /** When the note was created, as the other note tools give a date. */
+  @JsonProperty("created_date")
+  private String              createdDate;
+
+  /** When the note was last updated, as the other note tools give a date. */
+  @JsonProperty("updated_date")
+  private String              updatedDate;
+
   @JsonProperty("child_notes")
   private List<NoteTreeModel> childNotes;
 
