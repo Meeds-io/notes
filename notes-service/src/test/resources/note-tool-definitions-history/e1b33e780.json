@@ -1,0 +1,66 @@
+{
+  "tools": [
+    {
+      "name": "get_space_note_tree",
+      "title": "Get a space note",
+      "description": "Retrieve the full notes tree of a space's notebook: the root (home) note and every nested note with their ids. Use it to find a note id or a parent note id before other note tools.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "integer",
+            "description": "Id of the space whose notes tree to read (the numeric 'space_id' from get_my_spaces / get_all_spaces). This is NOT a space name, a group id, or a note id. Resolve the name to its id first, or ask the user which space they mean."
+          }
+        },
+        "required": [
+          "space_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "search_notes",
+      "title": "Search for notes",
+      "description": "Full-text search over the notes the current user can read (space notebooks and their own personal notebook), returning matching notes with their ids. Use it to find a note id from words in its title or content. A note matches only if it contains ALL the words given (AND), so pass one short phrase of keywords, without boolean syntax.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Words to search for in note titles and contents. Plain text, not a regular expression and not a note id. An empty query lists the most recently updated notes first (use it to find the user's last note)."
+          },
+          "space_id": {
+            "type": "integer",
+            "description": "Optional id of a space (numeric 'space_id') to restrict the search to that space's notebook. Omit it (do not pass 0) to search everywhere the user can read. NOT a space name or a note id."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Optional number of results to skip, for paging (default 0)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Optional maximum number of results to return (default 10)."
+          },
+          "is_favorites": {
+            "type": "boolean",
+            "description": "Optional; true restricts the results to the notes the current user marked as favorites. Omit or false otherwise."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    }
+  ]
+}
