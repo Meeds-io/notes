@@ -85,6 +85,9 @@ public class NoteDataStorage {
 
   private static final int       MAX_NOTE_TREE_DEPTH = 1000;
 
+  /** The pages of the recent notes query read at a time, at least. */
+  private static final int       RECENT_BATCH_SIZE   = 50;
+
   private WikiDAO                wikiDAO;
 
   private PageDAO                pageDAO;
@@ -594,27 +597,75 @@ public class NoteDataStorage {
   }
 
   /**
-   * Reads the pages of a notebook that are not deleted and were created or
-   * updated on or after a date, the most recently updated first, in one
-   * query.
+   * Reads the pages of a notebook's tree that are not deleted and were created
+   * or updated on or after a date, the most recently updated first. Only the
+   * home page and the pages below it are returned: a notebook can hold other
+   * parentless pages (the articles of a space, one of them for each scheduled
+   * article), which the notes tree never shows. The dates are read with a
+   * query of the whole notebook, in batches; each candidate is kept only if
+   * the chain of its parents reaches the home page, so the list holds exactly
+   * {@code limit} pages when that many match, whatever the others hold. Each
+   * page's verdict is kept for the call, so a shared ancestor is read once;
+   * a chain longer than {@value #MAX_NOTE_TREE_DEPTH} is not followed.
    *
    * @param wikiType the notebook type
    * @param wikiOwner the notebook owner
+   * @param homePageId the id of the notebook's home page
    * @param since the earliest creation or update date, inclusive
    * @param limit the most pages to return
    * @return the pages, converted
    */
-  public List<Page> getRecentPagesOfWiki(String wikiType, String wikiOwner, Date since, int limit) {
+  public List<Page> getRecentPagesOfWiki(String wikiType, String wikiOwner, long homePageId, Date since, int limit) {
     if (StringUtils.isBlank(wikiOwner)) {
       throw new IllegalArgumentException("wikiOwner is mandatory argument");
     }
     if (StringUtils.isBlank(wikiType)) {
       throw new IllegalArgumentException("wikiType is mandatory argument");
     }
-    return pageDAO.getRecentPagesOfWiki(wikiType, wikiOwner, since, limit)
-                  .stream()
-                  .map(EntityConverter::convertPageEntityToPage)
-                  .toList();
+    int batchSize = Math.max(limit, RECENT_BATCH_SIZE);
+    Map<Long, Boolean> inTree = new HashMap<>();
+    List<Page> pages = new ArrayList<>();
+    int offset = 0;
+    List<PageEntity> batch;
+    do {
+      batch = pageDAO.getRecentPagesOfWiki(wikiType, wikiOwner, since, offset, batchSize);
+      offset += batch.size();
+      for (PageEntity candidate : batch) {
+        if (pages.size() < limit && isInTree(candidate, homePageId, inTree)) {
+          pages.add(convertPageEntityToPage(candidate));
+        }
+      }
+    } while (pages.size() < limit && batch.size() == batchSize);
+    return pages;
+  }
+
+  /**
+   * Tells whether a page is the home page or sits below it, following its
+   * parents.
+   *
+   * @param page the page
+   * @param homePageId the id of the home page
+   * @param verdicts the verdicts already known in the call, by page id,
+   *          completed with those of the pages walked
+   * @return true when the chain of parents reaches the home page within
+   *         {@value #MAX_NOTE_TREE_DEPTH} levels
+   */
+  private static boolean isInTree(PageEntity page, long homePageId, Map<Long, Boolean> verdicts) {
+    List<Long> walked = new ArrayList<>();
+    boolean inTree = false;
+    PageEntity current = page;
+    while (current != null && walked.size() <= MAX_NOTE_TREE_DEPTH) {
+      Boolean known = current.getId() == homePageId ? Boolean.TRUE : verdicts.get(current.getId());
+      if (known != null) {
+        inTree = known;
+        break;
+      }
+      walked.add(current.getId());
+      current = current.getParentPage();
+    }
+    boolean verdict = inTree;
+    walked.forEach(id -> verdicts.put(id, verdict));
+    return verdict;
   }
 
   public List<Page> getPagesOfWiki(String wikiType, String wikiOwner) {

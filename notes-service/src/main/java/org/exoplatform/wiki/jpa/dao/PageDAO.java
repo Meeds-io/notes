@@ -106,10 +106,11 @@ public class PageDAO extends WikiBaseDAO<PageEntity, Long> {
    * @param wikiOwner the notebook owner, a group notebook's with or without
    *          its leading slash
    * @param since the earliest creation or update date, inclusive
+   * @param offset the pages to skip
    * @param limit the most pages to return
    * @return the pages, by updated date descending then page id descending
    */
-  public List<PageEntity> getRecentPagesOfWiki(String wikiType, String wikiOwner, Date since, int limit) {
+  public List<PageEntity> getRecentPagesOfWiki(String wikiType, String wikiOwner, Date since, int offset, int limit) {
     if (wikiType.toUpperCase().equals(WikiType.GROUP.name())) {
       wikiOwner = validateGroupWikiOwner(wikiOwner);
     }
@@ -117,6 +118,7 @@ public class PageDAO extends WikiBaseDAO<PageEntity, Long> {
                              .setParameter(TYPE_PARAM, wikiType)
                              .setParameter(OWNER_PARAM, wikiOwner)
                              .setParameter("since", since)
+                             .setFirstResult(offset)
                              .setMaxResults(limit)
                              .getResultList();
   }
