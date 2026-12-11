@@ -4,7 +4,7 @@
     {
       "name": "get_space_note_tree",
       "title": "Get a space note",
-      "description": "Retrieve the full notes tree of a space's notebook: the root (home) note and every nested note with their ids. Use it to find a note id or a parent note id before other note tools.",
+      "description": "Retrieve the full notes tree of a space's notebook: the root (home) note and every nested note with their ids, created_date and updated_date. Read from the notebook itself, it holds every note, including one published to the stream or saved a moment ago, which search_notes may not find yet: use it to list a space's notes created or updated in a period. Use it also to find a note id or a parent note id before other note tools.",
       "input_schema": {
         "type": "object",
         "properties": {

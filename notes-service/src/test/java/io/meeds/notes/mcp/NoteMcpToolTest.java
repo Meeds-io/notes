@@ -19,6 +19,7 @@
 package io.meeds.notes.mcp;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
@@ -101,6 +102,7 @@ import io.meeds.mcp.server.tool.util.UserToolUtils;
 import io.meeds.mcp.server.util.McpToolUtils;
 import io.meeds.notes.mcp.model.NoteModel;
 import io.meeds.notes.mcp.model.NoteRootTreeModel;
+import io.meeds.notes.mcp.model.NoteTreeModel;
 import io.meeds.notes.mcp.model.NoteSearchCollectionModel;
 import io.meeds.notes.mcp.model.NoteSearchHitModel;
 import io.meeds.notes.mcp.model.NoteVersionCollectionModel;
@@ -269,6 +271,47 @@ public class NoteMcpToolTest {
     assertEquals(1L, result.getNoteId());
     assertEquals(Long.valueOf(SPACE_ID), result.getSpaceId());
     assertEquals(1, result.getChildNotes().size());
+  }
+
+  /**
+   * Every note of the tree carries its creation and update dates, read from
+   * the notebook (EXO-97238): a note published to the stream becomes an
+   * article that the notes search no longer finds, and a note saved a moment
+   * ago waits for the search index, so listing a space's notes by date reads
+   * the tree. Mutants: a date left out of the root or of a child; the created
+   * and updated dates swapped.
+   */
+  @Test
+  public void getSpaceNoteTreeGivesEachNoteItsCreatedAndUpdatedDates() throws Exception { // NOSONAR
+    Space space = mockSpace();
+    Wiki wiki = mockWiki();
+    Page root = mockPage("1", "Root");
+    Page child = mockPage("2", "Child");
+    Date rootCreated = new Date(1_796_800_000_000L);
+    Date rootUpdated = new Date(1_796_850_000_000L);
+    Date childCreated = new Date(1_796_893_930_485L);
+    Date childUpdated = new Date(1_796_893_956_416L);
+    when(root.getCreatedDate()).thenReturn(rootCreated);
+    when(root.getUpdatedDate()).thenReturn(rootUpdated);
+    when(child.getCreatedDate()).thenReturn(childCreated);
+    when(child.getUpdatedDate()).thenReturn(childUpdated);
+
+    when(spaceService.getSpaceById(SPACE_ID)).thenReturn(space);
+    when(spaceService.canViewSpace(space, USER)).thenReturn(true);
+    when(wikiService.getWikiByTypeAndOwner(WIKI_TYPE, GROUP_ID)).thenReturn(wiki);
+    when(wiki.getWikiHome()).thenReturn(root);
+    when(noteService.getNoteById("1")).thenReturn(root);
+    when(noteService.getChildrenNoteOf(root, false, false)).thenReturn(Collections.singletonList(child));
+    when(noteService.getChildrenNoteOf(child, false, false)).thenReturn(Collections.emptyList());
+
+    NoteRootTreeModel result = runWithStaticMocks(() -> tool.getSpaceNoteTree(SPACE_ID));
+
+    assertEquals(McpToolUtils.formatDate(rootCreated), result.getCreatedDate());
+    assertEquals(McpToolUtils.formatDate(rootUpdated), result.getUpdatedDate());
+    NoteTreeModel childModel = result.getChildNotes().get(0);
+    assertEquals(McpToolUtils.formatDate(childCreated), childModel.getCreatedDate());
+    assertEquals(McpToolUtils.formatDate(childUpdated), childModel.getUpdatedDate());
+    assertNotEquals(childModel.getCreatedDate(), childModel.getUpdatedDate());
   }
 
   @Test(expected = ObjectNotFoundException.class)
