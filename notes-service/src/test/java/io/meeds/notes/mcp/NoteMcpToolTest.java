@@ -27,6 +27,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -100,6 +101,8 @@ import io.meeds.mcp.server.tool.util.UploadToolUtils;
 import io.meeds.mcp.server.tool.util.UserToolUtils;
 import io.meeds.mcp.server.util.McpToolUtils;
 import io.meeds.notes.mcp.model.NoteModel;
+import io.meeds.notes.mcp.model.NoteRecentCollectionModel;
+import io.meeds.notes.mcp.model.NoteRecentModel;
 import io.meeds.notes.mcp.model.NoteRootTreeModel;
 import io.meeds.notes.mcp.model.NoteTreeModel;
 import io.meeds.notes.mcp.model.NoteSearchCollectionModel;
@@ -237,7 +240,7 @@ public class NoteMcpToolTest {
   public void getSpaceNoteTreeWhenSpaceDoesNotExistShouldThrowException() throws Exception { // NOSONAR
     when(spaceService.getSpaceById(SPACE_ID)).thenReturn(null);
 
-    tool.getSpaceNoteTree(SPACE_ID);
+    tool.getSpaceNoteTree(SPACE_ID, null, null);
   }
 
   @Test(expected = IllegalAccessException.class)
@@ -247,7 +250,7 @@ public class NoteMcpToolTest {
     when(spaceService.getSpaceById(SPACE_ID)).thenReturn(space);
     when(spaceService.canViewSpace(space, USER)).thenReturn(false);
 
-    tool.getSpaceNoteTree(SPACE_ID);
+    tool.getSpaceNoteTree(SPACE_ID, null, null);
   }
 
   @Test
@@ -265,7 +268,7 @@ public class NoteMcpToolTest {
     when(noteService.getChildrenNoteOf(root, false, false)).thenReturn(Collections.singletonList(child));
     when(noteService.getChildrenNoteOf(child, false, false)).thenReturn(Collections.emptyList());
 
-    NoteRootTreeModel result = runWithStaticMocks(() -> tool.getSpaceNoteTree(SPACE_ID));
+    NoteRootTreeModel result = (NoteRootTreeModel) runWithStaticMocks(() -> tool.getSpaceNoteTree(SPACE_ID, null, null));
 
     assertEquals(1L, result.getNoteId());
     assertEquals(Long.valueOf(SPACE_ID), result.getSpaceId());
@@ -310,7 +313,7 @@ public class NoteMcpToolTest {
       mcp.when(() -> McpToolUtils.formatDate(any(Date.class)))
          .thenAnswer(invocation -> "date-" + invocation.<Date> getArgument(0).getTime());
       commons.when(CommonsUtils::getCurrentDomain).thenReturn("https://meeds.test");
-      result = tool.getSpaceNoteTree(SPACE_ID);
+      result = tool.getSpaceNoteTree(SPACE_ID, null, null);
     }
 
     assertEquals("date-" + rootCreated.getTime(), result.getCreatedDate());
@@ -318,6 +321,123 @@ public class NoteMcpToolTest {
     NoteTreeModel childModel = result.getChildNotes().get(0);
     assertEquals("date-" + childCreated.getTime(), childModel.getCreatedDate());
     assertEquals("date-" + childUpdated.getTime(), childModel.getUpdatedDate());
+  }
+
+  /**
+   * With {@code since}, the tool lists flat, from one query of the notebook
+   * and without walking the tree, the notes that query returned, the most
+   * recently updated first as it returned them, each with its dates and
+   * parent id; one note more than the limit is read to tell {@code has_more}.
+   * The start is the given date read in the user's time zone. Mutants: the
+   * tree walked as well, the extra note listed, {@code has_more} always false
+   * or true, the parent id left out, the period's start read in another zone.
+   */
+  @Test
+  public void getSpaceNoteTreeWithSinceListsTheRecentNotesFlat() throws Exception { // NOSONAR
+    Space space = mockSpace();
+    Wiki wiki = mockWiki();
+    Page root = mockPage("1", "Root");
+    Page newest = mockPage("30", "Newest");
+    Page older = mockPage("20", "Older");
+    Page oldest = mockPage("10", "Oldest");
+    when(newest.getParentPageId()).thenReturn("20");
+    when(older.getParentPageId()).thenReturn("1");
+    when(spaceService.getSpaceById(SPACE_ID)).thenReturn(space);
+    when(spaceService.canViewSpace(space, USER)).thenReturn(true);
+    when(wikiService.getWikiByTypeAndOwner(WIKI_TYPE, GROUP_ID)).thenReturn(wiki);
+    when(wiki.getWikiHome()).thenReturn(root);
+    when(noteService.getNoteById("1")).thenReturn(root);
+    when(noteService.getRecentNotesOfWiki(eq(WIKI_TYPE), eq(GROUP_ID), any(Date.class), eq(3))).thenReturn(List.of(newest,
+                                                                                                                  older,
+                                                                                                                  oldest));
+
+    NoteRecentCollectionModel result = (NoteRecentCollectionModel) runWithStaticMocks(() -> tool.getSpaceNoteTree(SPACE_ID,
+                                                                                                                  "2026-12-10",
+                                                                                                                  2));
+
+    assertEquals(SPACE_ID, result.spaceId());
+    assertEquals(2, result.usedLimit());
+    assertTrue(result.hasMore());
+    assertEquals(List.of(30L, 20L), result.notes().stream().map(NoteRecentModel::noteId).toList());
+    assertEquals(Long.valueOf(20L), result.notes().get(0).parentNoteId());
+    assertEquals(Long.valueOf(1L), result.notes().get(1).parentNoteId());
+    assertEquals("Newest", result.notes().get(0).title());
+    assertEquals("2024-01-01T00:00:00Z", result.notes().get(0).createdDate());
+    assertEquals("2024-01-01T00:00:00Z", result.notes().get(0).updatedDate());
+    ArgumentCaptor<Date> since = ArgumentCaptor.forClass(Date.class);
+    verify(noteService).getRecentNotesOfWiki(eq(WIKI_TYPE), eq(GROUP_ID), since.capture(), eq(3));
+    assertEquals(java.time.Instant.parse("2026-12-10T00:00:00Z").toEpochMilli(), since.getValue().getTime());
+    verify(noteService, never()).getChildrenNoteOf(any(Page.class), anyBoolean(), anyBoolean());
+  }
+
+  /**
+   * With {@code since}, a list that fits the limit has no more, and the limit
+   * is 20 by default and at most 50: the query reads one more note than the
+   * limit. Mutants: the default or the maximum changed, a limit of 0 or
+   * above 50 not clamped, {@code has_more} true on a list that fits.
+   */
+  @Test
+  public void getSpaceNoteTreeWithSinceBoundsTheLimit() throws Exception { // NOSONAR
+    Space space = mockSpace();
+    Wiki wiki = mockWiki();
+    Page root = mockPage("1", "Root");
+    when(spaceService.getSpaceById(SPACE_ID)).thenReturn(space);
+    when(spaceService.canViewSpace(space, USER)).thenReturn(true);
+    when(wikiService.getWikiByTypeAndOwner(WIKI_TYPE, GROUP_ID)).thenReturn(wiki);
+    when(wiki.getWikiHome()).thenReturn(root);
+    when(noteService.getNoteById("1")).thenReturn(root);
+    when(noteService.getRecentNotesOfWiki(eq(WIKI_TYPE), eq(GROUP_ID), any(Date.class), anyInt())).thenReturn(List.of(root));
+
+    NoteRecentCollectionModel byDefault = (NoteRecentCollectionModel) runWithStaticMocks(() -> tool.getSpaceNoteTree(SPACE_ID,
+                                                                                                                     "2026-12-10",
+                                                                                                                     null));
+    NoteRecentCollectionModel zero = (NoteRecentCollectionModel) runWithStaticMocks(() -> tool.getSpaceNoteTree(SPACE_ID,
+                                                                                                                "2026-12-10",
+                                                                                                                0));
+    NoteRecentCollectionModel tooMany = (NoteRecentCollectionModel) runWithStaticMocks(() -> tool.getSpaceNoteTree(SPACE_ID,
+                                                                                                                   "2026-12-10",
+                                                                                                                   500));
+    NoteRecentCollectionModel negative = (NoteRecentCollectionModel) runWithStaticMocks(() -> tool.getSpaceNoteTree(SPACE_ID,
+                                                                                                                    "2026-12-10",
+                                                                                                                    -4));
+
+    assertEquals(20, byDefault.usedLimit());
+    assertEquals(20, zero.usedLimit());
+    assertEquals(50, tooMany.usedLimit());
+    assertEquals(1, negative.usedLimit());
+    assertFalse(byDefault.hasMore());
+    verify(noteService, times(2)).getRecentNotesOfWiki(eq(WIKI_TYPE), eq(GROUP_ID), any(Date.class), eq(21));
+    verify(noteService).getRecentNotesOfWiki(eq(WIKI_TYPE), eq(GROUP_ID), any(Date.class), eq(51));
+    verify(noteService).getRecentNotesOfWiki(eq(WIKI_TYPE), eq(GROUP_ID), any(Date.class), eq(2));
+  }
+
+  /**
+   * A user who can't view the space reads nothing with {@code since} either:
+   * the access check comes before the query. A blank {@code since} reads the
+   * whole tree as without it. Mutants: the query run before the view check;
+   * a blank {@code since} read as a date.
+   */
+  @Test
+  public void getSpaceNoteTreeWithSinceChecksTheSpaceFirstAndBlankIsTheTree() throws Exception { // NOSONAR
+    Space space = mockSpace();
+    when(spaceService.getSpaceById(SPACE_ID)).thenReturn(space);
+    when(spaceService.canViewSpace(space, USER)).thenReturn(false);
+
+    assertThrows(IllegalAccessException.class, () -> tool.getSpaceNoteTree(SPACE_ID, "2026-12-10", 5));
+    verify(noteService, never()).getRecentNotesOfWiki(any(), any(), any(), anyInt());
+
+    when(spaceService.canViewSpace(space, USER)).thenReturn(true);
+    Wiki wiki = mockWiki();
+    Page root = mockPage("1", "Root");
+    when(wikiService.getWikiByTypeAndOwner(WIKI_TYPE, GROUP_ID)).thenReturn(wiki);
+    when(wiki.getWikiHome()).thenReturn(root);
+    when(noteService.getNoteById("1")).thenReturn(root);
+    when(noteService.getChildrenNoteOf(root, false, false)).thenReturn(Collections.emptyList());
+
+    Object blank = runWithStaticMocks(() -> tool.getSpaceNoteTree(SPACE_ID, "  ", null));
+
+    assertTrue(blank instanceof NoteRootTreeModel);
+    verify(noteService, never()).getRecentNotesOfWiki(any(), any(), any(), anyInt());
   }
 
   @Test(expected = ObjectNotFoundException.class)
