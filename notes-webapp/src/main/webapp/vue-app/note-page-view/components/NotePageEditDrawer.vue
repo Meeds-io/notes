@@ -30,7 +30,7 @@
     @closed="reset"
     @expand-updated="expanded = $event">
     <template #content>
-      <div class="white pa-5">
+      <div class="application-background pa-5">
         <note-rich-editor
           ref="richEditor"
           v-model="pageContent"
