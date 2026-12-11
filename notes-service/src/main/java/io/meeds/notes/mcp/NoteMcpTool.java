@@ -1352,6 +1352,14 @@ public class NoteMcpTool implements McpToolPlugin {
     });
   }
 
+  /**
+   * Builds the tree model of a space's home note, with its own dates and every
+   * nested note under it.
+   *
+   * @param rootNote the space's home note
+   * @param spaceId the space's id
+   * @return the home note with its created and updated dates and its child notes
+   */
   private NoteRootTreeModel toNoteRootTreeModel(Page rootNote, long spaceId) {
     NoteLinks links = new NoteLinks();
     NoteRootTreeModel rootTreeModel = new NoteRootTreeModel(Long.parseLong(rootNote.getId()),
@@ -1365,6 +1373,14 @@ public class NoteMcpTool implements McpToolPlugin {
     return rootTreeModel;
   }
 
+  /**
+   * Builds the tree model of one note: its id, title, link, created and updated
+   * dates, and its child notes.
+   *
+   * @param note the note to model
+   * @param links the builder of the note's link
+   * @return the note's tree node
+   */
   @SneakyThrows
   private NoteTreeModel toNoteTreeModel(Page note, NoteLinks links) {
     NoteTreeModel noteTreeModel = new NoteTreeModel(Long.parseLong(note.getId()),
