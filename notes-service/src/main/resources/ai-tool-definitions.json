@@ -314,7 +314,7 @@
         "properties": {
           "query": {
             "type": "string",
-            "description": "Words to search for in note titles and contents. Plain text, not a regular expression and not a note id. An empty query lists the most recently updated notes first (use it to find the user's last note)."
+            "description": "Words to search for in note titles and contents. Plain text, not a regular expression and not a note id. An empty query lists the most recently updated notes first (use it to find the user's last note), but a note published to the stream or saved a moment ago may be missing from the results: to list a space's notes of a period (created or updated today, this week, ...), use get_space_note_tree."
           },
           "space_id": {
             "type": "integer",
