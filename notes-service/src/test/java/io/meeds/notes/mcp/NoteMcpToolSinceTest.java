@@ -63,12 +63,14 @@ public class NoteMcpToolSinceTest {
 
   /**
    * What is not a date is refused with a message naming the expected forms,
-   * not read as something else. Mutants: a lenient fallback to the epoch or
-   * to now.
+   * not read as something else, with an offset or without: the kernel's
+   * lenient parser would read 25:00:00Z as the next day. Mutants: a lenient
+   * fallback to the epoch or to now, the offset path through that parser.
    */
   @Test
   public void aValueThatIsNotADateIsRefused() {
-    for (String bad : new String[] { "yesterday", "2026-13-45", "10/12/2026", "2026-12-10T25:00:00" }) {
+    for (String bad : new String[] { "yesterday", "2026-13-45", "10/12/2026", "2026-12-10T25:00:00",
+        "2026-12-10T25:00:00Z", "2026-13-10T08:30:00+02:00", "2026-12-10T08:30:00+25:00" }) {
       IllegalArgumentException e = assertThrows(bad, IllegalArgumentException.class, () -> NoteMcpTool.parseSince(bad, PARIS));
       assertEquals("'since' must be a date YYYY-MM-DD or an ISO-8601 date-time, got '" + bad + "'", e.getMessage());
     }
