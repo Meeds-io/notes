@@ -36,7 +36,8 @@
       "permissions":[
         "*:/platform/users"
       ],
-      "system":true
+      "system":true,
+      "newsletter":true
     }
   ]
 }
