@@ -108,6 +108,7 @@ import io.meeds.notes.model.NoteFeaturedImage;
 import io.meeds.notes.model.NotePageProperties;
 import io.meeds.notes.service.NotePageViewService;
 import io.meeds.portal.plugin.AclPlugin;
+import io.meeds.portal.plugin.PagePermissionPlugin;
 import io.meeds.social.cms.service.CMSService;
 import io.meeds.social.cms.service.CMSServiceImpl;
 
@@ -2954,6 +2955,45 @@ public class TestNoteService extends BaseTest {
     assertFalse(noteService.getPageAvailableTranslationLanguages(pageNoteId, false).contains("fr"));
   }
 
+  public void testAPageNoteOfAClaimedSiteIsViewedOnlyByWhomItsContentRightsAdmit() throws Exception {
+    LayoutService layoutService = getContainer().getComponentInstanceOfType(LayoutService.class);
+    CMSService cmsService = getContainer().getComponentInstanceOfType(CMSServiceImpl.class);
+    String pageName = "claimedSitePage";
+    PageKey pageKey = new PageKey(PortalConfig.PORTAL_TYPE, PORTAL_NAME, pageName);
+    layoutService.save(new PageContext(pageKey,
+                                       new PageState(pageName,
+                                                     null,
+                                                     false,
+                                                     null,
+                                                     Collections.singletonList("*:/platform/administrators"),
+                                                     "*:/platform/administrators")));
+    Wiki wiki = getOrCreateWiki(wikiService, PortalConfig.PORTAL_TYPE, PORTAL_NAME);
+    Page home = noteService.getNoteOfNoteBookByName(PortalConfig.PORTAL_TYPE, PORTAL_NAME, "Home");
+    Page pageNote = new Page("claimedSitePageNote", "claimedSitePageNote");
+    pageNote.setOwner(IdentityConstants.SYSTEM);
+    Page note = noteService.createNote(wiki, home, pageNote);
+    cmsService.saveSettingName(NotePageViewService.CMS_CONTENT_TYPE,
+                               note.getName(),
+                               pageKey.format(),
+                               0l,
+                               getIdentityId("root"));
+    IdentityRegistry identityRegistry = getContainer().getComponentInstanceOfType(IdentityRegistry.class);
+    Identity siteReader = new Identity("claimedSiteReader", Arrays.asList(new MembershipEntry(USERS_GROUP, "*")));
+    identityRegistry.register(siteReader);
+    // sanity: on a site no plugin claims, the notebook's site decides once the content rights refuse
+    assertTrue(noteService.canViewNote(note, "claimedSiteReader"));
+
+    UserACL userAcl = getContainer().getComponentInstanceOfType(UserACL.class);
+    ClaimingPlugin.claim(userAcl, PORTAL_NAME);
+    try {
+      assertFalse(noteService.canViewNote(note, "claimedSiteReader"));
+      assertThrows(IllegalAccessException.class, () -> noteService.getNoteById(note.getId(), siteReader));
+      assertTrue(noteService.canViewNote(note, "root"));
+    } finally {
+      ClaimingPlugin.claim(userAcl, null);
+    }
+  }
+
   public void testUserNoteMoveRefusedUnderNoteTheUserCannotEdit() throws Exception {
     Page maryNote = createUserNote("mary", USER_IDENTITY, "moveRefusedOwn");
     Page rootNote = createUserNote("root", ROOT_IDENTITY, "moveRefusedForeign");
@@ -4178,6 +4218,48 @@ public class TestNoteService extends BaseTest {
 
   private Long getIdentityId(String username) {
     return Long.parseLong(identityManager.getOrCreateUserIdentity(username).getId());
+  }
+
+  /** Claims one portal site while a test sets it, admitting nobody but administrators */
+  private static final class ClaimingPlugin implements PagePermissionPlugin {
+
+    private static volatile String claimedSite;
+
+    private static boolean         registered;
+
+    static synchronized void claim(UserACL userAcl, String siteName) {
+      if (!registered) {
+        userAcl.addPagePermissionPlugin(new ClaimingPlugin());
+        registered = true;
+      }
+      claimedSite = siteName;
+    }
+
+    @Override
+    public boolean isClaimed(String siteType, String siteName) {
+      return PortalConfig.PORTAL_TYPE.equals(siteType) && claimedSite != null && claimedSite.equals(siteName);
+    }
+
+    @Override
+    public boolean hasAccessPermission(PageKey pageKey, Identity identity) {
+      return false;
+    }
+
+    @Override
+    public boolean hasEditPermission(PageKey pageKey, Identity identity) {
+      return false;
+    }
+
+    @Override
+    public boolean hasWritePermission(PageKey pageKey, Identity identity) {
+      return false;
+    }
+
+    @Override
+    public boolean hasContentEditPermission(PageKey pageKey, String contentType, String contentName, Identity identity) {
+      return false;
+    }
+
   }
 
 }
