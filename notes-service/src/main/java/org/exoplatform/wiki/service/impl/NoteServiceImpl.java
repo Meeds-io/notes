@@ -723,6 +723,10 @@ public class NoteServiceImpl implements NoteService {
       return canEditNote(page, username);
     } else if (TC_NOTE_TYPE.equals(wikiType) && TC_NOTE_NAME.equals(page.getName())) {
       return true;
+    } else if (isOfClaimedSite(page) && isCmsNote(page)) {
+      // A plugin answers who views the site's pages, which the content rights
+      // ask: the notebook's site does not decide
+      return cmsService.hasAccessPermission(Utils.getIdentity(username), NotePageViewService.CMS_CONTENT_TYPE, page.getName());
     } else if (isCmsNote(page)
                && cmsService.hasAccessPermission(Utils.getIdentity(username),
                                                  NotePageViewService.CMS_CONTENT_TYPE,
@@ -788,6 +792,16 @@ public class NoteServiceImpl implements NoteService {
     String wikiType = StringUtils.isBlank(page.getWikiType()) ? WikiType.GROUP.name() : page.getWikiType();
     return StringUtils.equalsIgnoreCase(wikiType, notebookKey.getType())
            && StringUtils.equals(notebookKey.getId(), page.getWikiOwner());
+  }
+
+  /**
+   * @return whether a plugin answers the page checks of the note's notebook
+   *         site
+   */
+  private boolean isOfClaimedSite(Page page) {
+    String siteType = StringUtils.isBlank(page.getWikiType()) ? PortalConfig.GROUP_TYPE
+                                                                : page.getWikiType().toLowerCase(Locale.ROOT);
+    return userAcl.isClaimedSite(siteType, page.getWikiOwner());
   }
 
   private boolean isTermsAndConditionsNote(Page page) {
