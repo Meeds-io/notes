@@ -170,9 +170,12 @@ public class NotePageViewRestTest extends AbstractResourceTest { // NOSONAR
     assertEquals(pageContent, notePage.getContent());
 
     ContainerResponse response = getNotePageResponse(pageNoteName, null);
+    assertTrue("a block is served to the readers its rights admit: no shared cache keeps the answer",
+               String.valueOf(response.getHttpHeaders().getFirst("Cache-Control")).contains("private"));
     String eTagValue = getETagValue(response);
     response = getNotePageWithETag(pageNoteName, null, eTagValue);
     assertEquals(304, response.getStatus());
+    assertTrue("the 304 too", String.valueOf(response.getHttpHeaders().getFirst("Cache-Control")).contains("private"));
 
     createUser(USERNAME);
     registerAdministratorUser(USERNAME);
