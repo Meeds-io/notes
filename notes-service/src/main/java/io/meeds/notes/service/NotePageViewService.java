@@ -296,6 +296,33 @@ public class NotePageViewService {
   }
 
   /**
+   * Deletes a Block of content with all it holds, for one who may edit it:
+   * the choices of the users who hid it and its hide option, its note for
+   * good, in every language, with its versions, drafts and attachments, then
+   * its setting.
+   *
+   * @param  name                    the setting name
+   * @param  currentUserAclIdentity  the user deleting it
+   * @throws ObjectNotFoundException when no setting has that name
+   * @throws IllegalAccessException  when the user may not edit the setting
+   */
+  public void deleteNotePage(String name, Identity currentUserAclIdentity) throws ObjectNotFoundException, IllegalAccessException {
+    requireEditableSetting(name, currentUserAclIdentity);
+    CMSSetting setting = cmsService.getSetting(CMS_CONTENT_TYPE, name);
+    getHiddenApplicationService().clearHiddenChoices(CMS_CONTENT_TYPE, name);
+    getHiddenApplicationService().setHideAllowed(CMS_CONTENT_TYPE, name, false);
+    Page page = getNotePage(setting, null);
+    if (page != null) {
+      try {
+        noteService.deleteNotePermanently(page.getId());
+      } catch (WikiException e) {
+        throw new IllegalStateException(String.format("The note of the Block of content %s can't be deleted", name), e);
+      }
+    }
+    cmsService.deleteSetting(currentUserAclIdentity, CMS_CONTENT_TYPE, name);
+  }
+
+  /**
    * Copies the content of a page note, in its default language and in every
    * published translation, onto the note of another setting, attributed to
    * the user: a file the source content names among the source note's

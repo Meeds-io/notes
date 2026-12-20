@@ -139,6 +139,17 @@ public interface NoteService {
   void deleteNote(String noteId);
 
   /**
+   * Deletes a note for good, with the notes below it: their versions in every
+   * language, their drafts, their metadata, their attachments and the content
+   * links their text holds. {@link #deleteNote(String)} keeps all of it, the
+   * note only marked deleted. No right is checked: the caller checks its own.
+   *
+   * @param noteId Page technical identifier
+   * @throws WikiException when the note's tree can't be read
+   */
+  void deleteNotePermanently(String noteId) throws WikiException;
+
+  /**
    * Deletes a note.
    *
    * @param noteType It can be Portal, Group, or User.

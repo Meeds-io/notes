@@ -26,6 +26,7 @@ import org.springframework.stereotype.Service;
 
 import org.exoplatform.commons.ObjectAlreadyExistsException;
 import org.exoplatform.commons.exception.ObjectNotFoundException;
+import org.exoplatform.services.security.Identity;
 
 import io.meeds.layout.model.EmailRendererSettingContext;
 import io.meeds.layout.plugin.EmailRendererPlugin;
@@ -108,6 +109,11 @@ public class NotePageViewEmailRendererPlugin implements EmailRendererPlugin {
                                                                                    sourceSettingName));
     hiddenApplicationService.copyHiddenChoices(NotePageViewService.CMS_CONTENT_TYPE, sourceSettingName, name);
     return name;
+  }
+
+  @Override
+  public void deleteSetting(String settingName, Identity identity) throws IllegalAccessException, ObjectNotFoundException {
+    notePageViewService.deleteNotePage(settingName, identity);
   }
 
   private String saveSettingName(EmailRendererSettingContext context) {
