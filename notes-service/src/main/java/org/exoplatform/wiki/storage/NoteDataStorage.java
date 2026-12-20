@@ -312,6 +312,24 @@ public class NoteDataStorage {
   }
 
   /**
+   * Deletes a page for good, with the pages below it: their versions in every
+   * language, their drafts, their moves and their links to related pages go
+   * with them. {@link #deletePage(String)} only marks a page deleted, and
+   * nothing purges what it leaves.
+   *
+   * @param pageId the page's technical identifier
+   */
+  // @ExoTransactional, the deprecated annotation, as every write of this
+  // storage: EXO-95582 moves the whole class to @ContainerTransactional
+  @ExoTransactional
+  public void deletePagePermanently(String pageId) {
+    PageEntity pageEntity = pageDAO.find(Long.parseLong(pageId));
+    if (pageEntity != null) {
+      pageDAO.delete(pageEntity);
+    }
+  }
+
+  /**
    * Recursively deletes a page and all its children pages
    *
    * @param pageEntity the root page to delete

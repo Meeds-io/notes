@@ -1085,6 +1085,61 @@ public class NoteServiceImpl implements NoteService {
   }
 
   /**
+   * {@inheritDoc}
+   */
+  @Override
+  public void deleteNotePermanently(String noteId) throws WikiException {
+    Page note = getNoteById(noteId);
+    if (note == null) {
+      return;
+    }
+    List<Page> notes = new ArrayList<>();
+    Queue<Page> queue = new LinkedList<>();
+    queue.add(note);
+    while (!queue.isEmpty()) {
+      Page current = queue.poll();
+      notes.add(current);
+      queue.addAll(getChildrenNoteOf(current, false, false));
+    }
+    removeDraftsOfNoteTree(noteId);
+    for (Page deleted : notes) {
+      deleteStoredDataOfNote(deleted);
+    }
+    dataStorage.deletePagePermanently(noteId);
+    for (Page deleted : notes) {
+      postDeletePage(deleted.getWikiType(), deleted.getWikiOwner(), deleted.getName(), deleted);
+      Utils.broadcast(listenerService, NOTE_DELETED, null, deleted);
+    }
+  }
+
+  /**
+   * Deletes what a note keeps outside its own rows: the metadata of each of
+   * its versions and of the note in each language, with a cover no other note
+   * names, the content links of its text, and its attachments. One failure
+   * leaves that part behind, logged, and the rest still goes.
+   */
+  private void deleteStoredDataOfNote(Page note) throws WikiException {
+    for (PageVersion version : dataStorage.getVersionsOfPage(note)) {
+      try {
+        deleteNoteMetadataProperties(version, version.getLang(), NOTE_METADATA_VERSION_PAGE_OBJECT_TYPE);
+      } catch (Exception e) {
+        log.error("Error while deleting the properties of the version {} of the deleted note {}", version.getId(), note.getId(), e);
+      }
+    }
+    List<String> languages = new ArrayList<>(dataStorage.getPageAvailableTranslationLanguages(Long.parseLong(note.getId())));
+    languages.add(null);
+    for (String lang : languages) {
+      try {
+        deleteNoteMetadataProperties(note, lang, NOTE_METADATA_PAGE_OBJECT_TYPE);
+      } catch (Exception e) {
+        log.error("Error while deleting the properties of the deleted note {} in language {}", note.getId(), lang, e);
+      }
+      processPageContent(note.getId(), "", lang);
+    }
+    attachmentService.deleteAttachments(note.getAttachmentObjectType(), note.getId());
+  }
+
+  /**
    * Removes the drafts of a note and of every note below it, with their
    * metadata, before the note is deleted: a deleted note keeps no draft.
    *
