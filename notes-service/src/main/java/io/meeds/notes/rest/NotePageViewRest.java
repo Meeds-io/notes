@@ -72,6 +72,9 @@ public class NotePageViewRest implements ResourceContainer {
   private static final Log          LOG              = ExoLogger.getLogger(NotePageViewRest.class);
 
   static {
+    // Private: the answer is its reader's, whom the content's rights admit,
+    // and no shared cache serves it to another user
+    CACHE_CONTROL.setPrivate(true);
     CACHE_CONTROL.setMaxAge(CACHE_IN_SECONDS);
     CACHE_CONTROL.setMustRevalidate(true);
   }
