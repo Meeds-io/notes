@@ -21,7 +21,12 @@ package io.meeds.notes.service;
 import static org.junit.Assert.assertThrows;
 
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
@@ -33,6 +38,8 @@ import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Random;
+
+import org.exoplatform.wiki.jpa.dao.PageVersionDAO;
 
 import org.exoplatform.commons.ObjectAlreadyExistsException;
 import org.exoplatform.commons.exception.ObjectNotFoundException;
@@ -71,6 +78,7 @@ import io.meeds.notes.model.NoteFeaturedImage;
 import io.meeds.notes.model.NotePageProperties;
 import io.meeds.social.cms.service.CMSService;
 import io.meeds.social.cms.service.CMSServiceImpl;
+import io.meeds.social.hidden.service.HiddenApplicationService;
 import io.meeds.social.util.JsonUtils;
 
 import lombok.SneakyThrows;
@@ -240,6 +248,71 @@ public class NotePageViewServiceTest extends BaseTest { // NOSONAR
 
     assertEquals(content, target.getContent());
     assertNull(attachmentService.getAttachment(WikiPageAttachmentPlugin.OBJECT_TYPE, target.getId(), fileId));
+  }
+
+  /**
+   * A Block of content's deletion leaves nothing of it: its note is deleted
+   * for good, not only marked deleted, with its versions in every language
+   * and its attachment's file, then its hide option, the choices of those who
+   * hid it and its setting. One who may not edit it deletes nothing, and
+   * another block of the same page keeps everything. The mutants that mark
+   * the note deleted, keep its versions, its attachment or its setting, or
+   * skip the right, fail it.
+   */
+  public void testDeleteNotePageLeavesNothingOfTheBlock() throws Exception {
+    String name = PAGE_NOTE_NAME_PREFIX + RANDOM.nextLong();
+    String otherName = PAGE_NOTE_NAME_PREFIX + RANDOM.nextLong();
+    String pageReference = createPage(PAGE_NAME_PREFIX + RANDOM.nextLong(), USERS_GROUP, ADMINISTRATORS_GROUP);
+    cmsService.saveSettingName(NotePageViewService.CMS_CONTENT_TYPE, name, pageReference, 0l, USER_IDENTITY_ID);
+    cmsService.saveSettingName(NotePageViewService.CMS_CONTENT_TYPE, otherName, pageReference, 0l, USER_IDENTITY_ID);
+    createUser(USERNAME);
+    createUser(INTERNAL_USERNAME);
+    org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+    org.exoplatform.services.security.Identity internalUser = registerInternalUser(INTERNAL_USERNAME);
+    long userIdentityId = Long.parseLong(identityManager.getOrCreateUserIdentity(USERNAME).getId());
+    PageVersionDAO pageVersionDAO = getContainer().getComponentInstanceOfType(PageVersionDAO.class);
+
+    String noteId = notePageViewService.saveNotePage(name, "first", null, administrator).getId();
+    notePageViewService.saveNotePage(name, "second", null, administrator);
+    notePageViewService.createNoteTranslation(name, "fr content", "fr", administrator);
+    String fileId = writeFile();
+    attachmentService.createAttachment(fileId, WikiPageAttachmentPlugin.OBJECT_TYPE, noteId, null, userIdentityId, Collections.emptyMap());
+    String otherId = notePageViewService.saveNotePage(otherName, "other first", null, administrator).getId();
+    notePageViewService.saveNotePage(otherName, "other", null, administrator);
+    notePageViewService.createNoteTranslation(otherName, "other fr", "fr", administrator);
+    String otherFileId = writeFile();
+    attachmentService.createAttachment(otherFileId, WikiPageAttachmentPlugin.OBJECT_TYPE, otherId, null, userIdentityId, Collections.emptyMap());
+    assertFalse(pageVersionDAO.findVersionsByPage(Long.parseLong(noteId)).isEmpty());
+    int otherVersions = pageVersionDAO.findVersionsByPage(Long.parseLong(otherId)).size();
+    assertTrue(otherVersions > 0);
+    // Social's hidden applications are a Spring service this container does
+    // not hold: the service resolves it at first use, stubbed here on a spy
+    HiddenApplicationService hiddenApplicationService = mock(HiddenApplicationService.class);
+    NotePageViewService service = spy(notePageViewService);
+    doReturn(hiddenApplicationService).when(service).getHiddenApplicationService();
+
+    assertThrows(ObjectNotFoundException.class, () -> service.deleteNotePage(name + "22", administrator));
+    assertThrows(IllegalAccessException.class, () -> service.deleteNotePage(name, internalUser));
+    assertEquals("second", notePageViewService.getNotePage(name, null).getContent());
+    verifyNoInteractions(hiddenApplicationService);
+
+    service.deleteNotePage(name, administrator);
+
+    verify(hiddenApplicationService).clearHiddenChoices(NotePageViewService.CMS_CONTENT_TYPE, name);
+    verify(hiddenApplicationService).setHideAllowed(NotePageViewService.CMS_CONTENT_TYPE, name, false);
+    verifyNoMoreInteractions(hiddenApplicationService);
+
+    restartTransaction();
+    assertFalse(cmsService.isSettingNameExists(NotePageViewService.CMS_CONTENT_TYPE, name));
+    assertNull("deleted for good: a note only marked deleted is still read by its id", noteService.getNoteById(noteId));
+    assertTrue(pageVersionDAO.findVersionsByPage(Long.parseLong(noteId)).isEmpty());
+    assertTrue(attachmentService.getAttachmentFileIds(WikiPageAttachmentPlugin.OBJECT_TYPE, noteId).isEmpty());
+    assertNull(fileService.getFile(Long.parseLong(fileId)));
+
+    assertTrue(cmsService.isSettingNameExists(NotePageViewService.CMS_CONTENT_TYPE, otherName));
+    assertEquals("other", notePageViewService.getNotePage(otherName, null).getContent());
+    assertEquals(otherVersions, pageVersionDAO.findVersionsByPage(Long.parseLong(otherId)).size());
+    assertEquals(List.of(otherFileId), attachmentService.getAttachmentFileIds(WikiPageAttachmentPlugin.OBJECT_TYPE, otherId));
   }
 
   /**

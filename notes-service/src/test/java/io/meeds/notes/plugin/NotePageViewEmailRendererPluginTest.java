@@ -65,6 +65,18 @@ public class NotePageViewEmailRendererPluginTest {
   @Mock
   private CMSService                      cmsService;
 
+  /** The deletion is the owning Service's, its refusals included */
+  @Test
+  public void testADeletionIsTransferredToTheServiceWithItsRefusals() throws Exception {
+    plugin.deleteSetting(NAME, MANAGER);
+
+    verify(notePageViewService).deleteNotePage(NAME, MANAGER);
+
+    doThrow(new IllegalAccessException("refused")).when(notePageViewService).deleteNotePage(NAME, MANAGER);
+
+    assertThrows(IllegalAccessException.class, () -> plugin.deleteSetting(NAME, MANAGER));
+  }
+
   @Mock
   private NotePageViewService             notePageViewService;
 
