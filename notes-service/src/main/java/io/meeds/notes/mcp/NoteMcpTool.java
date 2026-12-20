@@ -138,6 +138,30 @@ public class NoteMcpTool implements McpToolPlugin {
    */
   static final int                MAX_SEARCH_WINDOW    = 10_000;
 
+  /**
+   * What {@code search_notes} answers when words of three or more found no
+   * note (EXO-97909): a note matches only when it holds all the words, so one
+   * shorter search may still find it, and no more after that. The specialists
+   * on Mistral 5 Nano searched an absent note 4 to 7 times before saying it
+   * was not found.
+   */
+  static final String             NO_NOTE_HOLDS_ALL_WORDS_HINT =
+                                                       "No note holds all of these words. Search once more with only the one or two most "
+                                                           + "distinctive words of what the user asked for; if that finds nothing either, "
+                                                           + "say that no such note was found, and search no more.";
+
+  /**
+   * What {@code search_notes} answers when one or two words found no note
+   * (EXO-97909): searching again with other forms of the same words finds
+   * nothing more.
+   */
+  static final String             NO_NOTE_HOLDS_THESE_WORDS_HINT =
+                                                         "No note holds these words. Say that no such note was found, "
+                                                             + "and do not search again with other forms or spellings of the same words.";
+
+  /** The most words a search that found nothing is not worth shortening again. */
+  private static final int        FEW_WORDS            = 2;
+
   private static final Log        LOG              = ExoLogger.getLogger(NoteMcpTool.class);
 
   /**
@@ -756,7 +780,9 @@ public class NoteMcpTool implements McpToolPlugin {
    * @param limit the most hits, {@value McpToolPlugin#DEFAULT_LIMIT} when null
    *          or 0, clamped to 1 and {@value #MAX_LIMIT}
    * @param isFavorites true to search the current user's favorite notes only
-   * @return the page of hits, with whether more follow and where
+   * @return the page of hits, with whether more follow and where; a first
+   *         page of words that found no note carries a hint to say so rather
+   *         than search again (EXO-97909)
    */
   @SneakyThrows
   public NoteSearchCollectionModel searchNotes(String query,
@@ -796,7 +822,28 @@ public class NoteMcpTool implements McpToolPlugin {
                                             .filter(Objects::nonNull)
                                             .map(note -> toNoteSearchHitModel(note, links, spaces))
                                             .toList();
-    return new NoteSearchCollectionModel(notes, usedLimit, hasMore, hasMore ? nextOffset : null);
+    return new NoteSearchCollectionModel(notes, usedLimit, hasMore, hasMore ? nextOffset : null, notFoundHint(query, usedOffset, notes));
+  }
+
+  /**
+   * Says what to do after a search by words that found no note on its first
+   * page, so that the assistant says so instead of searching again
+   * (EXO-97909): three words or more may be shortened once, one or two words
+   * are not worth another search.
+   *
+   * @param query the words searched for
+   * @param offset the hits skipped
+   * @param notes the notes found
+   * @return {@link #NO_NOTE_HOLDS_ALL_WORDS_HINT} or
+   *         {@link #NO_NOTE_HOLDS_THESE_WORDS_HINT} for a first page of words
+   *         that found nothing; null for a blank query, a later page, or a
+   *         page with a note
+   */
+  private static String notFoundHint(String query, int offset, List<NoteSearchHitModel> notes) {
+    if (StringUtils.isBlank(query) || offset > 0 || !notes.isEmpty()) {
+      return null;
+    }
+    return StringUtils.split(query.strip()).length > FEW_WORDS ? NO_NOTE_HOLDS_ALL_WORDS_HINT : NO_NOTE_HOLDS_THESE_WORDS_HINT;
   }
 
   /**

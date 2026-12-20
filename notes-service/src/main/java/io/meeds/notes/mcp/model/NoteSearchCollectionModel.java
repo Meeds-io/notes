@@ -32,6 +32,9 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  *          was clamped
  * @param hasMore whether more notes match after this page
  * @param nextOffset the offset of the next page, null when there is none
+ * @param hint what the assistant does when a search by words found no note,
+ *          so that it says so rather than searching again (EXO-97909); null
+ *          otherwise, and then left out of the JSON
  */
 @JsonInclude(value = Include.NON_NULL)
 public record NoteSearchCollectionModel(
@@ -41,5 +44,6 @@ public record NoteSearchCollectionModel(
                                         @JsonProperty("has_more")
                                         boolean hasMore,
                                         @JsonProperty("next_offset")
-                                        Integer nextOffset) {
+                                        Integer nextOffset,
+                                        String hint) {
 }

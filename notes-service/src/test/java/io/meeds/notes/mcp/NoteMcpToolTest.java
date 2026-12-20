@@ -2168,6 +2168,37 @@ public class NoteMcpToolTest {
     assertEquals("Space", hit.get("space").get("name").asString());
     verify(noteService, never()).canEditNote(any(Page.class), anyString());
     verify(noteService, never()).getNoteById(anyString());
+    assertFalse("a search that found a note gives no hint", JSON.valueToTree(result).has("hint"));
+  }
+
+  /**
+   * A search by words that found no note says what to do next, so that the
+   * assistant says no such note was found rather than searching again
+   * (EXO-97909): three words or more may be shortened once to the one or two
+   * most distinctive ones, one or two words are not searched again. A blank
+   * query, which lists the latest notes, and a later page give no hint.
+   * Mutants: the word threshold moved by one; the offset or the blank-query
+   * guard removed; the found-note guard removed (the compact-hits test).
+   */
+  @Test
+  public void searchNotesShouldSayWhatToDoWhenWordsFindNoNote() throws Exception { // NOSONAR
+    mockSearchResults(List.of());
+
+    NoteSearchCollectionModel threeWords = runWithConversationAndStaticMocks(() -> tool.searchNotes(" Zebra migration plan ",
+                                                                                                    null,
+                                                                                                    null,
+                                                                                                    null,
+                                                                                                    null));
+    assertEquals(NoteMcpTool.NO_NOTE_HOLDS_ALL_WORDS_HINT, threeWords.hint());
+    assertEquals(NoteMcpTool.NO_NOTE_HOLDS_ALL_WORDS_HINT, JSON.valueToTree(threeWords).get("hint").asString());
+    assertEquals(NoteMcpTool.NO_NOTE_HOLDS_THESE_WORDS_HINT,
+                 runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra  migration", null, null, null, null)).hint());
+    assertEquals(NoteMcpTool.NO_NOTE_HOLDS_THESE_WORDS_HINT,
+                 runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra", null, null, null, null)).hint());
+    assertNull("a blank query lists the latest notes",
+               runWithConversationAndStaticMocks(() -> tool.searchNotes(" ", null, null, null, null)).hint());
+    assertNull("a later page says nothing about the search",
+               runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra migration plan", null, 4, 2, null)).hint());
   }
 
   /**
