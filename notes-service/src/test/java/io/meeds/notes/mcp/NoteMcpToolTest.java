@@ -2172,13 +2172,13 @@ public class NoteMcpToolTest {
   }
 
   /**
-   * A search by words that found no note says what to do next, so that the
-   * assistant says no such note was found rather than searching again
-   * (EXO-97909): three words or more may be shortened once to the one or two
-   * most distinctive ones, one or two words are not searched again. A blank
-   * query, which lists the latest notes, and a later page give no hint.
-   * Mutants: the word threshold moved by one; the offset or the blank-query
-   * guard removed; the found-note guard removed (the compact-hits test).
+   * A search by words with no hit says what to do next, so that the assistant
+   * says no such note was found rather than searching again (EXO-97909): three
+   * words or more may be searched once more with fewer words in their shortest
+   * form, one or two words once more with a shorter form. A blank query, which
+   * lists the latest notes, and a later page give no hint. Mutants: the word
+   * threshold moved by one; the offset or the blank-query guard removed; the
+   * hit guard removed (the compact-hits test).
    */
   @Test
   public void searchNotesShouldSayWhatToDoWhenWordsFindNoNote() throws Exception { // NOSONAR
@@ -2189,16 +2189,70 @@ public class NoteMcpToolTest {
                                                                                                     null,
                                                                                                     null,
                                                                                                     null));
-    assertEquals(NoteMcpTool.NO_NOTE_HOLDS_ALL_WORDS_HINT, threeWords.hint());
-    assertEquals(NoteMcpTool.NO_NOTE_HOLDS_ALL_WORDS_HINT, JSON.valueToTree(threeWords).get("hint").asString());
-    assertEquals(NoteMcpTool.NO_NOTE_HOLDS_THESE_WORDS_HINT,
-                 runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra  migration", null, null, null, null)).hint());
-    assertEquals(NoteMcpTool.NO_NOTE_HOLDS_THESE_WORDS_HINT,
-                 runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra", null, null, null, null)).hint());
+    String allWords = "No note holds all of these words. Each word already finds the longer words that start with it, "
+        + "so search once more with only the one or two most distinctive words, each in its shortest form (a singular "
+        + "rather than a plural); if that finds nothing either, say that no such note was found, and search no more.";
+    assertEquals(allWords, threeWords.hint());
+    assertEquals(allWords, JSON.valueToTree(threeWords).get("hint").asString());
+    String theseWords = "No note holds these words. Each word already finds the longer words that start with it, so "
+        + "another spelling or a longer form finds nothing more. If a word has a shorter form (a singular for a "
+        + "plural), search once more with it; otherwise, or if that finds nothing either, say that no such note was "
+        + "found, and search no more.";
+    assertEquals(theseWords, runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra  migration", null, null, null, null)).hint());
+    assertEquals(theseWords, runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebras", null, null, null, null)).hint());
     assertNull("a blank query lists the latest notes",
                runWithConversationAndStaticMocks(() -> tool.searchNotes(" ", null, null, null, null)).hint());
     assertNull("a later page says nothing about the search",
                runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra migration plan", null, 4, 2, null)).hint());
+  }
+
+  /**
+   * A search restricted to a space, to the favorites or to both names that
+   * scope in its hint and asks not to search without the restriction: the
+   * note may exist outside it, and the user asked within it. A space id of 0
+   * restricts nothing. Mutants: either restriction ignored; the two swapped;
+   * the restriction sentence added to an unrestricted search.
+   */
+  @Test
+  public void searchNotesShouldNameTheScopeWhenWordsFindNoNote() throws Exception { // NOSONAR
+    mockSearchResults(List.of());
+
+    assertEquals("No note in this space holds these words. Each word already finds the longer words that start with "
+        + "it, so another spelling or a longer form finds nothing more. If a word has a shorter form (a singular for "
+        + "a plural), search once more in this space with it; otherwise, or if that finds nothing either, say that no "
+        + "such note was found in this space, and search no more. Do not search again without space_id.",
+                 runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra", SPACE_ID, null, null, null)).hint());
+    assertEquals("No note among the user's favorite notes holds all of these words. Each word already finds the "
+        + "longer words that start with it, so search once more among the user's favorite notes with only the one "
+        + "or two most distinctive words, each in its shortest form (a singular rather than a plural); if that finds "
+        + "nothing either, say that no such note was found among the user's favorite notes, and search no more. "
+        + "Do not search again without is_favorites.",
+                 runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra migration plan", null, null, null, true)).hint());
+    String bothScopes = runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra", SPACE_ID, null, null, true)).hint();
+    assertTrue(bothScopes, bothScopes.startsWith("No note among the user's favorite notes of this space holds these words."));
+    assertTrue(bothScopes, bothScopes.contains("say that no such note was found among the user's favorite notes of this space,"));
+    assertTrue(bothScopes, bothScopes.endsWith(" Do not search again without space_id or is_favorites."));
+    String noScope = runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra", 0L, null, null, false)).hint();
+    assertTrue(noScope, noScope.startsWith("No note holds these words."));
+    assertFalse(noScope, noScope.contains("Do not search again without"));
+  }
+
+  /**
+   * The hint is decided on the search engine's hits, before the ones the user
+   * cannot read are dropped: a first page whose hits were all dropped gives no
+   * hint, since the words did match, and keeps its next page. Mutant: the hint
+   * decided on the readable hits.
+   */
+  @Test
+  public void searchNotesShouldGiveNoHintWhenHitsAreOnlyUnreadable() throws Exception { // NOSONAR
+    mockSearchResults(List.of(NOTE_ID, NOTE_ID + 1, NOTE_ID + 2));
+
+    NoteSearchCollectionModel result = runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra", null, null, 2, null));
+
+    assertTrue(result.notes().isEmpty());
+    assertTrue(result.hasMore());
+    assertNull("hits the user cannot read say nothing about the words", result.hint());
+    assertFalse(JSON.valueToTree(result).has("hint"));
   }
 
   /**

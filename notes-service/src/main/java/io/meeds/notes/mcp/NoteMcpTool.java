@@ -139,28 +139,50 @@ public class NoteMcpTool implements McpToolPlugin {
   static final int                MAX_SEARCH_WINDOW    = 10_000;
 
   /**
-   * What {@code search_notes} answers when words of three or more found no
-   * note (EXO-97909): a note matches only when it holds all the words, so one
-   * shorter search may still find it, and no more after that. The specialists
-   * on Mistral 5 Nano searched an absent note 4 to 7 times before saying it
-   * was not found.
+   * What {@code search_notes} answers when three words or more found no note,
+   * its {@code %1$s} being the scope searched (EXO-97909). A note matches only
+   * when it holds all the words, and each word already matches the longer
+   * words it starts, so one search with fewer words, each in its shortest
+   * form, may still find it, and no more after that.
    */
-  static final String             NO_NOTE_HOLDS_ALL_WORDS_HINT =
-                                                       "No note holds all of these words. Search once more with only the one or two most "
-                                                           + "distinctive words of what the user asked for; if that finds nothing either, "
-                                                           + "say that no such note was found, and search no more.";
+  static final String             NO_NOTE_HOLDS_ALL_WORDS_HINT   =
+                                                                 "No note%1$s holds all of these words. Each word already finds the longer "
+                                                                     + "words that start with it, so search once more%1$s with only the one or "
+                                                                     + "two most distinctive words, each in its shortest form (a singular rather "
+                                                                     + "than a plural); if that finds nothing either, say that no such note was "
+                                                                     + "found%1$s, and search no more.";
 
   /**
-   * What {@code search_notes} answers when one or two words found no note
-   * (EXO-97909): searching again with other forms of the same words finds
-   * nothing more.
+   * What {@code search_notes} answers when one or two words found no note,
+   * its {@code %1$s} being the scope searched (EXO-97909). Each word already
+   * matches the longer words it starts, so only a shorter form of a word may
+   * find more: another spelling or a longer form finds nothing more.
    */
   static final String             NO_NOTE_HOLDS_THESE_WORDS_HINT =
-                                                         "No note holds these words. Say that no such note was found, "
-                                                             + "and do not search again with other forms or spellings of the same words.";
+                                                                 "No note%1$s holds these words. Each word already finds the longer words "
+                                                                     + "that start with it, so another spelling or a longer form finds nothing "
+                                                                     + "more. If a word has a shorter form (a singular for a plural), search once "
+                                                                     + "more%1$s with it; otherwise, or if that finds nothing either, say that no "
+                                                                     + "such note was found%1$s, and search no more.";
 
-  /** The most words a search that found nothing is not worth shortening again. */
-  private static final int        FEW_WORDS            = 2;
+  /**
+   * What a hint adds when the search was restricted to a space or to the
+   * favorites, its {@code %s} naming the restricting arguments: the note may
+   * exist outside them, and the user asked within them.
+   */
+  static final String             KEEP_SCOPE_HINT                = " Do not search again without %s.";
+
+  /** The scope of a search restricted to a space. */
+  static final String             SPACE_SCOPE                    = " in this space";
+
+  /** The scope of a search restricted to the favorites. */
+  static final String             FAVORITES_SCOPE                = " among the user's favorite notes";
+
+  /** The scope of a search restricted to the favorites of a space. */
+  static final String             SPACE_FAVORITES_SCOPE          = " among the user's favorite notes of this space";
+
+  /** The most words a search that found nothing is not worth shortening to fewer words. */
+  private static final int        FEW_WORDS                      = 2;
 
   private static final Log        LOG              = ExoLogger.getLogger(NoteMcpTool.class);
 
@@ -781,8 +803,9 @@ public class NoteMcpTool implements McpToolPlugin {
    *          or 0, clamped to 1 and {@value #MAX_LIMIT}
    * @param isFavorites true to search the current user's favorite notes only
    * @return the page of hits, with whether more follow and where; a first
-   *         page of words that found no note carries a hint to say so rather
-   *         than search again (EXO-97909)
+   *         page of words on which the search engine found no hit carries a
+   *         hint to say so in the scope searched, rather than search again
+   *         (EXO-97909)
    */
   @SneakyThrows
   public NoteSearchCollectionModel searchNotes(String query,
@@ -822,28 +845,64 @@ public class NoteMcpTool implements McpToolPlugin {
                                             .filter(Objects::nonNull)
                                             .map(note -> toNoteSearchHitModel(note, links, spaces))
                                             .toList();
-    return new NoteSearchCollectionModel(notes, usedLimit, hasMore, hasMore ? nextOffset : null, notFoundHint(query, usedOffset, notes));
+    return new NoteSearchCollectionModel(notes, usedLimit, hasMore, hasMore ? nextOffset : null, notFoundHint(query, usedOffset, results.isEmpty(), data));
   }
 
   /**
-   * Says what to do after a search by words that found no note on its first
-   * page, so that the assistant says so instead of searching again
-   * (EXO-97909): three words or more may be shortened once, one or two words
-   * are not worth another search.
+   * Says what to do after a search by words on which the search engine found
+   * no hit on its first page, so that the assistant says so instead of
+   * searching again (EXO-97909): three words or more may be searched once more
+   * with fewer words, one or two words once more with a shorter form, both
+   * within the space or the favorites the search was restricted to. The hint
+   * is decided on the engine's hits, before the ones the user cannot read are
+   * dropped: a page emptied by that filter says nothing about the words.
    *
    * @param query the words searched for
    * @param offset the hits skipped
-   * @param notes the notes found
+   * @param noHit whether the search engine returned no hit
+   * @param data the search, holding its space and favorites restriction
    * @return {@link #NO_NOTE_HOLDS_ALL_WORDS_HINT} or
-   *         {@link #NO_NOTE_HOLDS_THESE_WORDS_HINT} for a first page of words
-   *         that found nothing; null for a blank query, a later page, or a
-   *         page with a note
+   *         {@link #NO_NOTE_HOLDS_THESE_WORDS_HINT} in the scope searched, with
+   *         {@link #KEEP_SCOPE_HINT} for a restricted one, for a first page of
+   *         words with no hit; null for a blank query, a later page, or a page
+   *         with a hit
    */
-  private static String notFoundHint(String query, int offset, List<NoteSearchHitModel> notes) {
-    if (StringUtils.isBlank(query) || offset > 0 || !notes.isEmpty()) {
+  private static String notFoundHint(String query, int offset, boolean noHit, WikiSearchData data) {
+    if (StringUtils.isBlank(query) || offset > 0 || !noHit) {
       return null;
     }
-    return StringUtils.split(query.strip()).length > FEW_WORDS ? NO_NOTE_HOLDS_ALL_WORDS_HINT : NO_NOTE_HOLDS_THESE_WORDS_HINT;
+    boolean inSpace = CollectionUtils.isNotEmpty(data.getSpaceIds());
+    boolean inFavorites = data.isFavorites();
+    String scope = searchScope(inSpace, inFavorites);
+    String hint = String.format(StringUtils.split(query.strip()).length > FEW_WORDS ? NO_NOTE_HOLDS_ALL_WORDS_HINT
+                                                                                    : NO_NOTE_HOLDS_THESE_WORDS_HINT,
+                                scope);
+    if (!inSpace && !inFavorites) {
+      return hint;
+    }
+    String restriction = "is_favorites";
+    if (inSpace) {
+      restriction = inFavorites ? "space_id or is_favorites" : "space_id";
+    }
+    return hint + String.format(KEEP_SCOPE_HINT, restriction);
+  }
+
+  /**
+   * Names where a search looked, for its not-found hint.
+   *
+   * @param inSpace whether the search was restricted to a space
+   * @param inFavorites whether the search was restricted to the favorites
+   * @return {@link #SPACE_SCOPE}, {@link #FAVORITES_SCOPE},
+   *         {@link #SPACE_FAVORITES_SCOPE}, or empty for an unrestricted search
+   */
+  private static String searchScope(boolean inSpace, boolean inFavorites) {
+    if (inSpace && inFavorites) {
+      return SPACE_FAVORITES_SCOPE;
+    }
+    if (inSpace) {
+      return SPACE_SCOPE;
+    }
+    return inFavorites ? FAVORITES_SCOPE : "";
   }
 
   /**
