@@ -2287,8 +2287,11 @@ public class NoteMcpToolTest {
   public void searchNotesShouldSearchNothingInASpaceTheUserIsNotAMemberOf() throws Exception { // NOSONAR
     String expected = "Nothing was searched: space_id is not a space whose notes the user can search (they are not a "
         + "member of it, or no such space exists). Tell the user so. Unless they ask, do not call search_notes "
-        + "again without this space_id, and do not search any other space.";
+        + "again, with this space_id or without it, and do not search any other space.";
     mockSpaceMember(mockSpace(), false);
+    ObjectPageList noHit = mock(ObjectPageList.class);
+    lenient().when(noHit.getAll()).thenReturn(List.of());
+    lenient().when(noteService.search(any(WikiSearchData.class))).thenReturn(noHit);
 
     NoteSearchCollectionModel notMember = runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra",
                                                                                                    SPACE_ID,

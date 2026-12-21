@@ -205,13 +205,14 @@ public class NoteMcpTool implements McpToolPlugin {
    * so nothing was searched (EXO-98020). The same words for a missing space
    * and for a space the user is not a member of, so the answer says nothing
    * of whether the space exists; and no search elsewhere, by name of the
-   * argument too, since the user asked within that space.
+   * argument too, since the user asked within that space, nor again in it,
+   * which would answer the same.
    */
   static final String             NOT_A_SEARCHABLE_SPACE_HINT    =
                                                               "Nothing was searched: space_id is not a space whose notes the user can "
                                                                   + "search (they are not a member of it, or no such space exists). "
-                                                                  + "Tell the user so. Unless they ask, do not call search_notes again "
-                                                                  + "without this space_id, and do not search any other space.";
+                                                                  + "Tell the user so. Unless they ask, do not call search_notes again, "
+                                                                  + "with this space_id or without it, and do not search any other space.";
 
   /**
    * What {@code get_space_note_tree} and {@code create_space_note} answer for
