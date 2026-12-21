@@ -139,34 +139,58 @@ public class NoteMcpTool implements McpToolPlugin {
   static final int                MAX_SEARCH_WINDOW    = 10_000;
 
   /**
+   * What both not-found hints say first, after the words found nothing
+   * (EXO-98001). The assistant often runs several searches in one round, one
+   * in the user's words and one with the subject's English name: when another
+   * one found notes, those hits hold a title only, so the ones whose title
+   * may be about the subject are read first. When none of them is, the hint's
+   * one bounded retry follows. Its {@code %1$s} is the scope searched: a note
+   * another search found outside the space or the favorites asked about is
+   * no answer to it.
+   */
+  static final String             OTHER_SEARCH_FOUND_HINT        =
+                                                          " If another search of this turn found notes%1$s, first read with get_note "
+                                                              + "those whose title may be about the subject; if one is, answer from it "
+                                                              + "and search no more.";
+
+  /**
    * What {@code search_notes} answers when three words or more found no note,
    * its {@code %1$s} being the scope searched (EXO-97909). A note matches only
    * when it holds all the words, and each word already matches the longer
    * words it starts, so one search with fewer words, each correctly spelt and
-   * in its shortest form, may still find it, and no more after that.
+   * in its shortest form, may still find it, in English when the words are
+   * not (EXO-98001), and no more after that; unless another search of the
+   * turn found a note about the subject, read first.
    */
   static final String             NO_NOTE_HOLDS_ALL_WORDS_HINT   =
                                                                  "No note%1$s holds all of these words. Each word already finds the longer "
-                                                                     + "words that start with it, so search once more%1$s with only the one or "
-                                                                     + "two most distinctive words, each correctly spelt and in its shortest form "
-                                                                     + "(a singular rather than a plural); if that finds nothing either, say that "
-                                                                     + "no such note was found%1$s, and search no more.";
+                                                                     + "words that start with it." + OTHER_SEARCH_FOUND_HINT
+                                                                     + " Otherwise, unless you already searched again, search once more%1$s "
+                                                                     + "with only the one or two most distinctive words, each correctly spelt "
+                                                                     + "and in its shortest form (a singular rather than a plural), in English "
+                                                                     + "for words that are not, since a note may be written in English; if that "
+                                                                     + "finds nothing either, say that no such note was found%1$s, and search "
+                                                                     + "no more.";
 
   /**
    * What {@code search_notes} answers when one or two words found no note,
    * its {@code %1$s} being the scope searched (EXO-97909). Each word already
    * matches the longer words it starts, so a longer form finds nothing more,
-   * while a corrected spelling or a shorter form of a word may. The hint
+   * while a corrected spelling, a shorter form of a word or, for words not in
+   * English, the subject's English name (EXO-98001) may; unless another
+   * search of the turn found a note about the subject, read first. The hint
    * allows that one retry only to a search not already retried, which the
    * stateless tool leaves to the assistant.
    */
   static final String             NO_NOTE_HOLDS_THESE_WORDS_HINT =
                                                                  "No note%1$s holds these words. Each word already finds the longer words "
-                                                                     + "that start with it, so a longer form finds nothing more. Unless you "
-                                                                     + "already searched again, search once more%1$s with a corrected spelling of "
-                                                                     + "a word that may be misspelt, or with a shorter form of a word (a singular "
-                                                                     + "for a plural); otherwise, or if that finds nothing either, say that no "
-                                                                     + "such note was found%1$s, and search no more.";
+                                                                     + "that start with it, so a longer form finds nothing more."
+                                                                     + OTHER_SEARCH_FOUND_HINT + " Otherwise, unless you already searched again, "
+                                                                     + "search once more%1$s with a corrected spelling of a word that may be "
+                                                                     + "misspelt, with a shorter form of a word (a singular for a plural), or, for "
+                                                                     + "words not in English, with the subject's English name, since a note may "
+                                                                     + "be written in English; if that finds nothing either, say that no such note "
+                                                                     + "was found%1$s, and search no more.";
 
   /**
    * What a hint adds when the search was restricted to a space or to the
@@ -866,12 +890,14 @@ public class NoteMcpTool implements McpToolPlugin {
   /**
    * Says what to do after a search by words on which the search engine found
    * no hit on its first page, so that the assistant says so instead of
-   * searching again (EXO-97909): three words or more may be searched once more
-   * with fewer words, one or two words once more with a corrected spelling or
-   * a shorter form, both within the space or the favorites the search was
-   * restricted to. The hint is decided on the engine's hits, before the ones
-   * the user cannot read are dropped: a page emptied by that filter says
-   * nothing about the words.
+   * searching again (EXO-97909): three words or more may be searched once
+   * more with fewer words, one or two words once more with a corrected
+   * spelling or a shorter form, both in English for words that are not, and
+   * within the space or the favorites the search was restricted to; the notes
+   * another search of the turn found are read first when their title may be
+   * about the subject (EXO-98001). The hint is decided on the engine's hits,
+   * before the ones the user cannot read are dropped: a page emptied by that
+   * filter says nothing about the words.
    *
    * @param query the words searched for
    * @param offset the hits skipped
