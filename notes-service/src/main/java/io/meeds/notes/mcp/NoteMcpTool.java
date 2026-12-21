@@ -200,13 +200,17 @@ public class NoteMcpTool implements McpToolPlugin {
   static final String             KEEP_SCOPE_HINT                = " Do not search again without %s.";
 
   /**
-   * What a hint adds when the search was restricted to a space: a space that
-   * does not exist or that the user is not a member of is dropped from the
-   * search before the search engine is asked, so nothing was searched.
+   * What {@code search_notes} answers, with no hit, for a space_id that names
+   * no space the user is a member of: only those spaces' notes are searched,
+   * so nothing was searched (EXO-98020). The same words for a missing space
+   * and for another user's space, so the answer says nothing of whether the
+   * space exists; and no invitation to search elsewhere, since the user asked
+   * within that space.
    */
-  static final String             CHECK_SPACE_HINT               =
-                                                   " If space_id is not the numeric id of a space the user is a member of, nothing "
-                                                       + "was searched: check space_id.";
+  static final String             NOT_A_SEARCHABLE_SPACE_HINT    =
+                                                              "Nothing was searched: space_id is not a space whose notes the user can "
+                                                                  + "search (they are not a member of it, or no such space exists). "
+                                                                  + "Tell the user so, and search no other space unless they ask.";
 
   /** The scope of a search restricted to a space. */
   static final String             SPACE_SCOPE                    = " in this space";
@@ -844,7 +848,8 @@ public class NoteMcpTool implements McpToolPlugin {
    * @return the page of hits, with whether more follow and where; a first
    *         page of words on which the search engine found no hit carries a
    *         hint to say so in the scope searched, rather than search again
-   *         (EXO-97909)
+   *         (EXO-97909); a space_id naming no space the user is a member of
+   *         searches nothing and says so (EXO-98020)
    */
   @SneakyThrows
   public NoteSearchCollectionModel searchNotes(String query,
@@ -870,6 +875,9 @@ public class NoteMcpTool implements McpToolPlugin {
     data.setNotesTreeFilter(false);
     data.setFavorites(isFavorites != null && isFavorites.booleanValue());
     if (spaceId != null && spaceId > 0) {
+      if (!isSearchableSpace(spaceId, currentIdentity.getUserId())) {
+        return new NoteSearchCollectionModel(List.of(), usedLimit, false, null, NOT_A_SEARCHABLE_SPACE_HINT);
+      }
       data.setSpaceIds(List.of(String.valueOf(spaceId)));
     }
     List<SearchResult> results = noteService.search(data).getAll();
@@ -905,8 +913,7 @@ public class NoteMcpTool implements McpToolPlugin {
    * @param data the search, holding its space and favorites restriction
    * @return {@link #NO_NOTE_HOLDS_ALL_WORDS_HINT} or
    *         {@link #NO_NOTE_HOLDS_THESE_WORDS_HINT} in the scope searched, with
-   *         {@link #CHECK_SPACE_HINT} for a space and {@link #KEEP_SCOPE_HINT}
-   *         for any restriction, for a first page of
+   *         {@link #KEEP_SCOPE_HINT} for any restriction, for a first page of
    *         words with no hit; null for a blank query, a later page, or a page
    *         with a hit
    */
@@ -925,10 +932,24 @@ public class NoteMcpTool implements McpToolPlugin {
     }
     String restriction = "is_favorites";
     if (inSpace) {
-      hint += CHECK_SPACE_HINT;
       restriction = inFavorites ? "space_id or is_favorites" : "space_id";
     }
     return hint + String.format(KEEP_SCOPE_HINT, restriction);
+  }
+
+  /**
+   * Tells whether a space's notes are among those a search covers: the search
+   * engine looks only in the spaces the user is a member of
+   * ({@code WikiElasticSearchServiceConnector#getUserSpaceIds}), and drops any
+   * other space it is restricted to, so such a space is searched for nothing.
+   *
+   * @param spaceId the id of the space the search is restricted to
+   * @param username the user searching
+   * @return whether the space exists and the user is a member of it
+   */
+  private boolean isSearchableSpace(long spaceId, String username) {
+    Space space = spaceService.getSpaceById(spaceId);
+    return space != null && spaceService.isMember(space, username);
   }
 
   /**

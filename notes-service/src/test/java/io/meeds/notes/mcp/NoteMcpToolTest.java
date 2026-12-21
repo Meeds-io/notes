@@ -1258,6 +1258,7 @@ public class NoteMcpToolTest {
     when(noteService.canViewNote(note, USER)).thenReturn(true);
     Space space = mockSpace();
     when(spaceService.getSpaceByGroupId(GROUP_ID)).thenReturn(space);
+    mockSpaceMember(space, true);
 
     List<NoteSearchHitModel> result = runWithConversationAndStaticMocks(() -> tool.searchNotes("note",
                                                                                                 SPACE_ID,
@@ -2218,19 +2219,19 @@ public class NoteMcpToolTest {
   }
 
   /**
-   * A search restricted to a space, to the favorites or to both names that
-   * scope in its hint and asks not to search without the restriction: the
-   * note may exist outside it, and the user asked within it. A space
-   * restriction also says that nothing was searched for a space id of a space
-   * the user is not a member of, which the search drops before asking the
-   * engine. A space id
-   * of 0 restricts nothing. Mutants: either restriction ignored; the two
-   * swapped; the space-check sentence left out, or added to a favorites-only
-   * search; the restriction sentence added to an unrestricted search.
+   * A search restricted to a space of the user, to the favorites or to both
+   * names that scope in its hint and asks not to search without the
+   * restriction: the note may exist outside it, and the user asked within it.
+   * The space was searched, so the hint no longer asks to check space_id
+   * (EXO-98020). A space id of 0 restricts nothing and checks no space.
+   * Mutants: either restriction ignored; the two swapped; the restriction
+   * sentence added to an unrestricted search; a space id of 0 checked as a
+   * space.
    */
   @Test
   public void searchNotesShouldNameTheScopeWhenWordsFindNoNote() throws Exception { // NOSONAR
     mockSearchResults(List.of());
+    mockSpaceMember(mockSpace(), true);
 
     assertEquals("No note in this space holds these words. Each word already finds the longer words that start with "
         + "it, so a longer form finds nothing more. If another search of this turn found notes in this space, "
@@ -2239,8 +2240,7 @@ public class NoteMcpToolTest {
         + "corrected spelling of a word that may be misspelt, with a shorter form of a word (a singular for a "
         + "plural), or, for words not in English, with the subject's English name, since a note may be written "
         + "in English; if that finds nothing either, say that no such note was found in this space, and search "
-        + "no more. If space_id is not the numeric id of a space the user is a member of, nothing was searched: "
-        + "check space_id. Do not search again without space_id.",
+        + "no more. Do not search again without space_id.",
                  runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra", SPACE_ID, null, null, null)).hint());
     assertEquals("No note among the user's favorite notes holds all of these words. Each word already finds the longer "
         + "words that start with it. If another search of this turn found notes among the user's favorite "
@@ -2254,11 +2254,50 @@ public class NoteMcpToolTest {
     String bothScopes = runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra", SPACE_ID, null, null, true)).hint();
     assertTrue(bothScopes, bothScopes.startsWith("No note among the user's favorite notes of this space holds these words."));
     assertTrue(bothScopes, bothScopes.contains("say that no such note was found among the user's favorite notes of this space,"));
-    assertTrue(bothScopes, bothScopes.endsWith(" nothing was searched: check space_id. Do not search again without "
-        + "space_id or is_favorites."));
+    assertTrue(bothScopes, bothScopes.endsWith(", and search no more. Do not search again without space_id or is_favorites."));
     String noScope = runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra", 0L, null, null, false)).hint();
     assertTrue(noScope, noScope.startsWith("No note holds these words."));
     assertFalse(noScope, noScope.contains("Do not search again without"));
+    verify(spaceService, never()).getSpaceById(0L);
+  }
+
+  /**
+   * A space_id naming a space the user is not a member of, or no space,
+   * searches nothing, since the search engine looks only in the user's spaces,
+   * and says so in words that are the same for both, so they tell nothing of
+   * whether the space exists, and that invite no search elsewhere (EXO-98020).
+   * Mutants: the membership check removed or negated; the missing-space
+   * branch dropped; the search run anyway; the no-match hint given instead.
+   */
+  @Test
+  public void searchNotesShouldSearchNothingInASpaceTheUserIsNotAMemberOf() throws Exception { // NOSONAR
+    String expected = "Nothing was searched: space_id is not a space whose notes the user can search (they are not a "
+        + "member of it, or no such space exists). Tell the user so, and search no other space unless they ask.";
+    mockSpaceMember(mockSpace(), false);
+
+    NoteSearchCollectionModel notMember = runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra",
+                                                                                                   SPACE_ID,
+                                                                                                   null,
+                                                                                                   null,
+                                                                                                   null));
+
+    assertTrue(notMember.notes().isEmpty());
+    assertFalse(notMember.hasMore());
+    assertNull(notMember.nextOffset());
+    assertEquals(expected, notMember.hint());
+    assertEquals(expected, JSON.valueToTree(notMember).get("hint").asString());
+    assertEquals(expected,
+                 runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra migration plan", SPACE_ID, null, null, true)).hint());
+    assertEquals("a blank query in another user's space lists nothing either",
+                 expected,
+                 runWithConversationAndStaticMocks(() -> tool.searchNotes(" ", SPACE_ID, null, null, null)).hint());
+
+    when(spaceService.getSpaceById(SPACE_ID)).thenReturn(null);
+    assertEquals("a missing space reads as another user's space",
+                 expected,
+                 runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra", SPACE_ID, null, null, null)).hint());
+
+    verify(noteService, never()).search(any(WikiSearchData.class));
   }
 
   /**
@@ -3101,6 +3140,18 @@ public class NoteMcpToolTest {
     lenient().when(wiki.getOwner()).thenReturn(GROUP_ID);
     lenient().when(wiki.getType()).thenReturn(WIKI_TYPE);
     return wiki;
+  }
+
+  /**
+   * Stubs the space of {@link #SPACE_ID} and whether the current user is a
+   * member of it.
+   *
+   * @param space the space of {@link #SPACE_ID}
+   * @param member whether {@link #USER} is a member of it
+   */
+  private void mockSpaceMember(Space space, boolean member) {
+    when(spaceService.getSpaceById(SPACE_ID)).thenReturn(space);
+    when(spaceService.isMember(space, USER)).thenReturn(member);
   }
 
   private Space mockSpace() {

@@ -34,8 +34,9 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * @param nextOffset the offset of the next page, null when there is none
  * @param hint what the assistant does when a search by words found no hit,
  *          in the space or favorites searched, so that it says so rather than
- *          searching again (EXO-97909); null otherwise, and then left out of
- *          the JSON
+ *          searching again (EXO-97909), or that nothing was searched in a
+ *          space_id naming no space the user is a member of (EXO-98020); null
+ *          otherwise, and then left out of the JSON
  */
 @JsonInclude(value = Include.NON_NULL)
 public record NoteSearchCollectionModel(
