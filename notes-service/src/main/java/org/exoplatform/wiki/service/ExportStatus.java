@@ -20,6 +20,6 @@ package org.exoplatform.wiki.service;
 
 public enum ExportStatus {
 
-  STARTED, IN_PROGRESS, DONE, ZIP_CREATED, CANCELLED
+  STARTED, IN_PROGRESS, DONE, ZIP_CREATED, CANCELLED, FAILED
 
 }

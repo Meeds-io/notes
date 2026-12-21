@@ -27,7 +27,6 @@ import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -122,6 +121,15 @@ import io.meeds.notes.model.NotePageProperties;
   // The real paths of the image files this export wrote: the only files a note content may add to the zip
   private final Set<Path>                exportedImages               = new HashSet<>();
 
+  // The folder of this export's featured images, drawn for it, so that their files keep the name the archive gives them
+  private Path                           featuredImagesFolder;
+
+  // The file holding the exported notes, deleted however the export ends
+  private File                           notesFile;
+
+  // The export this run fills, read once at its start: its id stays its own until the run removes it, or ends it
+  private ExportResource                 runExport;
+
   public ExportThread(NoteService noteService,
                       WikiService wikiService,
                       NotesExportService notesExportService,
@@ -161,6 +169,8 @@ import io.meeds.notes.model.NotePageProperties;
       zipOut.close();
       fos.close();
     } catch (InterruptedIOException e) {
+      // cancelled while zipping: the part of the archive written is deleted
+      Files.deleteIfExists(Path.of(zipPath));
       return null;
     } catch (IOException e) {
       log.warn("cannot zip files");
@@ -174,16 +184,28 @@ import io.meeds.notes.model.NotePageProperties;
 
   @Override
   public void run() {
+    // read first, so that a run failing at any step, its start included, ends its export
+    runExport = notesExportService.getExportRessourceById(exportData.getExportId());
+    boolean completed = false;
     try {
       RequestLifeCycle.begin(PortalContainer.getInstance());
       processExport(exportData.getExportId(),
                     exportData.getNotesToExportIds(),
                     exportData.isExportAll(),
                     exportData.getIdentity());
+      completed = true;
     } catch (Exception e) {
       log.error("cannot Export Notes", e);
     } finally {
-      RequestLifeCycle.end();
+      try {
+        // however the run failed, an error included, the export's status answers its failure, or the cancelled
+        // export is removed, and its archive is deleted
+        if (!completed && runExport != null) {
+          notesExportService.endFailedExport(runExport);
+        }
+      } finally {
+        RequestLifeCycle.end();
+      }
     }
   }
 
@@ -191,17 +213,31 @@ import io.meeds.notes.model.NotePageProperties;
     try {
       createExport(exportId, notesToExportIds, exportAll, identity);
     } finally {
-      // however the export ends, cancelled or failed, none of the image files it wrote stays in the temporary folder
-      deleteExportedImages();
+      // however the export ends, cancelled or failed, none of the files it wrote but its archive stays in the temporary folder
+      deleteTempFiles();
     }
   }
 
-  private void deleteExportedImages() {
+  private void deleteTempFiles() {
+    if (notesFile != null) {
+      try {
+        Files.deleteIfExists(notesFile.toPath());
+      } catch (IOException e) {
+        log.warn("Cannot delete the temporary notes file of the export", e);
+      }
+    }
     for (Path file : exportedImages) {
       try {
         Files.deleteIfExists(file);
       } catch (IOException e) {
         log.warn("Cannot delete a temporary image file of the export", e);
+      }
+    }
+    if (featuredImagesFolder != null) {
+      try {
+        FileUtils.deleteDirectory(featuredImagesFolder.toFile());
+      } catch (IOException e) {
+        log.warn("Cannot delete the temporary featured images folder of the export", e);
       }
     }
   }
@@ -211,9 +247,17 @@ import io.meeds.notes.model.NotePageProperties;
     File zipFile = null;
     List<List<File>> listFiles = new ArrayList<>();
     List<File> featuredImages = new ArrayList<>();
-    ExportResource exportResource = notesExportService.getExportRessourceById(exportId);
+    if (runExport == null) {
+      // called without run(): the export is read here, once
+      runExport = notesExportService.getExportRessourceById(exportId);
+    }
+    ExportResource exportResource = runExport;
     if (exportResource != null) {
-      exportResource.setStatus(ExportStatus.IN_PROGRESS.name());
+      if (!exportResource.advance(ExportStatus.IN_PROGRESS)) {
+        // cancelled before it started
+        notesExportService.removeExportResource(exportResource);
+        return;
+      }
       exportResource.getAction().setStarted(true);
       exportResource.getAction().setAction(ExportAction.GETTING_NOTES);
       Page note_ = null;
@@ -242,8 +286,8 @@ import io.meeds.notes.model.NotePageProperties;
                                                                          note.getPosition()),
                                                         exportId);
             if (noteToExport == null) {
-              exportResource = notesExportService.getExportRessourceById(exportId);
               if (exportResource.getStatus().equals(ExportStatus.CANCELLED.name())) {
+                notesExportService.removeExportResource(exportResource);
                 return;
               }
             }
@@ -289,9 +333,8 @@ import io.meeds.notes.model.NotePageProperties;
               maxAncestors = ancestors.size();
             }
             allNotesToExport.add(noteToExport);
-            exportResource = notesExportService.getExportRessourceById(exportId);
             if (exportResource.getStatus().equals(ExportStatus.CANCELLED.name())) {
-              notesExportService.removeExportResource(exportId);
+              notesExportService.removeExportResource(exportResource);
               return;
             }
             exportResource.setExportedNotesCount(exportResource.getExportedNotesCount() + 1);
@@ -309,7 +352,7 @@ import io.meeds.notes.model.NotePageProperties;
                                                                   notesToExportIds));
         }
         if (exportResource.getStatus().equals(ExportStatus.CANCELLED.name())) {
-          notesExportService.removeExportResource(exportId);
+          notesExportService.removeExportResource(exportResource);
           return;
         }
         for (int level = maxAncestors; level >= 0; level--) {
@@ -337,22 +380,23 @@ import io.meeds.notes.model.NotePageProperties;
         }
         noteToExportList.addAll(allNotesToExport);
       }
-      exportResource = notesExportService.getExportRessourceById(exportId);
       if (exportResource.getStatus().equals(ExportStatus.CANCELLED.name())) {
-        notesExportService.removeExportResource(exportId);
+        notesExportService.removeExportResource(exportResource);
         return;
       }
       exportResource.getAction().setNotesPrepared(true);
       exportResource.getAction().setAction(ExportAction.CREATING_CONTENT_DATA);
       if (exportResource.getStatus().equals(ExportStatus.CANCELLED.name())) {
-        notesExportService.removeExportResource(exportId);
+        notesExportService.removeExportResource(exportResource);
         return;
       }
       ExportList notesExport = new ExportList(new Date().getTime(), noteToExportList);
       exportResource.setNotesExport(notesExport);
       List<File> files = new ArrayList<>();
       File temp;
-      temp = File.createTempFile("notesExport_" + new Date().getTime(), ".json");
+      temp = Files.createTempFile(Path.of(System.getProperty(TEMP_DIRECTORY_PATH)), "notesExport_" + new Date().getTime(), ".json")
+                  .toFile();
+      notesFile = temp;
       ObjectMapper mapper = new ObjectMapper();
       String json = mapper.writeValueAsString(notesExport);
       exportResource.getAction().setJsonCreated(true);
@@ -361,11 +405,10 @@ import io.meeds.notes.model.NotePageProperties;
       files.addAll(getExportedImageFiles(json));
       listFiles.add(files);
       listFiles.add(featuredImages);
-      exportResource = notesExportService.getExportRessourceById(exportId);
       if (exportResource.getStatus().equals(ExportStatus.CANCELLED.name())) {
         cleanUp(files);
         cleanUp(featuredImages);
-        notesExportService.removeExportResource(exportId);
+        notesExportService.removeExportResource(exportResource);
         return;
       }
       exportResource.getAction().setImageUrlsUpdated(true);
@@ -373,26 +416,25 @@ import io.meeds.notes.model.NotePageProperties;
         bw.write(json);
       }
       files.add(temp);
-      exportResource = notesExportService.getExportRessourceById(exportId);
       if (exportResource.getStatus().equals(ExportStatus.CANCELLED.name())) {
         cleanUp(files);
         cleanUp(featuredImages);
-        notesExportService.removeExportResource(exportId);
+        notesExportService.removeExportResource(exportResource);
         return;
       }
       exportResource.getAction().setAction(ExportAction.CREATING_ZIP_FILE);
       String zipName = EXPORT_ZIP_PREFIX + exportId + EXPORT_ZIP_EXTENSION;
-      exportResource.setZipFile(zipFile);
+      // the archive is the export's from its first byte: a failure or a stop while it is written deletes it
+      exportResource.setZipFile(new File(System.getProperty(TEMP_DIRECTORY_PATH), zipName));
       zipFile = zipFiles(zipName, listFiles, notesExportService, exportId);
       exportResource.setZipFile(zipFile);
-      exportResource = notesExportService.getExportRessourceById(exportId);
       if (exportResource.getStatus().equals(ExportStatus.CANCELLED.name())) {
         cleanUp(files);
         cleanUp(featuredImages);
         if (zipFile != null) {
           cleanUp(List.of(zipFile));
         }
-        notesExportService.removeExportResource(exportId);
+        notesExportService.removeExportResource(exportResource);
         return;
       }
       String date = new SimpleDateFormat("dd_MM_yyyy").format(new Date());
@@ -408,7 +450,16 @@ import io.meeds.notes.model.NotePageProperties;
                                                 "notesExport_" + date + ".zip",
                                                 "Documents/Notes/exports");
       }
-      exportResource.setStatus(ExportStatus.ZIP_CREATED.name());
+      if (!exportResource.advance(ExportStatus.ZIP_CREATED)) {
+        // cancelled since its last check, while its archive was created or stored
+        cleanUp(files);
+        cleanUp(featuredImages);
+        if (zipFile != null) {
+          cleanUp(List.of(zipFile));
+        }
+        notesExportService.removeExportResource(exportResource);
+        return;
+      }
       exportResource.getAction().setZipCreated(true);
       exportResource.getAction().setAction(ExportAction.CLEANING_TEMP_FILE);
       cleanUp(files);
@@ -609,49 +660,25 @@ import io.meeds.notes.model.NotePageProperties;
    * the stored content already holds names no file of the processor, and the
    * text around the markers the processor adds cannot add a name to them.
    * <p>
-   * The processor writes a file under the name of its image in the temporary
-   * folder, shared by every export: each file is renamed to a name of its own,
-   * and its marker rewritten, so that the images of two exports, or of two
-   * notes, that have the same name do not replace each other. The window
-   * between the write of the processor and the rename remains.
+   * The processor creates each file in the temporary folder, shared by every
+   * export, under a name it draws for it: each file is registered under the
+   * name it returned, which the archive gives it and the marker keeps.
    *
    * @param maskedProcessedContent the content returned by the processor
-   * @return the content with the markers of the renamed files
+   * @return the content returned by the processor
    */
   private String registerProcessedImages(String maskedProcessedContent) {
     if (maskedProcessedContent == null) {
       return null;
     }
-    Map<String, String> uniqueFileNames = new HashMap<>();
-    StringBuilder content = new StringBuilder();
     Matcher matcher = IMAGE_URL_REPLACEMENT_PATTERN.matcher(maskedProcessedContent);
     while (matcher.find()) {
-      String fileName = matcher.group(1);
-      if (!uniqueFileNames.containsKey(fileName)) {
-        uniqueFileNames.put(fileName, renameProcessedImage(fileName));
-      }
-      String uniqueFileName = uniqueFileNames.get(fileName);
-      matcher.appendReplacement(content,
-                                Matcher.quoteReplacement(uniqueFileName == null ? matcher.group() :
-                                                                                IMAGE_URL_REPLACEMENT_PREFIX + uniqueFileName
-                                                                                    + IMAGE_URL_REPLACEMENT_SUFFIX));
-    }
-    matcher.appendTail(content);
-    return content.toString();
-  }
-
-  private String renameProcessedImage(String fileName) {
-    Path file = Utils.getTempFolderFile(fileName);
-    if (file != null) {
-      try {
-        Path uniqueFile = Files.move(file, file.resolveSibling(uniqueFileName(fileName)));
-        exportedImages.add(uniqueFile.toRealPath());
-        return uniqueFile.getFileName().toString();
-      } catch (IOException | InvalidPathException e) {
-        log.warn("Cannot give a name of its own to the image file of the content processor", e);
+      Path file = Utils.getTempFolderFile(matcher.group(1));
+      if (file != null) {
+        exportedImages.add(file);
       }
     }
-    return null;
+    return maskedProcessedContent;
   }
 
   private static String uniqueFileName(String fileName) {
@@ -792,8 +819,8 @@ import io.meeds.notes.model.NotePageProperties;
               if (imageFile != null && imageFile.getFileInfo() != null) {
                 FileInfo fileInfo = imageFile.getFileInfo();
                 String extension = "." + MimeTypeUtils.parseMimeType(fileInfo.getMimetype()).getSubtype();
-                String filePath = System.getProperty(TEMP_DIRECTORY_PATH) + File.separator + featuredImage.getId() + extension;
-                File file = new File(filePath);
+                // The archive names the file after its id, which the import reads back: in a folder of this export's own
+                File file = getFeaturedImagesFolder().resolve(featuredImage.getId() + extension).toFile();
                 FileUtils.copyInputStreamToFile(imageFile.getAsStream(), file);
                 files.add(file);
               }
@@ -804,6 +831,13 @@ import io.meeds.notes.model.NotePageProperties;
       }
     }
     exportResource.getAction().setFeaturedImagesProcessed(true);
+  }
+
+  private Path getFeaturedImagesFolder() throws IOException {
+    if (featuredImagesFolder == null) {
+      featuredImagesFolder = Files.createTempDirectory(Path.of(System.getProperty(TEMP_DIRECTORY_PATH)), FEATURED_IMAGES_DIRECTORY);
+    }
+    return featuredImagesFolder;
   }
 
   private static void addFilesToZip(ZipOutputStream zipOut,
@@ -817,7 +851,8 @@ import io.meeds.notes.model.NotePageProperties;
     }
     for (File fileToZip : files) {
       ExportResource exportResource = notesExportService.getExportRessourceById(exportId);
-      if (exportResource.getStatus().equals(ExportStatus.CANCELLED.name())) {
+      // an export cancelled, or forgotten as the service stops, is not zipped further
+      if (exportResource == null || exportResource.getStatus().equals(ExportStatus.CANCELLED.name())) {
         throw new InterruptedIOException();
       }
       try (FileInputStream fis = new FileInputStream(fileToZip)) {

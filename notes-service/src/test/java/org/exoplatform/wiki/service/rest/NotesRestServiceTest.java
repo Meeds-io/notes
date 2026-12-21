@@ -18,6 +18,7 @@
  */
 package org.exoplatform.wiki.service.rest;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -39,6 +40,7 @@ import java.util.Calendar;
 import java.util.Date;
 import java.util.Deque;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.ResourceBundle;
 
@@ -86,6 +88,8 @@ import org.exoplatform.wiki.model.Page;
 import org.exoplatform.wiki.model.PageVersion;
 import org.exoplatform.wiki.model.Wiki;
 import org.exoplatform.wiki.service.BreadcrumbData;
+import org.exoplatform.wiki.service.ExportAction;
+import org.exoplatform.wiki.service.ExportingStatus;
 import org.exoplatform.wiki.service.NoteService;
 import org.exoplatform.wiki.service.NotesExportService;
 import org.exoplatform.wiki.service.PageUpdateType;
@@ -1404,5 +1408,92 @@ public class NotesRestServiceTest extends AbstractKernelTest {
     reorder.setPageId("12");
     doThrow(new EntityNotFoundException("Note to update not found")).when(noteService).updateNotesPosition(eq(reorder), any());
     assertEquals(Response.Status.NOT_FOUND.getStatusCode(), notesRestService.reorderNotes(reorder).getStatus());
+  }
+
+  @Test
+  public void testExportNotesAnswersTheIdTheServerDrew() throws Exception {
+    when(identity.getUserId()).thenReturn("john");
+    when(notesExportService.startExportNotes(argThat(notes -> notes != null && List.of("1", "2").equals(List.of(notes))),
+                                             eq(false),
+                                             eq(identity))).thenReturn(424242);
+
+    Response response = notesRestService.exportNote("1,2", false);
+
+    assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+    assertEquals("{\"exportId\":424242}", response.getEntity());
+    assertEquals(MediaType.APPLICATION_JSON, String.valueOf(response.getMetadata().getFirst(HttpHeaders.CONTENT_TYPE)));
+    assertTrue(String.valueOf(response.getMetadata().getFirst("Cache-Control")).contains("no-store"));
+  }
+
+  @Test
+  public void testExportNotesRefusesAnEmptySelection() throws Exception {
+    Response response = notesRestService.exportNote(" ", true);
+
+    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+    assertEquals("notes.export.noNoteSelected", response.getEntity());
+    verify(notesExportService, never()).startExportNotes(any(), anyBoolean(), any());
+  }
+
+  @Test
+  public void testAnExportIsReadCancelledAndFetchedByItsOwnerOnly() throws Exception {
+    when(identity.getUserId()).thenReturn("mary");
+    // the service finds no export of that id among mary's: another user's export answers as no export, with no-store
+    Response status = notesRestService.getExportNoteStatus(424242);
+    Response cancel = notesRestService.cancelExportNote(424242);
+    Response zip = notesRestService.getExportedZip(424242);
+    for (Response response : List.of(status, cancel, zip)) {
+      assertEquals(Response.Status.NOT_FOUND.getStatusCode(), response.getStatus());
+      assertNull(response.getEntity());
+      assertTrue(String.valueOf(response.getMetadata().getFirst("Cache-Control")).contains("no-store"));
+    }
+    verify(notesExportService).getStatus(424242, "mary");
+    verify(notesExportService).cancelExportNotes(424242, "mary");
+    verify(notesExportService).getExportedNotes(424242, "mary");
+
+    when(identity.getUserId()).thenReturn("john");
+    ExportingStatus exportingStatus = new ExportingStatus("ZIP_CREATED", new ExportAction(), 2);
+    when(notesExportService.getStatus(424242, "john")).thenReturn(exportingStatus);
+    when(notesExportService.cancelExportNotes(424242, "john")).thenReturn(true);
+    when(notesExportService.getExportedNotes(424242, "john")).thenReturn(new byte[] { 1, 2 });
+    status = notesRestService.getExportNoteStatus(424242);
+    cancel = notesRestService.cancelExportNote(424242);
+    zip = notesRestService.getExportedZip(424242);
+    for (Response response : List.of(status, cancel, zip)) {
+      assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+      assertTrue(String.valueOf(response.getMetadata().getFirst("Cache-Control")).contains("no-store"));
+    }
+    assertSame(exportingStatus, status.getEntity());
+    assertArrayEquals(new byte[] { 1, 2 }, (byte[]) zip.getEntity());
+    assertTrue(String.valueOf(zip.getMetadata().getFirst("Content-Disposition")).startsWith("attachment; "));
+  }
+
+  /**
+   * The verbs, paths, form names and roles the Notes page's export calls rely
+   * on (notesService.js), which a test calling the methods cannot see.
+   */
+  @Test
+  public void testTheExportRoutesKeepTheShapeTheNotesPageCalls() throws Exception {
+    java.lang.reflect.Method start = NotesRestService.class.getMethod("exportNote", String.class, boolean.class);
+    assertNotNull(start.getAnnotation(javax.ws.rs.POST.class));
+    assertEquals("/note/export", start.getAnnotation(javax.ws.rs.Path.class).value());
+    assertArrayEquals(new String[] { MediaType.APPLICATION_FORM_URLENCODED },
+                      start.getAnnotation(javax.ws.rs.Consumes.class).value());
+    assertEquals("notes", start.getParameters()[0].getAnnotation(javax.ws.rs.FormParam.class).value());
+    assertEquals("exportAll", start.getParameters()[1].getAnnotation(javax.ws.rs.FormParam.class).value());
+    Map<String, String> pathsByMethod = Map.of("getExportNoteStatus", "/note/export/status/{exportId}",
+                                               "cancelExportNote", "/note/export/cancel/{exportId}",
+                                               "getExportedZip", "/note/export/zip/{exportId}");
+    for (Map.Entry<String, String> route : pathsByMethod.entrySet()) {
+      java.lang.reflect.Method method = NotesRestService.class.getMethod(route.getKey(), int.class);
+      assertNotNull(route.getKey(), method.getAnnotation(javax.ws.rs.GET.class));
+      assertEquals(route.getKey(), route.getValue(), method.getAnnotation(javax.ws.rs.Path.class).value());
+      assertEquals(route.getKey(),
+                   "exportId",
+                   method.getParameters()[0].getAnnotation(javax.ws.rs.PathParam.class).value());
+      assertArrayEquals(route.getKey(),
+                        new String[] { "users" },
+                        method.getAnnotation(javax.annotation.security.RolesAllowed.class).value());
+    }
+    assertArrayEquals(new String[] { "users" }, start.getAnnotation(javax.annotation.security.RolesAllowed.class).value());
   }
 }
