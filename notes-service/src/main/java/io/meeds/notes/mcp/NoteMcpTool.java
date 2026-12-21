@@ -177,12 +177,12 @@ public class NoteMcpTool implements McpToolPlugin {
 
   /**
    * What a hint adds when the search was restricted to a space: a space that
-   * does not exist or that the user cannot read is dropped from the search
-   * before the search engine is asked, so nothing was searched.
+   * does not exist or that the user is not a member of is dropped from the
+   * search before the search engine is asked, so nothing was searched.
    */
   static final String             CHECK_SPACE_HINT               =
-                                                   " If space_id is not the numeric id of a space the user can read, nothing was "
-                                                       + "searched: check space_id.";
+                                                   " If space_id is not the numeric id of a space the user is a member of, nothing "
+                                                       + "was searched: check space_id.";
 
   /** The scope of a search restricted to a space. */
   static final String             SPACE_SCOPE                    = " in this space";
@@ -867,10 +867,11 @@ public class NoteMcpTool implements McpToolPlugin {
    * Says what to do after a search by words on which the search engine found
    * no hit on its first page, so that the assistant says so instead of
    * searching again (EXO-97909): three words or more may be searched once more
-   * with fewer words, one or two words once more with a shorter form, both
-   * within the space or the favorites the search was restricted to. The hint
-   * is decided on the engine's hits, before the ones the user cannot read are
-   * dropped: a page emptied by that filter says nothing about the words.
+   * with fewer words, one or two words once more with a corrected spelling or
+   * a shorter form, both within the space or the favorites the search was
+   * restricted to. The hint is decided on the engine's hits, before the ones
+   * the user cannot read are dropped: a page emptied by that filter says
+   * nothing about the words.
    *
    * @param query the words searched for
    * @param offset the hits skipped

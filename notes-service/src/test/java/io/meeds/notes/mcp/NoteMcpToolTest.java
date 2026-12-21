@@ -2211,8 +2211,9 @@ public class NoteMcpToolTest {
    * A search restricted to a space, to the favorites or to both names that
    * scope in its hint and asks not to search without the restriction: the
    * note may exist outside it, and the user asked within it. A space
-   * restriction also says that nothing was searched for a space id the user
-   * cannot read, which the search drops before asking the engine. A space id
+   * restriction also says that nothing was searched for a space id of a space
+   * the user is not a member of, which the search drops before asking the
+   * engine. A space id
    * of 0 restricts nothing. Mutants: either restriction ignored; the two
    * swapped; the space-check sentence left out, or added to a favorites-only
    * search; the restriction sentence added to an unrestricted search.
@@ -2225,8 +2226,8 @@ public class NoteMcpToolTest {
         + "it, so a longer form finds nothing more. Unless you already searched again, search once more in this space "
         + "with a corrected spelling of a word that may be misspelt, or with a shorter form of a word (a singular for "
         + "a plural); otherwise, or if that finds nothing either, say that no such note was found in this space, and "
-        + "search no more. If space_id is not the numeric id of a space the user can read, nothing was searched: "
-        + "check space_id. Do not search again without space_id.",
+        + "search no more. If space_id is not the numeric id of a space the user is a member of, nothing was "
+        + "searched: check space_id. Do not search again without space_id.",
                  runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra", SPACE_ID, null, null, null)).hint());
     assertEquals("No note among the user's favorite notes holds all of these words. Each word already finds the "
         + "longer words that start with it, so search once more among the user's favorite notes with only the one "
