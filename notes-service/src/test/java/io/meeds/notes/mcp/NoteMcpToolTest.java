@@ -31,6 +31,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.lenient;
@@ -2296,6 +2297,7 @@ public class NoteMcpToolTest {
     assertEquals("a missing space reads as another user's space",
                  expected,
                  runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra", SPACE_ID, null, null, null)).hint());
+    verify(spaceService, never()).isMember((Space) isNull(), anyString());
 
     verify(noteService, never()).search(any(WikiSearchData.class));
   }
