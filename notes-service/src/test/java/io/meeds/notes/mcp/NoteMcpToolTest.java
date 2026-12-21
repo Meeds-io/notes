@@ -2223,8 +2223,8 @@ public class NoteMcpToolTest {
    * A search restricted to a space of the user, to the favorites or to both
    * names that scope in its hint and asks not to search without the
    * restriction: the note may exist outside it, and the user asked within it.
-   * The space was searched, so the hint no longer asks to check space_id
-   * (EXO-98020). A space id of 0 restricts nothing and checks no space.
+   * The space was searched, so the hint asks nothing about space_id. A space
+   * id of 0 restricts nothing and checks no space.
    * Mutants: either restriction ignored; the two swapped; the restriction
    * sentence added to an unrestricted search; a space id of 0 checked as a
    * space.
@@ -2273,7 +2273,8 @@ public class NoteMcpToolTest {
   @Test
   public void searchNotesShouldSearchNothingInASpaceTheUserIsNotAMemberOf() throws Exception { // NOSONAR
     String expected = "Nothing was searched: space_id is not a space whose notes the user can search (they are not a "
-        + "member of it, or no such space exists). Tell the user so, and search no other space unless they ask.";
+        + "member of it, or no such space exists). Tell the user so. Unless they ask, do not call search_notes "
+        + "again without this space_id, and do not search any other space.";
     mockSpaceMember(mockSpace(), false);
 
     NoteSearchCollectionModel notMember = runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra",
@@ -2289,12 +2290,12 @@ public class NoteMcpToolTest {
     assertEquals(expected, JSON.valueToTree(notMember).get("hint").asString());
     assertEquals(expected,
                  runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra migration plan", SPACE_ID, null, null, true)).hint());
-    assertEquals("a blank query in another user's space lists nothing either",
+    assertEquals("a blank query in a space the user is not a member of lists nothing either",
                  expected,
                  runWithConversationAndStaticMocks(() -> tool.searchNotes(" ", SPACE_ID, null, null, null)).hint());
 
     when(spaceService.getSpaceById(SPACE_ID)).thenReturn(null);
-    assertEquals("a missing space reads as another user's space",
+    assertEquals("a missing space reads as a space the user is not a member of",
                  expected,
                  runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra", SPACE_ID, null, null, null)).hint());
     verify(spaceService, never()).isMember((Space) isNull(), anyString());
