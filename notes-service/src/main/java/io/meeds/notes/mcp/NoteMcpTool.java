@@ -175,6 +175,15 @@ public class NoteMcpTool implements McpToolPlugin {
    */
   static final String             KEEP_SCOPE_HINT                = " Do not search again without %s.";
 
+  /**
+   * What a hint adds when the search was restricted to a space: a space that
+   * does not exist or that the user cannot read is dropped from the search
+   * before the search engine is asked, so nothing was searched.
+   */
+  static final String             CHECK_SPACE_HINT               =
+                                                   " If space_id is not the numeric id of a space the user can read, nothing was "
+                                                       + "searched: check space_id.";
+
   /** The scope of a search restricted to a space. */
   static final String             SPACE_SCOPE                    = " in this space";
 
@@ -869,7 +878,8 @@ public class NoteMcpTool implements McpToolPlugin {
    * @param data the search, holding its space and favorites restriction
    * @return {@link #NO_NOTE_HOLDS_ALL_WORDS_HINT} or
    *         {@link #NO_NOTE_HOLDS_THESE_WORDS_HINT} in the scope searched, with
-   *         {@link #KEEP_SCOPE_HINT} for a restricted one, for a first page of
+   *         {@link #CHECK_SPACE_HINT} for a space and {@link #KEEP_SCOPE_HINT}
+   *         for any restriction, for a first page of
    *         words with no hit; null for a blank query, a later page, or a page
    *         with a hit
    */
@@ -888,6 +898,7 @@ public class NoteMcpTool implements McpToolPlugin {
     }
     String restriction = "is_favorites";
     if (inSpace) {
+      hint += CHECK_SPACE_HINT;
       restriction = inFavorites ? "space_id or is_favorites" : "space_id";
     }
     return hint + String.format(KEEP_SCOPE_HINT, restriction);
