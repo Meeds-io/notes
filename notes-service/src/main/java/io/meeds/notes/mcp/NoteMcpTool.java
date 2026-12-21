@@ -213,6 +213,16 @@ public class NoteMcpTool implements McpToolPlugin {
                                                                   + "Tell the user so. Unless they ask, do not call search_notes again "
                                                                   + "without this space_id, and do not search any other space.";
 
+  /**
+   * What {@code get_space_note_tree} and {@code create_space_note} answer for
+   * a space_id, its {@code %s}, that names no space or a space the user cannot
+   * access: the same words for both, so the answer tells nothing of whether a
+   * space the user cannot see exists (EXO-98020).
+   */
+  static final String             UNREADABLE_SPACE_MESSAGE       =
+                                                           "Space with id '%s' is not a space the current user can read (they "
+                                                               + "cannot access it, or no such space exists).";
+
   /** The scope of a search restricted to a space. */
   static final String             SPACE_SCOPE                    = " in this space";
 
@@ -379,10 +389,9 @@ public class NoteMcpTool implements McpToolPlugin {
    *          when null or 0, clamped to 1 and {@value #MAX_SINCE_LIMIT}
    * @return the {@link NoteRootTreeModel} tree without {@code since}, the
    *         {@link NoteRecentCollectionModel} list with it
-   * @throws ObjectNotFoundException when the space doesn't exist or has no
-   *           notes
-   * @throws IllegalAccessException when the current user can't access the
-   *           space
+   * @throws ObjectNotFoundException when the space has no notes
+   * @throws IllegalAccessException when the space doesn't exist or the current
+   *           user can't access it, in the same words for both
    * @throws IllegalArgumentException when {@code since} is not a date
    */
   public Object getSpaceNoteTree(long spaceId,
@@ -623,9 +632,9 @@ public class NoteMcpTool implements McpToolPlugin {
    * @param summary optional plain-text summary shown on note cards
    * @param htmlContent body of the note, HTML or markdown
    * @return the created note, read back as the current user
-   * @throws IllegalAccessException when the user can't access the space or add
-   *           notes to it
-   * @throws ObjectNotFoundException when the space doesn't exist
+   * @throws IllegalAccessException when the space doesn't exist, or the user
+   *           can't access it or add notes to it
+   * @throws ObjectNotFoundException when the space's notebook has no home note
    */
   public NoteModel createSpaceNote(Long spaceId,
                                    String title,
@@ -1708,17 +1717,16 @@ public class NoteMcpTool implements McpToolPlugin {
    *
    * @param spaceId id of the space
    * @return the home note of the space's notebook
-   * @throws ObjectNotFoundException when the space doesn't exist or its
-   *           notebook has no home note
-   * @throws IllegalAccessException when the current user can't access the space
+   * @throws ObjectNotFoundException when the space's notebook has no home note
+   * @throws IllegalAccessException with {@link #UNREADABLE_SPACE_MESSAGE} when
+   *           the space doesn't exist or the current user can't access it, the
+   *           same for both so as to tell nothing of whether it exists
    */
   private Page getSpaceParentPage(long spaceId) throws ObjectNotFoundException, IllegalAccessException {
     String currentUsername = getCurrentUserName();
     Space space = spaceService.getSpaceById(spaceId);
-    if (space == null) {
-      throw new ObjectNotFoundException("Space with id '%s' doesn't exist.".formatted(spaceId));
-    } else if (!spaceService.canViewSpace(space, currentUsername)) {
-      throw new IllegalAccessException("The current user can't access space with id '%s'.".formatted(spaceId));
+    if (space == null || !spaceService.canViewSpace(space, currentUsername)) {
+      throw new IllegalAccessException(UNREADABLE_SPACE_MESSAGE.formatted(spaceId));
     }
     Wiki wiki = wikiService.getWikiByTypeAndOwner(SPACE_WIKI_TYPE, space.getGroupId());
     if (wiki == null) {

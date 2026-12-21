@@ -237,21 +237,34 @@ public class NoteMcpToolTest {
     ConversationState.setCurrent(null);
   }
 
-  @Test(expected = ObjectNotFoundException.class)
-  public void getSpaceNoteTreeWhenSpaceDoesNotExistShouldThrowException() throws Exception { // NOSONAR
+  /**
+   * A space that does not exist and a space the user cannot view are refused
+   * by {@code get_space_note_tree} and {@code create_space_note} in the same
+   * words and with the same exception, so the answer tells nothing of whether
+   * a space the user cannot see exists (EXO-98020). Mutants: either case given
+   * its own message or exception; the view check removed; the missing-space
+   * branch dropped.
+   */
+  @Test
+  public void spaceNoteToolsShouldRefuseAMissingAndAnUnreadableSpaceAlike() throws Exception { // NOSONAR
+    String expected = "Space with id '33' is not a space the current user can read (they cannot access it, or no such "
+        + "space exists).";
     when(spaceService.getSpaceById(SPACE_ID)).thenReturn(null);
+    assertEquals(expected, assertThrows(IllegalAccessException.class, () -> tool.getSpaceNoteTree(SPACE_ID, null, null)).getMessage());
+    assertEquals(expected,
+                 assertThrows(IllegalAccessException.class,
+                              () -> tool.createSpaceNote(SPACE_ID, TITLE, SUMMARY, CONTENT)).getMessage());
+    verify(spaceService, never()).canViewSpace((Space) isNull(), anyString());
 
-    tool.getSpaceNoteTree(SPACE_ID, null, null);
-  }
-
-  @Test(expected = IllegalAccessException.class)
-  public void getSpaceNoteTreeWhenUserCannotViewSpaceShouldThrowException() throws Exception { // NOSONAR
     Space space = mockSpace();
-
     when(spaceService.getSpaceById(SPACE_ID)).thenReturn(space);
     when(spaceService.canViewSpace(space, USER)).thenReturn(false);
+    assertEquals(expected, assertThrows(IllegalAccessException.class, () -> tool.getSpaceNoteTree(SPACE_ID, null, null)).getMessage());
+    assertEquals(expected,
+                 assertThrows(IllegalAccessException.class,
+                              () -> tool.createSpaceNote(SPACE_ID, TITLE, SUMMARY, CONTENT)).getMessage());
 
-    tool.getSpaceNoteTree(SPACE_ID, null, null);
+    verify(wikiService, never()).getWikiByTypeAndOwner(any(), any());
   }
 
   @Test
