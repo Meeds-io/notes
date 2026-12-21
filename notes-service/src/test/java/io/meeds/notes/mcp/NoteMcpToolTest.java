@@ -2175,10 +2175,10 @@ public class NoteMcpToolTest {
    * A search by words with no hit says what to do next, so that the assistant
    * says no such note was found rather than searching again (EXO-97909): three
    * words or more may be searched once more with fewer words in their shortest
-   * form, one or two words once more with a shorter form. A blank query, which
-   * lists the latest notes, and a later page give no hint. Mutants: the word
-   * threshold moved by one; the offset or the blank-query guard removed; the
-   * hit guard removed (the compact-hits test).
+   * form, one or two words once more with a corrected spelling or a shorter
+   * form. A blank query, which lists the latest notes, and a later page give no
+   * hint. Mutants: the word threshold moved by one; the offset or the
+   * blank-query guard removed; the hit guard removed (the compact-hits test).
    */
   @Test
   public void searchNotesShouldSayWhatToDoWhenWordsFindNoNote() throws Exception { // NOSONAR
@@ -2190,14 +2190,15 @@ public class NoteMcpToolTest {
                                                                                                     null,
                                                                                                     null));
     String allWords = "No note holds all of these words. Each word already finds the longer words that start with it, "
-        + "so search once more with only the one or two most distinctive words, each in its shortest form (a singular "
-        + "rather than a plural); if that finds nothing either, say that no such note was found, and search no more.";
+        + "so search once more with only the one or two most distinctive words, each correctly spelt and in its "
+        + "shortest form (a singular rather than a plural); if that finds nothing either, say that no such note was "
+        + "found, and search no more.";
     assertEquals(allWords, threeWords.hint());
     assertEquals(allWords, JSON.valueToTree(threeWords).get("hint").asString());
     String theseWords = "No note holds these words. Each word already finds the longer words that start with it, so "
-        + "another spelling or a longer form finds nothing more. If a word has a shorter form (a singular for a "
-        + "plural), search once more with it; otherwise, or if that finds nothing either, say that no such note was "
-        + "found, and search no more.";
+        + "a longer form finds nothing more. Unless you already searched again, search once more with a corrected "
+        + "spelling of a word that may be misspelt, or with a shorter form of a word (a singular for a plural); "
+        + "otherwise, or if that finds nothing either, say that no such note was found, and search no more.";
     assertEquals(theseWords, runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra  migration", null, null, null, null)).hint());
     assertEquals(theseWords, runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebras", null, null, null, null)).hint());
     assertNull("a blank query lists the latest notes",
@@ -2218,14 +2219,16 @@ public class NoteMcpToolTest {
     mockSearchResults(List.of());
 
     assertEquals("No note in this space holds these words. Each word already finds the longer words that start with "
-        + "it, so another spelling or a longer form finds nothing more. If a word has a shorter form (a singular for "
-        + "a plural), search once more in this space with it; otherwise, or if that finds nothing either, say that no "
-        + "such note was found in this space, and search no more. Do not search again without space_id.",
+        + "it, so a longer form finds nothing more. Unless you already searched again, search once more in this space "
+        + "with a corrected spelling of a word that may be misspelt, or with a shorter form of a word (a singular for "
+        + "a plural); otherwise, or if that finds nothing either, say that no such note was found in this space, and "
+        + "search no more. Do not search again without space_id.",
                  runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra", SPACE_ID, null, null, null)).hint());
     assertEquals("No note among the user's favorite notes holds all of these words. Each word already finds the "
         + "longer words that start with it, so search once more among the user's favorite notes with only the one "
-        + "or two most distinctive words, each in its shortest form (a singular rather than a plural); if that finds "
-        + "nothing either, say that no such note was found among the user's favorite notes, and search no more. "
+        + "or two most distinctive words, each correctly spelt and in its shortest form (a singular rather than a "
+        + "plural); if that finds nothing either, say that no such note was found among the user's favorite notes, "
+        + "and search no more. "
         + "Do not search again without is_favorites.",
                  runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra migration plan", null, null, null, true)).hint());
     String bothScopes = runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra", SPACE_ID, null, null, true)).hint();

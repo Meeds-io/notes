@@ -142,27 +142,30 @@ public class NoteMcpTool implements McpToolPlugin {
    * What {@code search_notes} answers when three words or more found no note,
    * its {@code %1$s} being the scope searched (EXO-97909). A note matches only
    * when it holds all the words, and each word already matches the longer
-   * words it starts, so one search with fewer words, each in its shortest
-   * form, may still find it, and no more after that.
+   * words it starts, so one search with fewer words, each correctly spelt and
+   * in its shortest form, may still find it, and no more after that.
    */
   static final String             NO_NOTE_HOLDS_ALL_WORDS_HINT   =
                                                                  "No note%1$s holds all of these words. Each word already finds the longer "
                                                                      + "words that start with it, so search once more%1$s with only the one or "
-                                                                     + "two most distinctive words, each in its shortest form (a singular rather "
-                                                                     + "than a plural); if that finds nothing either, say that no such note was "
-                                                                     + "found%1$s, and search no more.";
+                                                                     + "two most distinctive words, each correctly spelt and in its shortest form "
+                                                                     + "(a singular rather than a plural); if that finds nothing either, say that "
+                                                                     + "no such note was found%1$s, and search no more.";
 
   /**
    * What {@code search_notes} answers when one or two words found no note,
    * its {@code %1$s} being the scope searched (EXO-97909). Each word already
-   * matches the longer words it starts, so only a shorter form of a word may
-   * find more: another spelling or a longer form finds nothing more.
+   * matches the longer words it starts, so a longer form finds nothing more,
+   * while a corrected spelling or a shorter form of a word may. The hint
+   * allows that one retry only to a search not already retried, which the
+   * stateless tool leaves to the assistant.
    */
   static final String             NO_NOTE_HOLDS_THESE_WORDS_HINT =
                                                                  "No note%1$s holds these words. Each word already finds the longer words "
-                                                                     + "that start with it, so another spelling or a longer form finds nothing "
-                                                                     + "more. If a word has a shorter form (a singular for a plural), search once "
-                                                                     + "more%1$s with it; otherwise, or if that finds nothing either, say that no "
+                                                                     + "that start with it, so a longer form finds nothing more. Unless you "
+                                                                     + "already searched again, search once more%1$s with a corrected spelling of "
+                                                                     + "a word that may be misspelt, or with a shorter form of a word (a singular "
+                                                                     + "for a plural); otherwise, or if that finds nothing either, say that no "
                                                                      + "such note was found%1$s, and search no more.";
 
   /**
@@ -181,7 +184,10 @@ public class NoteMcpTool implements McpToolPlugin {
   /** The scope of a search restricted to the favorites of a space. */
   static final String             SPACE_FAVORITES_SCOPE          = " among the user's favorite notes of this space";
 
-  /** The most words a search that found nothing is not worth shortening to fewer words. */
+  /**
+   * The most words for which the hint suggests no search with fewer words, a
+   * choice: such a search is already short.
+   */
   private static final int        FEW_WORDS                      = 2;
 
   private static final Log        LOG              = ExoLogger.getLogger(NoteMcpTool.class);
