@@ -38,7 +38,6 @@ import java.util.stream.Collectors;
 import javax.annotation.security.RolesAllowed;
 import javax.ws.rs.DELETE;
 import javax.ws.rs.DefaultValue;
-import javax.ws.rs.FormParam;
 import javax.ws.rs.GET;
 import javax.ws.rs.POST;
 import javax.ws.rs.PUT;
@@ -57,6 +56,7 @@ import javax.ws.rs.core.UriInfo;
 
 import io.meeds.notes.plugin.NoteCategoryPlugin;
 import io.meeds.notes.rest.model.NoteReorder;
+import io.meeds.notes.rest.model.NotesExportRequest;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.LocaleUtils;
@@ -1145,24 +1145,26 @@ public class NotesRestService implements ResourceContainer {
   @POST
   @Path("/note/export")
   @RolesAllowed("users")
-  @Consumes(MediaType.APPLICATION_FORM_URLENCODED)
+  @Consumes(MediaType.APPLICATION_JSON)
   @Produces(MediaType.APPLICATION_JSON)
   @Operation(summary = "Export notes", method = "POST", description = "This starts an export of the selected notes into a zip file, and answers the id the server drew for it.")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Export started, its id answered as exportId"),
       @ApiResponse(responseCode = "400", description = "No note to export: notes.export.noNoteSelected"),
       @ApiResponse(responseCode = "500", description = "Internal server error") })
-  public Response exportNote(@Parameter(description = "Comma-separated ids of the notes to export", required = true)
-                             @FormParam("notes")
-                             String notesList,
-                             @Parameter(description = "exportAll")
-                             @FormParam("exportAll")
-                             boolean exportAll) {
-    if (StringUtils.isBlank(notesList)) {
+  public Response exportNote(@RequestBody(description = "The ids of the notes to export, and whether the whole notebook is exported", required = true)
+                             NotesExportRequest request) {
+    // a JSON body only, which a browser sends from another site only after a CORS preflight, never as a simple form post
+    String[] notesToExport = request == null || request.getNotes() == null ? new String[0]
+                                                                           : request.getNotes()
+                                                                                    .stream()
+                                                                                    .filter(StringUtils::isNotBlank)
+                                                                                    .toArray(String[]::new);
+    if (notesToExport.length == 0) {
       return Response.status(Response.Status.BAD_REQUEST).entity("notes.export.noNoteSelected").cacheControl(cc).build();
     }
     try {
       Identity identity = ConversationState.getCurrent().getIdentity();
-      int exportId = notesExportService.startExportNotes(notesList.split(","), exportAll, identity);
+      int exportId = notesExportService.startExportNotes(notesToExport, request.isExportAll(), identity);
       JSONObject answer = new JSONObject();
       answer.put("exportId", exportId);
       return Response.ok(answer.toJSONString()).type(MediaType.APPLICATION_JSON).cacheControl(cc).build();
@@ -1223,18 +1225,19 @@ public class NotesRestService implements ResourceContainer {
     }
   }
 
-  @GET
+  @POST
   @Path("/note/export/cancel/{exportId}")
   @RolesAllowed("users")
   @Produces(MediaType.APPLICATION_JSON)
-  @Operation(summary = "Export notes", method = "GET", description = "This cancels an export of the current user.")
+  @Operation(summary = "Export notes", method = "POST", description = "This cancels an export of the current user.")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "404", description = "The current user has no export of that id"),
       @ApiResponse(responseCode = "500", description = "Internal server error") })
   public Response cancelExportNote(@Parameter(description = "export id", required = true)
   @PathParam("exportId")
   int exportId) {
-
+    // a POST with no body, which a page of another site could send: it cancels nothing without the export's id, which the
+    // server draws and answers only to the user who started the export
     try {
       if (!notesExportService.cancelExportNotes(exportId, getCurrentUserId())) {
         return Response.status(Response.Status.NOT_FOUND).cacheControl(cc).build();

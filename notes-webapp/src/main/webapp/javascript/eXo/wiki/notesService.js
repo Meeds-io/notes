@@ -280,12 +280,12 @@ export function exportNotes(notes, exportAll) {
     credentials: 'include',
     method: 'POST',
     headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
+      'Content-Type': 'application/json',
     },
-    body: new URLSearchParams({
-      notes: String(notes),
-      exportAll: String(Boolean(exportAll)),
-    }).toString(),
+    body: JSON.stringify({
+      notes: (Array.isArray(notes) ? notes : [notes]).map(String),
+      exportAll: Boolean(exportAll),
+    }),
   }).then((resp) => {
     if (!resp || !resp.ok) {
       throw new Error('export.error');
@@ -324,7 +324,7 @@ export function getExportStatus(exportId) {
 export function cancelExportNotes(exportId) {
   return fetch(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/note/export/cancel/${exportId}`, {
     credentials: 'include',
-    method: 'GET',
+    method: 'POST',
   }).then((resp) => {
     if (!resp || !resp.ok) {
       throw new Error('error', resp);
