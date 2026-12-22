@@ -862,6 +862,24 @@ public class NoteMcpToolTest {
   }
 
   @Test
+  public void updateNoteShouldWriteTheMentionLinksItReadBackAsMentions() throws Exception { // NOSONAR
+    Page note = mockPage(String.valueOf(NOTE_ID), "Note");
+    when(noteService.getNoteByIdAndLang(eq(NOTE_ID), eq(currentIdentity), eq(null), eq(null))).thenReturn(note);
+    when(noteService.canViewNote(note, USER)).thenReturn(true);
+    when(noteService.canEditNote(note, USER)).thenReturn(true);
+    when(noteService.updateNote(eq(note), eq(PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE), eq(currentIdentity))).thenReturn(note);
+    String read = "<p><a class=\"user-suggester\" href=\"http://localhost/portal/dw/profile/john\" target=\"_parent\""
+        + " v-identity-popover=\"{username: 'john',fullName: 'John'}\">John</a> and"
+        + " <a href=\"/portal/dw/profile/paul\" class=\"user-suggester\">Paul</a>, see"
+        + " <a class=\"user-suggester group-role-mention\" href=\"/portal/g/x\" data-identity-id=\"9\" data-role=\"member\">"
+        + "<i class=\"fa\"></i><span>Members</span></a></p><p><a href=\"/portal/dw/profile/mary\">Mary's page</a></p>";
+
+    runWithStaticMocks(() -> tool.updateNote(NOTE_ID, null, read, null));
+
+    verify(note, atLeastOnce()).setContent("<p>@john and @paul , see @member:9</p><p><a href=\"/portal/dw/profile/mary\">Mary's page</a></p>");
+  }
+
+  @Test
   public void updateNoteWithLanguageShouldSetLanguage() throws Exception { // NOSONAR
     Page note = mockPage(String.valueOf(NOTE_ID), "Note");
 
