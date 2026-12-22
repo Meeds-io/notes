@@ -860,7 +860,8 @@ public class NoteMcpTool implements McpToolPlugin {
    *         page of words on which the search engine found no hit carries a
    *         hint to say so in the scope searched, rather than search again
    *         (EXO-97909); a space_id naming no space the user is a member of
-   *         searches nothing and says so (EXO-98020)
+   *         searches nothing and says so (EXO-98020), its searched field
+   *         false
    */
   @SneakyThrows
   public NoteSearchCollectionModel searchNotes(String query,
@@ -887,7 +888,7 @@ public class NoteMcpTool implements McpToolPlugin {
     data.setFavorites(isFavorites != null && isFavorites.booleanValue());
     if (spaceId != null && spaceId > 0) {
       if (!isSearchableSpace(spaceId, currentIdentity.getUserId())) {
-        return new NoteSearchCollectionModel(List.of(), usedLimit, false, null, NOT_A_SEARCHABLE_SPACE_HINT);
+        return new NoteSearchCollectionModel(List.of(), usedLimit, false, null, NOT_A_SEARCHABLE_SPACE_HINT, false);
       }
       data.setSpaceIds(List.of(String.valueOf(spaceId)));
     }
@@ -903,7 +904,12 @@ public class NoteMcpTool implements McpToolPlugin {
                                             .filter(Objects::nonNull)
                                             .map(note -> toNoteSearchHitModel(note, links, spaces))
                                             .toList();
-    return new NoteSearchCollectionModel(notes, usedLimit, hasMore, hasMore ? nextOffset : null, notFoundHint(query, usedOffset, results.isEmpty(), data));
+    return new NoteSearchCollectionModel(notes,
+                                         usedLimit,
+                                         hasMore,
+                                         hasMore ? nextOffset : null,
+                                         notFoundHint(query, usedOffset, results.isEmpty(), data),
+                                         null);
   }
 
   /**
