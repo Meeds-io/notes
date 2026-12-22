@@ -273,6 +273,9 @@ public class NoteMcpTool implements McpToolPlugin {
                                                Pattern.compile("<a\\b([^>]*\\bclass=\"[^\"]*\\buser-suggester\\b[^>]*)>.*?</a>",
                                                                Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
+  /** The end of the address of a user's profile, its query or fragment left out of the username. */
+  private static final Pattern    PROFILE_PATH         = Pattern.compile("/profile/([^/?#\\s%&;]+)/?(?:[?#].*)?$");
+
   /** An attribute of a mention's link. */
   private static final Pattern    MENTION_ATTRIBUTE    = Pattern.compile("\\b(href|data-role|data-identity-id)=\"([^\"]*)\"",
                                                                          Pattern.CASE_INSENSITIVE);
@@ -1453,8 +1456,8 @@ public class NoteMcpTool implements McpToolPlugin {
       String identityId = attributes.get("data-identity-id");
       return StringUtils.isNumeric(identityId) ? "@" + role + ":" + identityId : null;
     }
-    String username = StringUtils.substringAfterLast(StringUtils.removeEnd(attributes.get("href"), "/"), "/");
-    return StringUtils.isBlank(username) ? null : "@" + username;
+    Matcher profile = PROFILE_PATH.matcher(StringUtils.defaultString(attributes.get("href")));
+    return profile.find() ? "@" + profile.group(1) : null;
   }
 
   private String sanitizeAndSubstituteMentions(String htmlContent, Locale locale) {

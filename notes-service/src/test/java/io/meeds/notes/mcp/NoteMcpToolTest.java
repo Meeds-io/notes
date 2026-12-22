@@ -880,6 +880,39 @@ public class NoteMcpToolTest {
   }
 
   @Test
+  public void updateNoteWithLanguageShouldWriteTheMentionLinksBackAsMentions() throws Exception { // NOSONAR
+    Page note = mockPage(String.valueOf(NOTE_ID), "Note");
+    Page frNote = mockPage(String.valueOf(NOTE_ID), "Note FR");
+    when(noteService.getNoteByIdAndLang(eq(NOTE_ID), eq(currentIdentity), eq(null), eq(null))).thenReturn(note);
+    lenient().when(noteService.getNoteByIdAndLang(eq(NOTE_ID), eq(currentIdentity), eq(null), eq("fr"))).thenReturn(frNote);
+    when(noteService.canViewNote(note, USER)).thenReturn(true);
+    when(noteService.canEditNote(note, USER)).thenReturn(true);
+    lenient().when(noteService.canViewNote(frNote, USER)).thenReturn(true);
+    when(noteService.updateNote(eq(note), eq(PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE), eq(currentIdentity))).thenReturn(note);
+    String read = "<p><a class=\"user-suggester\" href=\"/portal/dw/profile/john?tab=1#top\">John</a></p>";
+
+    runWithStaticMocks(() -> tool.updateNote(NOTE_ID, null, read, "fr"));
+
+    verify(note, atLeastOnce()).setContent("<p>@john</p>");
+  }
+
+  @Test
+  public void updateNoteShouldLeaveAMentionLinkThatNamesNobodyAsItIs() throws Exception { // NOSONAR
+    Page note = mockPage(String.valueOf(NOTE_ID), "Note");
+    when(noteService.getNoteByIdAndLang(eq(NOTE_ID), eq(currentIdentity), eq(null), eq(null))).thenReturn(note);
+    when(noteService.canViewNote(note, USER)).thenReturn(true);
+    when(noteService.canEditNote(note, USER)).thenReturn(true);
+    when(noteService.updateNote(eq(note), eq(PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE), eq(currentIdentity))).thenReturn(note);
+    String read = "<p><a class=\"user-suggester\" href=\"https://example.org/john\">John</a>"
+        + " <a class=\"user-suggester\">Paul</a>"
+        + " <a class=\"user-suggester group-role-mention\" data-role=\"member\" href=\"/portal/g/x\">Members</a></p>";
+
+    runWithStaticMocks(() -> tool.updateNote(NOTE_ID, null, read, null));
+
+    verify(note, atLeastOnce()).setContent(read);
+  }
+
+  @Test
   public void updateNoteWithLanguageShouldSetLanguage() throws Exception { // NOSONAR
     Page note = mockPage(String.valueOf(NOTE_ID), "Note");
 
