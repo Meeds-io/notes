@@ -49,6 +49,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -696,15 +701,146 @@ public class TestNoteService extends BaseTest {
     notes[1] = note2.getId();
     notes[2] = note3.getId();
 
-    notesExportService.startExportNotes(200231, notes, true, root);
+    int exportId = notesExportService.startExportNotes(notes, true, root);
     boolean exportDone = false;
     while (!exportDone) {
-      if (notesExportService.getStatus(200231).getStatus().equals("ZIP_CREATED")) {
+      if (notesExportService.getStatus(exportId, ROOT_IDENTITY.getUserId()).getStatus().equals("ZIP_CREATED")) {
         exportDone = true;
       }
     }
-    byte[] exportedNotes = notesExportService.getExportedNotes(200231);
+    byte[] exportedNotes = notesExportService.getExportedNotes(exportId, ROOT_IDENTITY.getUserId());
     assertNotNull(exportedNotes);
+  }
+
+  public void testAnExportIsFoundAmongItsOwnersExportsOnly() throws Exception {
+    startSessionAs("root");
+    Wiki portalWiki = getOrCreateWiki(wikiService, PortalConfig.PORTAL_TYPE, PORTAL_NAME);
+    Page note = noteService.createNote(portalWiki, "Home", new Page("owned_export_note", "owned_export_note"), ROOT_IDENTITY);
+    String[] notes = { note.getId() };
+
+    int exportId = notesExportService.startExportNotes(notes, true, ROOT_IDENTITY);
+    int otherExportId = notesExportService.startExportNotes(notes, true, ROOT_IDENTITY);
+
+    // the server draws an id of its own for each export
+    assertTrue(exportId > 0);
+    assertTrue(otherExportId > 0);
+    assertTrue(exportId != otherExportId);
+    // under mary, or with no user, the id reads, cancels and fetches no export
+    for (String userId : new String[] { "mary", null }) {
+      assertNull(notesExportService.getStatus(exportId, userId));
+      assertFalse(notesExportService.cancelExportNotes(exportId, userId));
+      assertNull(notesExportService.getExportedNotes(exportId, userId));
+    }
+    // its owner does
+    assertNotNull(notesExportService.getStatus(exportId, ROOT_IDENTITY.getUserId()));
+    assertNotNull(fetchExportedNotes(exportId));
+    assertNull("a fetched export is no longer found", notesExportService.getStatus(exportId, ROOT_IDENTITY.getUserId()));
+    assertNotNull(fetchExportedNotes(otherExportId));
+  }
+
+  public void testAnExportIsCancelledByItsOwner() throws Exception {
+    startSessionAs("root");
+    Wiki portalWiki = getOrCreateWiki(wikiService, PortalConfig.PORTAL_TYPE, PORTAL_NAME);
+    Page note = noteService.createNote(portalWiki, "Home", new Page("cancelled_export_note", "cancelled_export_note"), ROOT_IDENTITY);
+    int exportId = notesExportService.startExportNotes(new String[] { note.getId() }, true, ROOT_IDENTITY);
+    long deadline = System.currentTimeMillis() + 30_000;
+    while (!"ZIP_CREATED".equals(notesExportService.getStatus(exportId, ROOT_IDENTITY.getUserId()).getStatus())) {
+      if (System.currentTimeMillis() > deadline) {
+        fail("The export " + exportId + " did not complete within 30 seconds");
+      }
+      Thread.sleep(20);
+    }
+
+    File archive = notesExportService.getExportRessourceById(exportId).getZipFile();
+    assertTrue(archive.exists());
+
+    assertFalse(notesExportService.cancelExportNotes(exportId, "mary"));
+    assertEquals("ZIP_CREATED", notesExportService.getStatus(exportId, ROOT_IDENTITY.getUserId()).getStatus());
+    assertTrue(archive.exists());
+    assertTrue(notesExportService.cancelExportNotes(exportId, ROOT_IDENTITY.getUserId()));
+    // the archive of an export cancelled once created is deleted with the export
+    assertFalse(archive.exists());
+    assertNull(notesExportService.getStatus(exportId, ROOT_IDENTITY.getUserId()));
+    assertNull(notesExportService.getExportedNotes(exportId, ROOT_IDENTITY.getUserId()));
+  }
+
+  public void testAnExportedThenImportedNoteKeepsItsFeaturedImage() throws Exception {
+    startSessionAs("root");
+    Page note = createTestNoteWithVersionLang("featuredRoundTrip", "fr", ROOT_IDENTITY);
+    this.bindMockedUploadService();
+    NotePageProperties properties = noteService.saveNoteMetadata(createNotePageProperties(Long.parseLong(note.getId()),
+                                                                                          "alt",
+                                                                                          "summary"),
+                                                                 null,
+                                                                 getIdentityId(ROOT_IDENTITY.getUserId()));
+    Long coverId = properties.getFeaturedImage().getId();
+    byte[] cover = fileService.getFile(coverId).getAsByte();
+    assertTrue(cover.length > 0);
+
+    for (boolean exportAll : new boolean[] { true, false }) {
+      // the archive names the featured image after its id, in its folder
+      Map<String, byte[]> entries = readArchiveEntries(exportNotes(new String[] { note.getId() }, exportAll));
+      List<String> covers = entries.keySet().stream().filter(name -> name.startsWith("featuredImages/" + coverId + ".")).toList();
+      assertEquals("exportAll=" + exportAll + ": " + entries.keySet(), 1, covers.size());
+      assertArrayEquals(cover, entries.get(covers.get(0)));
+    }
+
+    // and the import gives the note back its featured image
+    File zip = File.createTempFile("notesExportFeaturedImage", ".zip");
+    try {
+      Files.write(zip.toPath(), exportNotes(new String[] { note.getId() }, true));
+      noteService.importNotes(zip.getPath(),
+                              getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "root").getWikiHome(),
+                              "update",
+                              ROOT_IDENTITY);
+    } finally {
+      Files.deleteIfExists(zip.toPath());
+    }
+    Page imported = noteService.getNoteOfNoteBookByName(PortalConfig.USER_TYPE, "root", note.getName());
+    assertNotNull(imported);
+    NoteFeaturedImage importedCover = noteService.getNoteFeaturedImageInfo(Long.parseLong(imported.getId()),
+                                                                           null,
+                                                                           false,
+                                                                           null,
+                                                                           getIdentityId(ROOT_IDENTITY.getUserId()),
+                                                                           null);
+    assertNotNull(importedCover);
+    assertArrayEquals(cover, fileService.getFile(importedCover.getId()).getAsByte());
+  }
+
+  public void testExportsStartedTogetherAreEachFoundByTheirOwnId() throws Exception {
+    startSessionAs("root");
+    Wiki portalWiki = getOrCreateWiki(wikiService, PortalConfig.PORTAL_TYPE, PORTAL_NAME);
+    Page note = noteService.createNote(portalWiki, "Home", new Page("concurrent_export_note", "concurrent_export_note"), ROOT_IDENTITY);
+    String[] notes = { note.getId() };
+    int starts = 16;
+    ExecutorService starters = Executors.newFixedThreadPool(starts);
+    CountDownLatch go = new CountDownLatch(1);
+    List<Future<Integer>> startedExports = new ArrayList<>();
+    try {
+      for (int i = 0; i < starts; i++) {
+        startedExports.add(starters.submit(() -> {
+          go.await();
+          return notesExportService.startExportNotes(notes, true, ROOT_IDENTITY);
+        }));
+      }
+      go.countDown();
+      Set<Integer> exportIds = new HashSet<>();
+      for (Future<Integer> startedExport : startedExports) {
+        exportIds.add(startedExport.get(30, TimeUnit.SECONDS));
+      }
+
+      // each export has an id of its own, under which its owner finds it
+      assertEquals(starts, exportIds.size());
+      for (int exportId : exportIds) {
+        assertNotNull("export " + exportId, notesExportService.getStatus(exportId, ROOT_IDENTITY.getUserId()));
+      }
+      for (int exportId : exportIds) {
+        assertNotNull("export " + exportId, fetchExportedNotes(exportId));
+      }
+    } finally {
+      starters.shutdownNow();
+    }
   }
 
   public void testImportNotes() throws Exception {
@@ -724,14 +860,14 @@ public class TestNoteService extends BaseTest {
     notes[1] = note2.getId();
     notes[2] = note3.getId();
     File zipFile = File.createTempFile("notesExport", ".zip");
-    notesExportService.startExportNotes(200231, notes, true, ROOT_IDENTITY);
+    int exportId = notesExportService.startExportNotes(notes, true, ROOT_IDENTITY);
     boolean exportDone = false;
     while (!exportDone) {
-      if (notesExportService.getStatus(200231).getStatus().equals("ZIP_CREATED")) {
+      if (notesExportService.getStatus(exportId, ROOT_IDENTITY.getUserId()).getStatus().equals("ZIP_CREATED")) {
         exportDone = true;
       }
     }
-    byte[] exportedNotes = notesExportService.getExportedNotes(200231);
+    byte[] exportedNotes = notesExportService.getExportedNotes(exportId, ROOT_IDENTITY.getUserId());
     assertNotNull(exportedNotes);
     FileUtils.writeByteArrayToFile(zipFile, exportedNotes);
 
@@ -749,14 +885,14 @@ public class TestNoteService extends BaseTest {
 
     String[] notes = new String[] { newNote.getId() };
     File zipFile = File.createTempFile("notesExportReplaceAll", ".zip");
-    notesExportService.startExportNotes(200234, notes, true, ROOT_IDENTITY);
+    int exportId = notesExportService.startExportNotes(notes, true, ROOT_IDENTITY);
     boolean exportDone = false;
     while (!exportDone) {
-      if (notesExportService.getStatus(200234).getStatus().equals("ZIP_CREATED")) {
+      if (notesExportService.getStatus(exportId, ROOT_IDENTITY.getUserId()).getStatus().equals("ZIP_CREATED")) {
         exportDone = true;
       }
     }
-    byte[] exportedNotes = notesExportService.getExportedNotes(200234);
+    byte[] exportedNotes = notesExportService.getExportedNotes(exportId, ROOT_IDENTITY.getUserId());
     FileUtils.writeByteArrayToFile(zipFile, exportedNotes);
 
     Wiki userWiki = getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "root");
@@ -780,14 +916,14 @@ public class TestNoteService extends BaseTest {
 
     String[] notes = new String[] { newNote.getId() };
     File zipFile = File.createTempFile("notesExportReplaceAllDeep", ".zip");
-    notesExportService.startExportNotes(200235, notes, true, ROOT_IDENTITY);
+    int exportId = notesExportService.startExportNotes(notes, true, ROOT_IDENTITY);
     boolean exportDone = false;
     while (!exportDone) {
-      if (notesExportService.getStatus(200235).getStatus().equals("ZIP_CREATED")) {
+      if (notesExportService.getStatus(exportId, ROOT_IDENTITY.getUserId()).getStatus().equals("ZIP_CREATED")) {
         exportDone = true;
       }
     }
-    byte[] exportedNotes = notesExportService.getExportedNotes(200235);
+    byte[] exportedNotes = notesExportService.getExportedNotes(exportId, ROOT_IDENTITY.getUserId());
     FileUtils.writeByteArrayToFile(zipFile, exportedNotes);
 
     Wiki userWiki = getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "root");
@@ -824,14 +960,14 @@ public class TestNoteService extends BaseTest {
     // Export the whole notebook (exportAll = true)
     String[] notes = new String[] { target.getId(), source.getId() };
     File zipFile = File.createTempFile("notesExportInserted", ".zip");
-    notesExportService.startExportNotes(200232, notes, true, ROOT_IDENTITY);
+    int exportId = notesExportService.startExportNotes(notes, true, ROOT_IDENTITY);
     boolean exportDone = false;
     while (!exportDone) {
-      if (notesExportService.getStatus(200232).getStatus().equals("ZIP_CREATED")) {
+      if (notesExportService.getStatus(exportId, ROOT_IDENTITY.getUserId()).getStatus().equals("ZIP_CREATED")) {
         exportDone = true;
       }
     }
-    byte[] exportedNotes = notesExportService.getExportedNotes(200232);
+    byte[] exportedNotes = notesExportService.getExportedNotes(exportId, ROOT_IDENTITY.getUserId());
     assertNotNull(exportedNotes);
     FileUtils.writeByteArrayToFile(zipFile, exportedNotes);
 
@@ -863,14 +999,14 @@ public class TestNoteService extends BaseTest {
 
     String[] notes = new String[] { target.getId(), source.getId() };
     File zipFile = File.createTempFile("notesExportAnchor", ".zip");
-    notesExportService.startExportNotes(200233, notes, true, ROOT_IDENTITY);
+    int exportId = notesExportService.startExportNotes(notes, true, ROOT_IDENTITY);
     boolean exportDone = false;
     while (!exportDone) {
-      if (notesExportService.getStatus(200233).getStatus().equals("ZIP_CREATED")) {
+      if (notesExportService.getStatus(exportId, ROOT_IDENTITY.getUserId()).getStatus().equals("ZIP_CREATED")) {
         exportDone = true;
       }
     }
-    byte[] exportedNotes = notesExportService.getExportedNotes(200233);
+    byte[] exportedNotes = notesExportService.getExportedNotes(exportId, ROOT_IDENTITY.getUserId());
     assertNotNull(exportedNotes);
     FileUtils.writeByteArrayToFile(zipFile, exportedNotes);
 
@@ -2233,8 +2369,7 @@ public class TestNoteService extends BaseTest {
     try {
       for (boolean exportAll : new boolean[] { true, false }) {
         // The attachment of the note is exported, the file of the temporary folder named by the content is not
-        Map<String, byte[]> entries = readArchiveEntries(exportNotes(exportAll ? 296497 : 296498,
-                                                                     new String[] { note.getId() },
+        Map<String, byte[]> entries = readArchiveEntries(exportNotes(new String[] { note.getId() },
                                                                      exportAll));
         assertArrayEquals("exportAll=" + exportAll, new byte[] { 1, 2, 3 }, getExportedImage(entries, fileId + ".png"));
         assertFalse("exportAll=" + exportAll, entries.containsKey(leftoverName));
@@ -2264,8 +2399,7 @@ public class TestNoteService extends BaseTest {
     System.setProperty("java.io.tmpdir", tempFolder.getPath());
     try {
       for (boolean exportAll : new boolean[] { true, false }) {
-        Map<String, byte[]> entries = readArchiveEntries(exportNotes(exportAll ? 296499 : 296500,
-                                                                     new String[] { note.getId() },
+        Map<String, byte[]> entries = readArchiveEntries(exportNotes(new String[] { note.getId() },
                                                                      exportAll));
         // Only the notes file is in the archive, and the file outside the folder is still there
         assertEquals("exportAll=" + exportAll, 1, entries.size());
@@ -2294,7 +2428,7 @@ public class TestNoteService extends BaseTest {
     // The export and the import write their files through the link, and register the real paths of the files
     System.setProperty("java.io.tmpdir", linkTo(tempFolder, "tmpLink").getPath());
     try {
-      byte[] archive = exportNotes(296530, new String[] { note.getId() }, true);
+      byte[] archive = exportNotes(new String[] { note.getId() }, true);
       assertArrayEquals(new byte[] { 4, 5, 6 }, getExportedImage(readArchiveEntries(archive), fileId + ".png"));
 
       File zip = File.createTempFile("notesExportLinkedFolder", ".zip");
@@ -2331,7 +2465,7 @@ public class TestNoteService extends BaseTest {
     System.setProperty("java.io.tmpdir", tempFolder.getPath());
     try {
       File zip = new File(base, "notesExportRoundTrip.zip");
-      Files.write(zip.toPath(), exportNotes(296503, new String[] { note.getId() }, true));
+      Files.write(zip.toPath(), exportNotes(new String[] { note.getId() }, true));
       noteService.importNotes(zip.getPath(),
                               getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "root").getWikiHome(),
                               "update",
@@ -2379,7 +2513,7 @@ public class TestNoteService extends BaseTest {
     System.setProperty("java.io.tmpdir", tempFolder.getPath());
     try {
       for (boolean exportAll : new boolean[] { true, false }) {
-        exportNotes(exportAll ? 296532 : 296533, new String[] { note.getId() }, exportAll);
+        exportNotes(new String[] { note.getId() }, exportAll);
         assertNoImageSoon("exportAll=" + exportAll, tempFolder, fileId);
       }
       assertEquals(2, imagesWrittenBeforeTheFailure.get());
@@ -2423,8 +2557,7 @@ public class TestNoteService extends BaseTest {
     System.setProperty("java.io.tmpdir", linkTo(tempFolder, "tmpLink").getPath());
     try {
       for (boolean exportAll : new boolean[] { true, false }) {
-        Map<String, byte[]> entries = readArchiveEntries(exportNotes(exportAll ? 296501 : 296502,
-                                                                     new String[] { created.getId() },
+        Map<String, byte[]> entries = readArchiveEntries(exportNotes(new String[] { created.getId() },
                                                                      exportAll));
         // The file the processor wrote is exported and then deleted as a temporary file of the export...
         assertArrayEquals("exportAll=" + exportAll, new byte[] { 7, 8 }, getExportedImage(entries, writtenName));
@@ -2472,8 +2605,7 @@ public class TestNoteService extends BaseTest {
         assertEquals(contents[i], noteService.getNoteById(created.getId()).getContent());
         for (boolean exportAll : new boolean[] { true, false }) {
           String message = "content " + i + ", exportAll=" + exportAll;
-          Map<String, byte[]> entries = readArchiveEntries(exportNotes(296510 + 2 * i + (exportAll ? 0 : 1),
-                                                                       new String[] { created.getId() },
+          Map<String, byte[]> entries = readArchiveEntries(exportNotes(new String[] { created.getId() },
                                                                        exportAll));
           int writtenFiles = 0;
           for (Map.Entry<String, String> image : writtenNames.entrySet()) {
@@ -2520,7 +2652,7 @@ public class TestNoteService extends BaseTest {
     Object initialProcessor = setExportImageProcessor(imageProcessorWriting(Map.of(addressOfA, imageName, addressOfB, imageName)));
     System.setProperty("java.io.tmpdir", linkTo(tempFolder, "tmpLink").getPath());
     try {
-      byte[] archive = exportNotes(296520, new String[] { noteA.getId(), noteB.getId() }, true);
+      byte[] archive = exportNotes(new String[] { noteA.getId(), noteB.getId() }, true);
 
       // Each image is in the archive, with its bytes, under a name of its own, and no file is left behind
       Map<String, byte[]> entries = readArchiveEntries(archive);
@@ -2576,7 +2708,7 @@ public class TestNoteService extends BaseTest {
     try {
       Set<String> imageNames = new HashSet<>();
       for (int i = 0; i < 4; i++) {
-        Map<String, byte[]> entries = readArchiveEntries(exportNotes(296540 + i, new String[] { note.getId() }, i % 2 == 0));
+        Map<String, byte[]> entries = readArchiveEntries(exportNotes(new String[] { note.getId() }, i % 2 == 0));
         // Each export archives the image under a name no other export gives it, and its notes file names that entry
         String imageName = getExportedImageName(entries, fileId + ".png");
         assertArrayEquals("export " + i, new byte[] { 1, 2, 3 }, entries.get(imageName));
@@ -2632,7 +2764,7 @@ public class TestNoteService extends BaseTest {
         });
         setExportImageProcessor(processor);
 
-        Map<String, byte[]> entries = readArchiveEntries(exportNotes(exportId, noteIds, exportAll));
+        Map<String, byte[]> entries = readArchiveEntries(exportNotes(noteIds, exportAll));
 
         // The archive of the export holds its image, which the end of the other export did not delete or replace,
         // and the other export wrote the image under another name
@@ -2736,16 +2868,19 @@ public class TestNoteService extends BaseTest {
                  imagesOf(folder, fileId).length);
   }
 
-  private byte[] exportNotes(int exportId, String[] noteIds, boolean exportAll) throws Exception {
-    notesExportService.startExportNotes(exportId, noteIds, exportAll, ROOT_IDENTITY);
+  private byte[] exportNotes(String[] noteIds, boolean exportAll) throws Exception {
+    return fetchExportedNotes(notesExportService.startExportNotes(noteIds, exportAll, ROOT_IDENTITY));
+  }
+
+  private byte[] fetchExportedNotes(int exportId) throws Exception {
     long deadline = System.currentTimeMillis() + 30_000;
-    while (!"ZIP_CREATED".equals(notesExportService.getStatus(exportId).getStatus())) {
+    while (!"ZIP_CREATED".equals(notesExportService.getStatus(exportId, ROOT_IDENTITY.getUserId()).getStatus())) {
       if (System.currentTimeMillis() > deadline) {
         fail("The export " + exportId + " did not complete within 30 seconds");
       }
       Thread.sleep(20);
     }
-    return notesExportService.getExportedNotes(exportId);
+    return notesExportService.getExportedNotes(exportId, ROOT_IDENTITY.getUserId());
   }
 
   /**
@@ -3926,16 +4061,15 @@ public class TestNoteService extends BaseTest {
 
     String[] notes = new String[] { kept.getId(), deleted.getId() };
     for (boolean exportAll : new boolean[] { true, false }) {
-      int exportId = exportAll ? 200241 : 200242;
-      notesExportService.startExportNotes(exportId, notes, exportAll, ROOT_IDENTITY);
+      int exportId = notesExportService.startExportNotes(notes, exportAll, ROOT_IDENTITY);
       long deadline = System.currentTimeMillis() + 30_000;
-      while (!"ZIP_CREATED".equals(notesExportService.getStatus(exportId).getStatus())) {
+      while (!"ZIP_CREATED".equals(notesExportService.getStatus(exportId, ROOT_IDENTITY.getUserId()).getStatus())) {
         if (System.currentTimeMillis() > deadline) {
           fail("The export " + exportId + " did not complete within 30 seconds");
         }
         Thread.onSpinWait();
       }
-      String archive = readArchive(notesExportService.getExportedNotes(exportId));
+      String archive = readArchive(notesExportService.getExportedNotes(exportId, ROOT_IDENTITY.getUserId()));
       assertTrue(archive.contains("exportKeptNote"));
       assertFalse("exportAll=" + exportAll, archive.contains("exportDeletedNote"));
     }
