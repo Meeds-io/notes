@@ -27,7 +27,6 @@ import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -695,49 +694,25 @@ import io.meeds.notes.model.NotePageProperties;
    * the stored content already holds names no file of the processor, and the
    * text around the markers the processor adds cannot add a name to them.
    * <p>
-   * The processor writes a file under the name of its image in the temporary
-   * folder, shared by every export: each file is renamed to a name of its own,
-   * and its marker rewritten, so that the images of two exports, or of two
-   * notes, that have the same name do not replace each other. The window
-   * between the write of the processor and the rename remains.
+   * The processor creates each file in the temporary folder, shared by every
+   * export, under a name it draws for it: each file is registered under the
+   * name it returned, which the archive gives it and the marker keeps.
    *
    * @param maskedProcessedContent the content returned by the processor
-   * @return the content with the markers of the renamed files
+   * @return the content returned by the processor
    */
   private String registerProcessedImages(String maskedProcessedContent) {
     if (maskedProcessedContent == null) {
       return null;
     }
-    Map<String, String> uniqueFileNames = new HashMap<>();
-    StringBuilder content = new StringBuilder();
     Matcher matcher = IMAGE_URL_REPLACEMENT_PATTERN.matcher(maskedProcessedContent);
     while (matcher.find()) {
-      String fileName = matcher.group(1);
-      if (!uniqueFileNames.containsKey(fileName)) {
-        uniqueFileNames.put(fileName, renameProcessedImage(fileName));
-      }
-      String uniqueFileName = uniqueFileNames.get(fileName);
-      matcher.appendReplacement(content,
-                                Matcher.quoteReplacement(uniqueFileName == null ? matcher.group() :
-                                                                                IMAGE_URL_REPLACEMENT_PREFIX + uniqueFileName
-                                                                                    + IMAGE_URL_REPLACEMENT_SUFFIX));
-    }
-    matcher.appendTail(content);
-    return content.toString();
-  }
-
-  private String renameProcessedImage(String fileName) {
-    Path file = Utils.getTempFolderFile(fileName);
-    if (file != null) {
-      try {
-        Path uniqueFile = Files.move(file, file.resolveSibling(uniqueFileName(fileName)));
-        exportedImages.add(uniqueFile.toRealPath());
-        return uniqueFile.getFileName().toString();
-      } catch (IOException | InvalidPathException e) {
-        log.warn("Cannot give a name of its own to the image file of the content processor", e);
+      Path file = Utils.getTempFolderFile(matcher.group(1));
+      if (file != null) {
+        exportedImages.add(file);
       }
     }
-    return null;
+    return maskedProcessedContent;
   }
 
   private static String uniqueFileName(String fileName) {

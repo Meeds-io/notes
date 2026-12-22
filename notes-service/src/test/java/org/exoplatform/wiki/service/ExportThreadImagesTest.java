@@ -364,25 +364,25 @@ public class ExportThreadImagesTest {
   }
 
   @Test
-  public void theImagesOfTheContentProcessorAreExportedUnderNamesOfTheirOwn() throws Exception {
+  public void theImagesOfTheContentProcessorAreExportedUnderTheNamesItReturned() throws Exception {
     Identity exporter = new Identity("exporter");
     String address = "/portal/rest/images/repository/collaboration/abc";
-    String writtenName = "image.png";
+    String drawnName = "5d1c2a9e-0f3b-4c6d-8e7f-a1b2c3d4e5f6_image.png";
     stubAnExportOf(note("<p><img src=\"" + address + "\" /></p>"), exporter);
     ExportResource exportResource = stubExportResource(EXPORT_ID, null);
     when(htmlUploadImageProcessor.processImagesForExport(anyString())).thenAnswer(invocation -> {
-      Files.writeString(copiedFile(writtenName).toPath(), "processor data");
-      return invocation.getArgument(0, String.class).replace(address, "//-" + writtenName + "-//");
+      Files.writeString(copiedFile(drawnName).toPath(), "processor data");
+      return invocation.getArgument(0, String.class).replace(address, "//-" + drawnName + "-//");
     });
 
     exportThread(exporter).processExport(EXPORT_ID, new String[] { NOTE_ID }, false, exporter);
 
-    // the file is zipped under a name of its own, which the notes file names, and deleted
+    // the file is zipped under the name the processor returned, which the notes file names, and deleted
     Map<String, byte[]> entries = zipEntries(exportResource.getZipFile());
-    List<String> images = entries.keySet().stream().filter(name -> name.endsWith("_" + writtenName)).toList();
-    assertEquals("the archive's entries: " + entries.keySet(), 1, images.size());
-    assertEquals("processor data", new String(entries.get(images.get(0)), StandardCharsets.UTF_8));
-    assertTrue(notesFile(entries).contains("//-" + images.get(0) + "-//"));
+    assertNotNull("the archive's entries: " + entries.keySet(), entries.get(drawnName));
+    assertEquals("processor data", new String(entries.get(drawnName), StandardCharsets.UTF_8));
+    assertTrue(notesFile(entries).contains("//-" + drawnName + "-//"));
+    assertFalse(copiedFile(drawnName).exists());
     assertEquals(List.of(exportResource.getZipFile().getName()), List.of(tempFolder.list()));
   }
 
@@ -668,7 +668,7 @@ public class ExportThreadImagesTest {
     // an image the export registered can no longer be read as its archive is written: a real I/O failure of the zipping
     ExportResource exportResource = stubExportResource(EXPORT_ID,
                                                        ExportAction.CREATING_ZIP_FILE,
-                                                       () -> assertTrue(renamedFile(drawnName).delete()));
+                                                       () -> assertTrue(copiedFile(drawnName).delete()));
     ExportThread exportThread = exportThread(exporter);
 
     try (MockedStatic<PortalContainer> container = mockStatic(PortalContainer.class);
@@ -1156,10 +1156,6 @@ public class ExportThreadImagesTest {
     List<String> names = entries.keySet().stream().filter(name -> name.endsWith(".json")).toList();
     assertEquals("The notes files of the archive: " + names, 1, names.size());
     return new String(entries.get(names.get(0)), StandardCharsets.UTF_8);
-  }
-
-  private File renamedFile(String name) {
-    return tempFolder.listFiles((folder, fileName) -> fileName.endsWith("_" + name))[0];
   }
 
   private File copiedFile(String name) {

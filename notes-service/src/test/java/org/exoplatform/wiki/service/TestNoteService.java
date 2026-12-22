@@ -59,7 +59,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -3171,7 +3170,7 @@ public class TestNoteService extends BaseTest {
     }
   }
 
-  public void testExportKeepsApartTheImagesOfTheSameNameTheContentProcessorWrote() throws Exception {
+  public void testExportTakesTheImagesOfTheContentProcessorUnderTheNamesItReturned() throws Exception {
     AttachmentService attachmentService = registerNoteAttachmentPlugins();
     startSessionAs("root");
     String initialTempFolder = System.getProperty("java.io.tmpdir");
@@ -3188,22 +3187,22 @@ public class TestNoteService extends BaseTest {
     Page pageB = new Page("same_image_name_b", "same_image_name_b");
     pageB.setContent("<p>b</p><img src=\"" + addressOfB + "\">");
     Page noteB = noteService.createNote(portalWiki, "Home", pageB, ROOT_IDENTITY);
-    // The processor writes the images of two notes under the same name
-    Object initialProcessor = setExportImageProcessor(imageProcessorWriting(Map.of(addressOfA, imageName, addressOfB, imageName)));
+    // The processor writes the images of two notes, whose nodes have the same name, each under a name it drew
+    String drawnNameOfA = "5d1c2a9e-0f3b-4c6d-8e7f-a1b2c3d4e5f6_" + imageName;
+    String drawnNameOfB = "9e8d7c6b-5a49-4382-a716-f5e4d3c2b1a0_" + imageName;
+    Object initialProcessor = setExportImageProcessor(imageProcessorWriting(Map.of(addressOfA, drawnNameOfA, addressOfB, drawnNameOfB)));
     System.setProperty("java.io.tmpdir", linkTo(tempFolder, "tmpLink").getPath());
     try {
       byte[] archive = exportNotes(new String[] { noteA.getId(), noteB.getId() }, true);
 
-      // Each image is in the archive, with its bytes, under a name of its own, and no file is left behind
+      // Each image is in the archive, with its bytes, under the name the processor returned, which the notes file
+      // names, and no file is left behind
       Map<String, byte[]> entries = readArchiveEntries(archive);
       assertEquals(3, entries.size());
-      assertFalse(entries.containsKey(imageName));
-      assertEquals(Set.of(addressOfA, addressOfB),
-                   entries.entrySet()
-                          .stream()
-                          .filter(entry -> entry.getKey().endsWith("_" + imageName))
-                          .map(entry -> new String(entry.getValue(), StandardCharsets.UTF_8))
-                          .collect(Collectors.toSet()));
+      assertEquals(addressOfA, new String(entries.get(drawnNameOfA), StandardCharsets.UTF_8));
+      assertEquals(addressOfB, new String(entries.get(drawnNameOfB), StandardCharsets.UTF_8));
+      assertTrue(getNotesFile(entries).contains("//-" + drawnNameOfA + "-//"));
+      assertTrue(getNotesFile(entries).contains("//-" + drawnNameOfB + "-//"));
       assertEquals(0, tempFolder.listFiles((folder, name) -> name.endsWith(imageName)).length);
 
       // and the archive, imported, gives each note the image it was exported with
@@ -3449,7 +3448,10 @@ public class TestNoteService extends BaseTest {
   }
 
   private static String getExportedImageName(Map<String, byte[]> entries, String fileName) {
-    List<String> names = entries.keySet().stream().filter(name -> name.endsWith("_" + fileName)).toList();
+    List<String> names = entries.keySet()
+                                .stream()
+                                .filter(name -> name.equals(fileName) || name.endsWith("_" + fileName))
+                                .toList();
     assertEquals("The entries named after " + fileName + ": " + names, 1, names.size());
     return names.get(0);
   }
