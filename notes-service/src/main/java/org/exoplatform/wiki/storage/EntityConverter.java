@@ -63,10 +63,6 @@ import io.meeds.notes.model.NotePageProperties;
  */
 public class EntityConverter {
 
-  private static SpaceService       spaceService;
-
-  private static MetadataService    metadataService;
-
   public static final MetadataType  NOTES_METADATA_TYPE        = new MetadataType(1001, "notes");
 
   public static final MetadataKey   NOTES_METADATA_KEY         = new MetadataKey(NOTES_METADATA_TYPE.getName(),
@@ -397,17 +393,11 @@ public class EntityConverter {
   }
 
   private static SpaceService getSpaceService() {
-    if (spaceService == null) {
-      spaceService = CommonsUtils.getService(SpaceService.class);
-    }
-    return spaceService;
+    return CommonsUtils.getService(SpaceService.class);
   }
 
   private static MetadataService getMetadataService() {
-    if (metadataService == null) {
-      metadataService = CommonsUtils.getService(MetadataService.class);
-    }
-    return metadataService;
+    return CommonsUtils.getService(MetadataService.class);
   }
 
 }
