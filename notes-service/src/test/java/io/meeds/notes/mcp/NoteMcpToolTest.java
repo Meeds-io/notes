@@ -2320,6 +2320,33 @@ public class NoteMcpToolTest {
   }
 
   /**
+   * The answer of a search that did not run carries searched: false, for a
+   * space the user is not a member of and for a missing one alike; a search
+   * that ran leaves the field out, whether it found a note or not. Mutants: the
+   * field left null on the refusal; true or false given on a search that ran.
+   */
+  @Test
+  public void searchNotesShouldMarkOnlyTheSearchThatDidNotRun() throws Exception { // NOSONAR
+    mockSpaceMember(mockSpace(), false);
+    JsonNode notMember = JSON.valueToTree(runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra", SPACE_ID, null, null, null)));
+    assertTrue(notMember.get("searched").isBoolean());
+    assertFalse(notMember.get("searched").asBoolean());
+
+    when(spaceService.getSpaceById(SPACE_ID)).thenReturn(null);
+    JsonNode missing = JSON.valueToTree(runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra", SPACE_ID, null, null, null)));
+    assertEquals(notMember, missing);
+
+    mockSearchResults(List.of(NOTE_ID));
+    assertFalse(JSON.valueToTree(runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra", null, null, null, null)))
+                    .has("searched"));
+
+    mockSearchResults(List.of());
+    JsonNode noHit = JSON.valueToTree(runWithConversationAndStaticMocks(() -> tool.searchNotes("Zebra", null, null, null, null)));
+    assertTrue(noHit.has("hint"));
+    assertFalse(noHit.has("searched"));
+  }
+
+  /**
    * The hint is decided on the search engine's hits, before the ones the user
    * cannot read are dropped: a first page whose hits were all dropped gives no
    * hint, since the words did match, and keeps its next page. Mutant: the hint
