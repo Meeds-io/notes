@@ -37,6 +37,10 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  *          searching again (EXO-97909), or that nothing was searched in a
  *          space_id naming no space the user is a member of (EXO-98020); null
  *          otherwise, and then left out of the JSON
+ * @param searched false when nothing was searched, space_id naming no space
+ *          the user is a member of: the assistant's tool loop reads it to
+ *          recognise that answer whatever the hint's words; null otherwise,
+ *          and then left out of the JSON
  */
 @JsonInclude(value = Include.NON_NULL)
 public record NoteSearchCollectionModel(
@@ -47,5 +51,6 @@ public record NoteSearchCollectionModel(
                                         boolean hasMore,
                                         @JsonProperty("next_offset")
                                         Integer nextOffset,
-                                        String hint) {
+                                        String hint,
+                                        Boolean searched) {
 }
