@@ -18,6 +18,7 @@
  */
 package org.exoplatform.wiki.service.rest;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -34,11 +35,15 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.io.ByteArrayInputStream;
+import java.lang.annotation.Annotation;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.Deque;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.ResourceBundle;
 
@@ -50,6 +55,8 @@ import javax.ws.rs.core.EntityTag;
 import javax.ws.rs.core.Response;
 import javax.ws.rs.core.UriInfo;
 
+import org.exoplatform.services.rest.impl.MultivaluedMapImpl;
+import org.exoplatform.services.rest.impl.provider.JsonEntityProvider;
 import org.gatein.api.EntityNotFoundException;
 import org.junit.After;
 import org.junit.Before;
@@ -86,6 +93,8 @@ import org.exoplatform.wiki.model.Page;
 import org.exoplatform.wiki.model.PageVersion;
 import org.exoplatform.wiki.model.Wiki;
 import org.exoplatform.wiki.service.BreadcrumbData;
+import org.exoplatform.wiki.service.ExportAction;
+import org.exoplatform.wiki.service.ExportingStatus;
 import org.exoplatform.wiki.service.NoteService;
 import org.exoplatform.wiki.service.NotesExportService;
 import org.exoplatform.wiki.service.PageUpdateType;
@@ -102,6 +111,7 @@ import io.meeds.notes.rest.model.NoteReorder;
 import io.meeds.notes.model.NoteFeaturedImage;
 import io.meeds.notes.model.NotePageProperties;
 import io.meeds.notes.rest.model.DraftPageEntity;
+import io.meeds.notes.rest.model.NotesExportRequest;
 import io.meeds.notes.rest.model.FeaturedImageEntity;
 import io.meeds.notes.rest.model.NoteReorder;
 import io.meeds.notes.rest.model.PageEntity;
@@ -1404,5 +1414,147 @@ public class NotesRestServiceTest extends AbstractKernelTest {
     reorder.setPageId("12");
     doThrow(new EntityNotFoundException("Note to update not found")).when(noteService).updateNotesPosition(eq(reorder), any());
     assertEquals(Response.Status.NOT_FOUND.getStatusCode(), notesRestService.reorderNotes(reorder).getStatus());
+  }
+
+  @Test
+  public void testExportNotesAnswersTheIdTheServerDrew() throws Exception {
+    when(identity.getUserId()).thenReturn("john");
+    when(notesExportService.startExportNotes(argThat(notes -> notes != null && List.of("1", "2").equals(List.of(notes))),
+                                             eq(false),
+                                             eq(identity))).thenReturn(424242);
+
+    Response response = notesRestService.exportNote(new NotesExportRequest(List.of("1", "2"), false));
+
+    assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+    assertEquals("{\"exportId\":424242}", response.getEntity());
+    assertEquals(MediaType.APPLICATION_JSON, String.valueOf(response.getMetadata().getFirst(HttpHeaders.CONTENT_TYPE)));
+    assertTrue(String.valueOf(response.getMetadata().getFirst("Cache-Control")).contains("no-store"));
+  }
+
+  @Test
+  public void testExportNotesRefusesAnEmptySelection() throws Exception {
+    List<String> blankIds = new ArrayList<>(List.of(" ", ""));
+    blankIds.add(null);
+    for (NotesExportRequest request : List.of(new NotesExportRequest(blankIds, true),
+                                              new NotesExportRequest(List.of(), false),
+                                              new NotesExportRequest(null, true))) {
+      Response response = notesRestService.exportNote(request);
+
+      assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+      assertEquals("notes.export.noNoteSelected", response.getEntity());
+      assertTrue(String.valueOf(response.getMetadata().getFirst("Cache-Control")).contains("no-store"));
+    }
+    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), notesRestService.exportNote(null).getStatus());
+    verify(notesExportService, never()).startExportNotes(any(), anyBoolean(), any());
+  }
+
+  @Test
+  public void testExportNotesSkipsTheBlankIdsOfASelection() throws Exception {
+    when(identity.getUserId()).thenReturn("john");
+    when(notesExportService.startExportNotes(argThat(notes -> notes != null && List.of("1", "2").equals(List.of(notes))),
+                                             eq(true),
+                                             eq(identity))).thenReturn(424242);
+
+    Response response = notesRestService.exportNote(new NotesExportRequest(List.of("1", " ", "2"), true));
+
+    assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+    assertEquals("{\"exportId\":424242}", response.getEntity());
+  }
+
+  /**
+   * The start's body as the Notes page sends it (notesService.js), read by the
+   * JSON reader the platform's JAX-RS registers by default
+   * (ProviderBinder: JsonEntityProvider). Mutant: a field the page names
+   * otherwise.
+   */
+  @Test
+  @SuppressWarnings({ "rawtypes", "unchecked" })
+  public void testTheExportStartIsReadFromTheJsonTheNotesPageSends() throws Exception {
+    String body = "{\"notes\":[\"1\",\"2\"],\"exportAll\":true}";
+
+    Object read = new JsonEntityProvider().readFrom((Class) NotesExportRequest.class,
+                                                    NotesExportRequest.class,
+                                                    new Annotation[0],
+                                                    MediaType.APPLICATION_JSON_TYPE,
+                                                    new MultivaluedMapImpl(),
+                                                    new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)));
+
+    NotesExportRequest request = (NotesExportRequest) read;
+    assertEquals(List.of("1", "2"), request.getNotes());
+    assertTrue(request.isExportAll());
+  }
+
+  @Test
+  public void testAnExportIsReadCancelledAndFetchedByItsOwnerOnly() throws Exception {
+    when(identity.getUserId()).thenReturn("mary");
+    // the service finds no export of that id among mary's: another user's export answers as no export, with no-store
+    Response status = notesRestService.getExportNoteStatus(424242);
+    Response cancel = notesRestService.cancelExportNote(424242);
+    Response zip = notesRestService.getExportedZip(424242);
+    for (Response response : List.of(status, cancel, zip)) {
+      assertEquals(Response.Status.NOT_FOUND.getStatusCode(), response.getStatus());
+      assertNull(response.getEntity());
+      assertTrue(String.valueOf(response.getMetadata().getFirst("Cache-Control")).contains("no-store"));
+    }
+    verify(notesExportService).getStatus(424242, "mary");
+    verify(notesExportService).cancelExportNotes(424242, "mary");
+    verify(notesExportService).getExportedNotes(424242, "mary");
+
+    when(identity.getUserId()).thenReturn("john");
+    ExportingStatus exportingStatus = new ExportingStatus("ZIP_CREATED", new ExportAction(), 2);
+    when(notesExportService.getStatus(424242, "john")).thenReturn(exportingStatus);
+    when(notesExportService.cancelExportNotes(424242, "john")).thenReturn(true);
+    when(notesExportService.getExportedNotes(424242, "john")).thenReturn(new byte[] { 1, 2 });
+    status = notesRestService.getExportNoteStatus(424242);
+    cancel = notesRestService.cancelExportNote(424242);
+    zip = notesRestService.getExportedZip(424242);
+    for (Response response : List.of(status, cancel, zip)) {
+      assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+      assertTrue(String.valueOf(response.getMetadata().getFirst("Cache-Control")).contains("no-store"));
+    }
+    assertSame(exportingStatus, status.getEntity());
+    assertArrayEquals(new byte[] { 1, 2 }, (byte[]) zip.getEntity());
+    assertTrue(String.valueOf(zip.getMetadata().getFirst("Content-Disposition")).startsWith("attachment; "));
+  }
+
+  /**
+   * The verbs, paths, body type and roles the Notes page's export calls rely
+   * on (notesService.js), which a test calling the methods cannot see. The two
+   * writes, the start and the cancel, are POSTs, the start consuming JSON only,
+   * which another site's page cannot send as a simple request. Mutants: the
+   * start consuming a form again, the cancel on GET.
+   */
+  @Test
+  public void testTheExportRoutesKeepTheShapeTheNotesPageCalls() throws Exception {
+    java.lang.reflect.Method start = NotesRestService.class.getMethod("exportNote", NotesExportRequest.class);
+    assertNotNull(start.getAnnotation(javax.ws.rs.POST.class));
+    assertEquals("/note/export", start.getAnnotation(javax.ws.rs.Path.class).value());
+    assertArrayEquals(new String[] { MediaType.APPLICATION_JSON }, start.getAnnotation(javax.ws.rs.Consumes.class).value());
+    Map<String, Class<? extends Annotation>> verbsByMethod = Map.of("getExportNoteStatus",
+                                                                    javax.ws.rs.GET.class,
+                                                                    "cancelExportNote",
+                                                                    javax.ws.rs.POST.class,
+                                                                    "getExportedZip",
+                                                                    javax.ws.rs.GET.class);
+    Map<String, String> pathsByMethod = Map.of("getExportNoteStatus", "/note/export/status/{exportId}",
+                                               "cancelExportNote", "/note/export/cancel/{exportId}",
+                                               "getExportedZip", "/note/export/zip/{exportId}");
+    for (Map.Entry<String, String> route : pathsByMethod.entrySet()) {
+      java.lang.reflect.Method method = NotesRestService.class.getMethod(route.getKey(), int.class);
+      assertNotNull(route.getKey(), method.getAnnotation(verbsByMethod.get(route.getKey())));
+      assertEquals(route.getKey(),
+                   1,
+                   java.util.stream.Stream.of(javax.ws.rs.GET.class, javax.ws.rs.POST.class)
+                                          .filter(method::isAnnotationPresent)
+                                          .count());
+      assertEquals(route.getKey(), route.getValue(), method.getAnnotation(javax.ws.rs.Path.class).value());
+      assertEquals(route.getKey(),
+                   "exportId",
+                   method.getParameters()[0].getAnnotation(javax.ws.rs.PathParam.class).value());
+      assertArrayEquals(route.getKey(),
+                        new String[] { "users" },
+                        method.getAnnotation(javax.annotation.security.RolesAllowed.class).value());
+    }
+    assertArrayEquals(new String[] { "users" }, start.getAnnotation(javax.annotation.security.RolesAllowed.class).value());
   }
 }

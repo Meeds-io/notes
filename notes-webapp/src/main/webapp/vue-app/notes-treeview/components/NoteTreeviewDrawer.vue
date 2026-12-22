@@ -479,7 +479,7 @@
             {{ $t('notes.button.cancel') }}
           </v-btn>
           <v-btn
-            :disabled="exporting"
+            :disabled="exporting || noNoteSelected"
             :loading="!enableExport"
             @click="exportNotesToZip()"
             class="btn btn-primary ml-2">
@@ -554,6 +554,10 @@ export default {
     }
   },
   computed: {
+    noNoteSelected() {
+      // nothing to export: neither the whole notebook nor any note is selected
+      return !this.checkbox && !this.selectionNotes?.length;
+    },
     homeLabel() {
       return this.home?.name === 'Home' && this.noteHomeTitle || this.home.name;
     },

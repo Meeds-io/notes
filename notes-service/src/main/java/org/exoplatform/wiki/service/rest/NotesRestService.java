@@ -56,6 +56,7 @@ import javax.ws.rs.core.UriInfo;
 
 import io.meeds.notes.plugin.NoteCategoryPlugin;
 import io.meeds.notes.rest.model.NoteReorder;
+import io.meeds.notes.rest.model.NotesExportRequest;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.LocaleUtils;
@@ -96,6 +97,7 @@ import org.exoplatform.wiki.model.PageVersion;
 import org.exoplatform.wiki.model.Wiki;
 import org.exoplatform.wiki.model.WikiType;
 import org.exoplatform.wiki.resolver.TitleResolver;
+import org.exoplatform.wiki.service.ExportingStatus;
 import org.exoplatform.wiki.service.NoteService;
 import org.exoplatform.wiki.service.NotesExportService;
 import org.exoplatform.wiki.service.PageUpdateType;
@@ -188,6 +190,11 @@ public class NotesRestService implements ResourceContainer {
     cc = new CacheControl();
     cc.setNoCache(true);
     cc.setNoStore(true);
+  }
+
+  private String getCurrentUserId() {
+    ConversationState state = ConversationState.getCurrent();
+    return state == null || state.getIdentity() == null ? null : state.getIdentity().getUserId();
   }
 
   private void populateCategories(Page note) {
@@ -1135,29 +1142,32 @@ public class NotesRestService implements ResourceContainer {
     }
   }
 
-  @GET
-  @Path("/note/export/{exportId}/{notes}")
+  @POST
+  @Path("/note/export")
   @RolesAllowed("users")
-  @Operation(summary = "Export notes", method = "GET", description = "This export selected notes and provide a zip file.")
-  @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
-      @ApiResponse(responseCode = "400", description = "Invalid query input"), @ApiResponse(responseCode = "403", description = "Unauthorized operation"),
-      @ApiResponse(responseCode = "404", description = "Resource not found") })
-  public Response exportNote(@Parameter(description = "List of notes ids", required = true)
-  @PathParam("notes")
-  String notesList,
-                             @Parameter(description = "export ID", required = true)
-                             @PathParam("exportId")
-                             int exportId,
-                             @Parameter(description = "exportAll")
-                             @QueryParam("exportAll")
-                             Boolean exportAll) {
-
+  @Consumes(MediaType.APPLICATION_JSON)
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(summary = "Export notes", method = "POST", description = "This starts an export of the selected notes into a zip file, and answers the id the server drew for it.")
+  @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Export started, its id answered as exportId"),
+      @ApiResponse(responseCode = "400", description = "No note to export: notes.export.noNoteSelected"),
+      @ApiResponse(responseCode = "500", description = "Internal server error") })
+  public Response exportNote(@RequestBody(description = "The ids of the notes to export, and whether the whole notebook is exported", required = true)
+                             NotesExportRequest request) {
+    // a JSON body only, which a browser sends from another site only after a CORS preflight, never as a simple form post
+    String[] notesToExport = request == null || request.getNotes() == null ? new String[0]
+                                                                           : request.getNotes()
+                                                                                    .stream()
+                                                                                    .filter(StringUtils::isNotBlank)
+                                                                                    .toArray(String[]::new);
+    if (notesToExport.length == 0) {
+      return Response.status(Response.Status.BAD_REQUEST).entity("notes.export.noNoteSelected").cacheControl(cc).build();
+    }
     try {
       Identity identity = ConversationState.getCurrent().getIdentity();
-      String[] notes = notesList.split(",");
-      notesExportService.startExportNotes(exportId, notes, exportAll, identity);
-      return Response.ok().build();
-
+      int exportId = notesExportService.startExportNotes(notesToExport, request.isExportAll(), identity);
+      JSONObject answer = new JSONObject();
+      answer.put("exportId", exportId);
+      return Response.ok(answer.toJSONString()).type(MediaType.APPLICATION_JSON).cacheControl(cc).build();
     } catch (Exception ex) {
       LOG.warn("Failed to export notes ", ex);
       return Response.status(HTTPStatus.INTERNAL_ERROR).cacheControl(cc).build();
@@ -1167,19 +1177,23 @@ public class NotesRestService implements ResourceContainer {
   @GET
   @Path("/note/export/zip/{exportId}")
   @RolesAllowed("users")
-  @Operation(summary = "Export notes", method = "GET", description = "This export selected notes and provide a zip file.")
+  @Operation(summary = "Export notes", method = "GET", description = "This answers the zip file of an export of the current user.")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
-      @ApiResponse(responseCode = "400", description = "Invalid query input"), @ApiResponse(responseCode = "403", description = "Unauthorized operation"),
-      @ApiResponse(responseCode = "404", description = "Resource not found") })
-  public Response getExportedZip(@Parameter(description = "List of notes ids", required = true)
+      @ApiResponse(responseCode = "404", description = "The current user has no export of that id"),
+      @ApiResponse(responseCode = "500", description = "Internal server error") })
+  public Response getExportedZip(@Parameter(description = "export id", required = true)
   @PathParam("exportId")
   int exportId) {
 
     try {
-      byte[] filesBytes = notesExportService.getExportedNotes(exportId);
+      byte[] filesBytes = notesExportService.getExportedNotes(exportId, getCurrentUserId());
+      if (filesBytes == null) {
+        return Response.status(Response.Status.NOT_FOUND).cacheControl(cc).build();
+      }
       return Response.ok(filesBytes)
                      .type("application/zip")
                      .header("Content-Disposition", "attachment; filename=\"notesExport_" + new Date().getTime() + ".zip\"")
+                     .cacheControl(cc)
                      .build();
     } catch (Exception ex) {
       LOG.warn("Failed to export notes ", ex);
@@ -1191,38 +1205,44 @@ public class NotesRestService implements ResourceContainer {
   @Path("/note/export/status/{exportId}")
   @RolesAllowed("users")
   @Produces(MediaType.APPLICATION_JSON)
-  @Operation(summary = "Export notes", method = "GET", description = "This export selected notes and provide a zip file.")
+  @Operation(summary = "Export notes", method = "GET", description = "This answers the status of an export of the current user.")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
-      @ApiResponse(responseCode = "400", description = "Invalid query input"),
-      @ApiResponse(responseCode = "403", description = "Unauthorized operation"),
-      @ApiResponse(responseCode = "404", description = "Resource not found") })
+      @ApiResponse(responseCode = "404", description = "The current user has no export of that id"),
+      @ApiResponse(responseCode = "500", description = "Internal server error") })
   public Response getExportNoteStatus(@Parameter(description = "export id", required = true)
   @PathParam("exportId")
   int exportId) {
 
     try {
-      return Response.ok(notesExportService.getStatus(exportId)).build();
+      ExportingStatus status = notesExportService.getStatus(exportId, getCurrentUserId());
+      if (status == null) {
+        return Response.status(Response.Status.NOT_FOUND).cacheControl(cc).build();
+      }
+      return Response.ok(status).cacheControl(cc).build();
     } catch (Exception ex) {
       LOG.warn("Failed to export notes ", ex);
       return Response.status(HTTPStatus.INTERNAL_ERROR).cacheControl(cc).build();
     }
   }
 
-  @GET
+  @POST
   @Path("/note/export/cancel/{exportId}")
   @RolesAllowed("users")
   @Produces(MediaType.APPLICATION_JSON)
-  @Operation(summary = "Export notes", method = "GET", description = "This cancel export.")
+  @Operation(summary = "Export notes", method = "POST", description = "This cancels an export of the current user.")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
-      @ApiResponse(responseCode = "400", description = "Invalid query input"), @ApiResponse(responseCode = "403", description = "Unauthorized operation"),
-      @ApiResponse(responseCode = "404", description = "Resource not found") })
+      @ApiResponse(responseCode = "404", description = "The current user has no export of that id"),
+      @ApiResponse(responseCode = "500", description = "Internal server error") })
   public Response cancelExportNote(@Parameter(description = "export id", required = true)
   @PathParam("exportId")
   int exportId) {
-
+    // a POST with no body, which a page of another site could send: it cancels nothing without the export's id, which the
+    // server draws and answers only to the user who started the export
     try {
-      notesExportService.cancelExportNotes(exportId);
-      return Response.ok().build();
+      if (!notesExportService.cancelExportNotes(exportId, getCurrentUserId())) {
+        return Response.status(Response.Status.NOT_FOUND).cacheControl(cc).build();
+      }
+      return Response.ok().cacheControl(cc).build();
     } catch (Exception ex) {
       LOG.warn("Failed to export notes ", ex);
       return Response.status(HTTPStatus.INTERNAL_ERROR).cacheControl(cc).build();

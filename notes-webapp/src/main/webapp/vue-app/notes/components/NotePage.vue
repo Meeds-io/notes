@@ -477,6 +477,8 @@ export default {
       childNodes: [],
       exportStatus: '',
       exportId: 0,
+      exportCancelled: false,
+      exportStart: 0,
       iframelyOriginRegex: /^https?:\/\/if-cdn\.com$/,
       selectedTranslation: { value: null, text: this.$t('notes.label.translation.originalVersion') },
       translations: [],
@@ -690,12 +692,15 @@ export default {
     exportStatus(){
       if (this.exportStatus.status==='ZIP_CREATED'){
         this.stopGetStatus();
-        this.getExportedZip();
+        // the archive is fetched once: a poll answered later is ignored
+        const exportId = this.exportId;
+        this.exportId = 0;
+        this.getExportedZip(exportId);
         this.exportStatus={};
       }
-      if (this.exportStatus.status===null){
+      if (this.exportStatus.status==='FAILED'){
         this.stopGetStatus();
-        this.exportStatus={};
+        this.endExport(true);
       }
     },
     initialized() {
@@ -1011,17 +1016,55 @@ export default {
       });
     },
     exportNotes(notesSelected, exportAll, homeNoteId) {
-      const maxExportId = 10000;
-      this.exportId = Math.floor(Math.random() * maxExportId);
       if (exportAll) {
         notesSelected = homeNoteId;
       }
-      this.$notesService.exportNotes(notesSelected, exportAll,this.exportId);
-      this.getExportStatus();
+      // only the latest start is followed: a start the user made again before its answer is cancelled once answered
+      const exportStart = ++this.exportStart;
+      this.exportId = 0;
+      this.exportCancelled = false;
+      // The server draws the export's id: the status is polled once it answered it
+      return this.$notesService.exportNotes(notesSelected, exportAll).then(exportId => {
+        if (exportStart !== this.exportStart) {
+          this.$notesService.cancelExportNotes(exportId).catch(e => console.error('Error when cancelling a notes export', e));
+          return;
+        }
+        this.exportId = exportId;
+        if (this.exportCancelled) {
+          // cancelled before the server answered its id
+          this.cancelExportNotes();
+        } else {
+          this.getExportStatus();
+        }
+      }).catch(e => {
+        console.error('Error when exporting notes', e);
+        if (exportStart === this.exportStart) {
+          this.endExport(!this.exportCancelled);
+        }
+      });
+    },
+    endExport(showError) {
+      // ends the export drawer's progress, which only an export status closes
+      this.exportId = 0;
+      this.exportStatus = {};
+      this.$refs.notesBreadcrumb.setExportStaus({});
+      if (showError) {
+        this.$root.$emit('show-alert', {
+          type: 'error',
+          message: this.$t('notes.message.export.error')
+        });
+      }
     },
     cancelExportNotes() {
       this.stopGetStatus();
-      this.$notesService.cancelExportNotes(this.exportId).then(() => {
+      if (!this.exportId) {
+        // its start is not answered yet: it is cancelled once its id is
+        this.exportCancelled = true;
+        return;
+      }
+      const exportId = this.exportId;
+      this.exportId = 0;
+      this.$notesService.cancelExportNotes(exportId).then(() => {
         this.$root.$emit('show-alert', {type: 'success', message: this.$t('notes.alert.success.label.export.canceled')});
       }).catch(e => {
         this.$root.$emit('show-alert', {
@@ -1030,16 +1073,15 @@ export default {
         });
       });
     },
-    getExportedZip() {
+    getExportedZip(exportId) {
       const date = this.$dateUtil.formatDateObjectToDisplay(Date.now(), this.dateTimeFormatZip, this.lang);
-      this.$notesService.getExportedZip(this.exportId).then((transfer) => {
+      this.$notesService.getExportedZip(exportId).then((transfer) => {
         return transfer.blob();
       }).then((bytes) => {
         const elm = document.createElement('a');
         elm.href = URL.createObjectURL(bytes);
         elm.setAttribute('download', `${date}_notes_${this.spaceDisplayName}.zip`);
         elm.click();
-        this.exportId=0;
         this.$root.$emit('show-alert', {type: 'success', message: this.$t('notes.alert.success.label.exported')});
       }).catch(e => {
         console.error('Error when export note page', e);
@@ -1050,14 +1092,25 @@ export default {
       });
     },
     getExportStatus() {
-      this.intervalId = window.setInterval(() =>{
-        return this.$notesService.getExportStatus(this.exportId).then(data => {
+      const exportId = this.exportId;
+      const intervalId = window.setInterval(() =>{
+        return this.$notesService.getExportStatus(exportId).then(data => {
+          // an answer for an export since cancelled or ended is ignored
+          if (this.exportId !== exportId) {
+            return;
+          }
           this.exportStatus = data;
           this.$refs.notesBreadcrumb.setExportStaus(this.exportStatus);
         }).catch(() => {
-          this.stopGetStatus();
+          // a failed poll stops its own export's polling, never that of an export started since
+          clearInterval(intervalId);
+          // the user has no export of that id any more
+          if (this.exportId === exportId) {
+            this.endExport(true);
+          }
         });
       }, 500);
+      this.intervalId = intervalId;
     },
     stopGetStatus(){
       clearInterval(this.intervalId);

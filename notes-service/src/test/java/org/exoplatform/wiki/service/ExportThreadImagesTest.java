@@ -20,6 +20,7 @@ package org.exoplatform.wiki.service;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
@@ -28,19 +29,30 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -62,6 +74,9 @@ import org.exoplatform.social.attachment.AttachmentService;
 import org.exoplatform.social.common.service.HTMLUploadImageProcessor;
 import org.exoplatform.wiki.model.Page;
 
+import io.meeds.notes.model.NoteFeaturedImage;
+import io.meeds.notes.model.NotePageProperties;
+
 /**
  * The images a note export copies. The content processor reads the file each
  * image of the content points at on the identity bound to the calling thread,
@@ -82,6 +97,10 @@ public class ExportThreadImagesTest {
   private static final String ATTACHED_FILE_ID     = "11";
 
   private static final String NOT_ATTACHED_FILE_ID = "22";
+
+  private static final long   FEATURED_IMAGE_ID    = 33L;
+
+  private static final String FEATURED_IMAGE_ENTRY = "featuredImages/" + FEATURED_IMAGE_ID + ".png";
 
   @Mock
   private NoteService              noteService;
@@ -221,6 +240,325 @@ public class ExportThreadImagesTest {
     assertEquals(content, exported);
   }
 
+  @Test
+  public void theImagesOfTheContentProcessorAreExportedUnderTheNamesItReturned() throws Exception {
+    Identity exporter = new Identity("exporter");
+    String address = "/portal/rest/images/repository/collaboration/abc";
+    String drawnName = "5d1c2a9e-0f3b-4c6d-8e7f-a1b2c3d4e5f6_image.png";
+    stubAnExportOf(note("<p><img src=\"" + address + "\" /></p>"), exporter);
+    ExportResource exportResource = stubExportResource(EXPORT_ID, null);
+    when(htmlUploadImageProcessor.processImagesForExport(anyString())).thenAnswer(invocation -> {
+      Files.writeString(copiedFile(drawnName).toPath(), "processor data");
+      return invocation.getArgument(0, String.class).replace(address, "//-" + drawnName + "-//");
+    });
+
+    exportThread(exporter).processExport(EXPORT_ID, new String[] { NOTE_ID }, false, exporter);
+
+    // the file is zipped under the name the processor returned, which the notes file names, and deleted
+    Map<String, byte[]> entries = zipEntries(exportResource.getZipFile());
+    assertNotNull("the archive's entries: " + entries.keySet(), entries.get(drawnName));
+    assertEquals("processor data", new String(entries.get(drawnName), StandardCharsets.UTF_8));
+    assertTrue(notesFile(entries).contains("//-" + drawnName + "-//"));
+    assertFalse(copiedFile(drawnName).exists());
+  }
+
+  @Test
+  public void aFeaturedImageIsExportedUnderItsIdAndDeletedOnceExported() throws Exception {
+    Identity exporter = new Identity("exporter");
+    stubAnExportOf(noteWithAFeaturedImage(), exporter);
+    ExportResource exportResource = stubExportResource(EXPORT_ID, null);
+    when(htmlUploadImageProcessor.processImagesForExport(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+    when(fileService.getFile(FEATURED_IMAGE_ID)).thenAnswer(invocation -> featuredImageFile("featured data"));
+
+    exportThread(exporter).processExport(EXPORT_ID, new String[] { NOTE_ID }, false, exporter);
+
+    // the archive names the image after its id, which the import reads back, and nothing but the archive is left
+    Map<String, byte[]> entries = zipEntries(exportResource.getZipFile());
+    assertEquals("featured data", new String(entries.get(FEATURED_IMAGE_ENTRY), StandardCharsets.UTF_8));
+    assertEquals(List.of(exportResource.getZipFile().getName()), List.of(tempFolder.list()));
+  }
+
+  @Test
+  public void theFeaturedImagesAreDeletedWhenTheExportFails() throws Exception {
+    Identity exporter = new Identity("exporter");
+    stubAnExportOf(noteWithAFeaturedImage(), exporter);
+    AtomicReference<List<String>> filesOnceWritten = new AtomicReference<>();
+    stubExportResource(EXPORT_ID, () -> {
+      filesOnceWritten.set(listTempFolder());
+      throw new IllegalStateException("the export fails once its featured images are written");
+    });
+    when(htmlUploadImageProcessor.processImagesForExport(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+    when(fileService.getFile(FEATURED_IMAGE_ID)).thenAnswer(invocation -> featuredImageFile("featured data"));
+    ExportThread exportThread = exportThread(exporter);
+
+    assertThrows(IllegalStateException.class,
+                 () -> exportThread.processExport(EXPORT_ID, new String[] { NOTE_ID }, false, exporter));
+
+    // the featured image and the notes file were written before the failure, and neither stays
+    assertEquals(filesOnceWritten.get().toString(), 2, filesOnceWritten.get().size());
+    assertTrue(filesOnceWritten.get().toString(),
+               filesOnceWritten.get().stream().anyMatch(file -> file.endsWith("/" + FEATURED_IMAGE_ID + ".png")));
+    assertTrue(filesOnceWritten.get().toString(),
+               filesOnceWritten.get().stream().anyMatch(file -> file.startsWith("notesExport_") && file.endsWith(".json")));
+    assertEquals(List.of(), listTempFolder());
+  }
+
+  @Test
+  public void twoConcurrentExportsOfTheSameFeaturedImageEachCarryItWhole() throws Exception {
+    Identity exporter = new Identity("exporter");
+    stubAnExportOf(noteWithAFeaturedImage(), exporter);
+    when(htmlUploadImageProcessor.processImagesForExport(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+    when(fileService.getFile(FEATURED_IMAGE_ID)).thenAnswer(invocation -> featuredImageFile("featured data"));
+    int otherExportId = EXPORT_ID + 1;
+    ExportResource otherExportResource = stubExportResource(otherExportId, null);
+    // The other export of the same note runs, and ends, once this export has written its featured image
+    ExportResource exportResource = stubExportResource(EXPORT_ID, () -> {
+      try {
+        exportThread(exporter).processExport(otherExportId, new String[] { NOTE_ID }, false, exporter);
+      } catch (Exception e) {
+        throw new IllegalStateException(e);
+      }
+    });
+
+    exportThread(exporter).processExport(EXPORT_ID, new String[] { NOTE_ID }, false, exporter);
+
+    for (ExportResource resource : List.of(exportResource, otherExportResource)) {
+      Map<String, byte[]> entries = zipEntries(resource.getZipFile());
+      assertEquals(resource.getZipFile().getName(),
+                   "featured data",
+                   new String(entries.get(FEATURED_IMAGE_ENTRY), StandardCharsets.UTF_8));
+    }
+  }
+
+  @Test
+  public void anExportCancelledBeforeItsRunStartsReadsNothing() throws Exception {
+    Identity exporter = new Identity("exporter");
+    ExportResource exportResource = stubExportResource(EXPORT_ID, null);
+    assertEquals(ExportStatus.STARTED, exportResource.cancel());
+
+    exportThread(exporter).processExport(EXPORT_ID, new String[] { NOTE_ID }, false, exporter);
+
+    assertEquals("CANCELLED", exportResource.getStatus());
+    verify(notesExportService).removeExportResource(exportResource);
+    verifyNoInteractions(noteService, htmlUploadImageProcessor, fileService);
+  }
+
+  @Test
+  public void anExportCancelledWhileItsArchiveIsStoredKeepsNoArchive() throws Exception {
+    Identity exporter = new Identity("exporter");
+    Page note = note("<p>a personal note</p>");
+    note.setWikiType("user");
+    note.setWikiOwner("exporter");
+    stubAnExportOf(note, exporter);
+    ExportResource exportResource = stubExportResource(EXPORT_ID, null);
+    when(htmlUploadImageProcessor.processImagesForExport(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+    AtomicReference<String> storedArchive = new AtomicReference<>();
+    // the export is cancelled after its last check, while its archive is stored in the user's documents
+    doAnswer(invocation -> {
+      storedArchive.set(invocation.getArgument(0));
+      assertEquals(ExportStatus.IN_PROGRESS, exportResource.cancel());
+      return null;
+    }).when(htmlUploadImageProcessor).uploadUserFile(anyString(), eq("exporter"), anyString(), anyString());
+
+    exportThread(exporter, true).processExport(EXPORT_ID, new String[] { NOTE_ID }, true, exporter);
+
+    assertEquals("CANCELLED", exportResource.getStatus());
+    assertNotNull(storedArchive.get());
+    assertFalse(new File(storedArchive.get()).exists());
+    verify(notesExportService).removeExportResource(exportResource);
+  }
+
+  @Test
+  public void anExportCancelledWhileZippingKeepsNoPartOfItsArchive() throws Exception {
+    Identity exporter = new Identity("exporter");
+    stubAnExportOf(noteWithAFeaturedImage(), exporter);
+    when(htmlUploadImageProcessor.processImagesForExport(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+    when(fileService.getFile(FEATURED_IMAGE_ID)).thenAnswer(invocation -> featuredImageFile("featured data"));
+    AtomicReference<ExportResource> export = new AtomicReference<>();
+    export.set(stubExportResource(EXPORT_ID, ExportAction.CREATING_ZIP_FILE, () -> export.get().cancel()));
+
+    exportThread(exporter).processExport(EXPORT_ID, new String[] { NOTE_ID }, false, exporter);
+
+    assertEquals("CANCELLED", export.get().getStatus());
+    assertNull(export.get().getZipFile());
+    assertEquals(List.of(), listTempFolder());
+    verify(notesExportService).removeExportResource(export.get());
+  }
+
+  @Test
+  public void anExportForgottenAsTheServiceStopsWhileZippingKeepsNoArchive() throws Exception {
+    Identity exporter = new Identity("exporter");
+    stubAnExportOf(noteWithAFeaturedImage(), exporter);
+    when(htmlUploadImageProcessor.processImagesForExport(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+    when(fileService.getFile(FEATURED_IMAGE_ID)).thenAnswer(invocation -> featuredImageFile("featured data"));
+    AtomicReference<ExportResource> export = new AtomicReference<>();
+    // the service stops as the archive is created: it cancels the export and forgets it
+    export.set(stubExportResource(EXPORT_ID, ExportAction.CREATING_ZIP_FILE, () -> {
+      export.get().cancel();
+      when(notesExportService.getExportRessourceById(EXPORT_ID)).thenReturn(null);
+    }));
+
+    exportThread(exporter).processExport(EXPORT_ID, new String[] { NOTE_ID }, false, exporter);
+
+    assertEquals("CANCELLED", export.get().getStatus());
+    assertEquals(List.of(), listTempFolder());
+  }
+
+  @Test
+  public void aWholeNotebookExportCancelledWhileItsNotesAreReadIsRemoved() throws Exception {
+    Identity exporter = new Identity("exporter");
+    stubAnExportOf(note("<p>a note</p>"), exporter);
+    ExportResource exportResource = stubExportResource(EXPORT_ID, null);
+    when(htmlUploadImageProcessor.processImagesForExport(anyString())).thenAnswer(invocation -> {
+      exportResource.cancel();
+      return invocation.getArgument(0);
+    });
+
+    exportThread(exporter, true).processExport(EXPORT_ID, new String[] { NOTE_ID }, true, exporter);
+
+    assertEquals("CANCELLED", exportResource.getStatus());
+    verify(notesExportService).removeExportResource(exportResource);
+    assertEquals(List.of(), listTempFolder());
+  }
+
+  @Test
+  public void anExportWhoseRunFailsToStartIsMarkedFailed() throws Exception {
+    Identity exporter = new Identity("exporter");
+    ExportResource exportResource = stubExportResource(EXPORT_ID, null);
+    ExportThread exportThread = exportThread(exporter);
+
+    try (MockedStatic<PortalContainer> container = mockStatic(PortalContainer.class);
+         MockedStatic<RequestLifeCycle> lifeCycle = mockStatic(RequestLifeCycle.class)) {
+      container.when(PortalContainer::getInstance).thenReturn(portalContainer);
+      lifeCycle.when(() -> RequestLifeCycle.begin(portalContainer)).thenThrow(new IllegalStateException("no request"));
+
+      exportThread.run();
+    }
+
+    verify(notesExportService).endFailedExport(exportResource);
+    verifyNoInteractions(noteService);
+  }
+
+  @Test
+  public void anExportWhoseRunEndsOnAnErrorIsMarkedFailed() throws Exception {
+    Identity exporter = new Identity("exporter");
+    stubAnExportOf(note("<p>a note</p>"), exporter);
+    ExportResource exportResource = stubExportResource(EXPORT_ID, () -> {
+      throw new LinkageError("the export ends on an error");
+    });
+    when(htmlUploadImageProcessor.processImagesForExport(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+    ExportThread exportThread = exportThread(exporter);
+
+    try (MockedStatic<PortalContainer> container = mockStatic(PortalContainer.class);
+         MockedStatic<RequestLifeCycle> lifeCycle = mockStatic(RequestLifeCycle.class)) {
+      container.when(PortalContainer::getInstance).thenReturn(portalContainer);
+
+      assertThrows(LinkageError.class, exportThread::run);
+
+      lifeCycle.verify(RequestLifeCycle::end);
+    }
+
+    verify(notesExportService).endFailedExport(exportResource);
+  }
+
+  @Test
+  public void anExportWhoseRunCompletesIsNotEndedAsFailed() throws Exception {
+    Identity exporter = new Identity("exporter");
+    stubAnExportOf(note("<p>a note</p>"), exporter);
+    ExportResource exportResource = stubExportResource(EXPORT_ID, null);
+    when(htmlUploadImageProcessor.processImagesForExport(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+    ExportThread exportThread = exportThread(exporter);
+
+    try (MockedStatic<PortalContainer> container = mockStatic(PortalContainer.class);
+         MockedStatic<RequestLifeCycle> lifeCycle = mockStatic(RequestLifeCycle.class)) {
+      container.when(PortalContainer::getInstance).thenReturn(portalContainer);
+
+      exportThread.run();
+    }
+
+    assertEquals("ZIP_CREATED", exportResource.getStatus());
+    verify(notesExportService, never()).endFailedExport(exportResource);
+  }
+
+  @Test
+  public void aFileThatCannotBeReadWhileZippingFailsTheExportAndKeepsNoArchive() throws Exception {
+    Identity exporter = new Identity("exporter");
+    String address = "/portal/rest/images/repository/collaboration/abc";
+    String drawnName = "5d1c2a9e-0f3b-4c6d-8e7f-a1b2c3d4e5f6_image.png";
+    stubAnExportOf(note("<p><img src=\"" + address + "\" /></p>"), exporter);
+    when(htmlUploadImageProcessor.processImagesForExport(anyString())).thenAnswer(invocation -> {
+      Files.writeString(copiedFile(drawnName).toPath(), "processor data");
+      return invocation.getArgument(0, String.class).replace(address, "//-" + drawnName + "-//");
+    });
+    // an image the export registered can no longer be read as its archive is written: a real I/O failure of the zipping
+    ExportResource exportResource = stubExportResource(EXPORT_ID,
+                                                       ExportAction.CREATING_ZIP_FILE,
+                                                       () -> assertTrue(copiedFile(drawnName).delete()));
+    ExportThread exportThread = exportThread(exporter);
+
+    try (MockedStatic<PortalContainer> container = mockStatic(PortalContainer.class);
+         MockedStatic<RequestLifeCycle> lifeCycle = mockStatic(RequestLifeCycle.class)) {
+      container.when(PortalContainer::getInstance).thenReturn(portalContainer);
+
+      exportThread.run();
+    }
+
+    // the export ends as failed, and no part of its archive is kept or offered
+    verify(notesExportService).endFailedExport(exportResource);
+    assertNotEquals("ZIP_CREATED", exportResource.getStatus());
+    assertEquals(List.of(), listTempFolder());
+  }
+
+  @Test
+  public void anExportEndingOnAnErrorWhileZippingHandsItsPartialArchiveToItsEnd() throws Exception {
+    Identity exporter = new Identity("exporter");
+    stubAnExportOf(note("<p>a note</p>"), exporter);
+    when(htmlUploadImageProcessor.processImagesForExport(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+    // the run ends on an error while its archive is written
+    ExportResource exportResource = stubExportResource(EXPORT_ID, ExportAction.CREATING_ZIP_FILE, () -> {
+      when(notesExportService.getExportRessourceById(EXPORT_ID)).thenThrow(new LinkageError("the archive cannot be written"));
+    });
+    AtomicReference<File> archiveAtTheEnd = new AtomicReference<>();
+    doAnswer(invocation -> {
+      File archive = invocation.getArgument(0, ExportResource.class).getZipFile();
+      archiveAtTheEnd.set(archive != null && archive.exists() ? archive : null);
+      return null;
+    }).when(notesExportService).endFailedExport(exportResource);
+    ExportThread exportThread = exportThread(exporter);
+
+    try (MockedStatic<PortalContainer> container = mockStatic(PortalContainer.class);
+         MockedStatic<RequestLifeCycle> lifeCycle = mockStatic(RequestLifeCycle.class)) {
+      container.when(PortalContainer::getInstance).thenReturn(portalContainer);
+
+      assertThrows(LinkageError.class, exportThread::run);
+    }
+
+    // the export's end is handed the archive written so far, which it deletes
+    assertNotNull(archiveAtTheEnd.get());
+    assertEquals(new File(tempFolder, "exportzip" + EXPORT_ID + ".zip").getCanonicalFile(),
+                 archiveAtTheEnd.get().getCanonicalFile());
+  }
+
+  @Test
+  public void anExportWhoseRunThrowsIsMarkedFailed() throws Exception {
+    Identity exporter = new Identity("exporter");
+    stubAnExportOf(note("<p>a note</p>"), exporter);
+    ExportResource exportResource = stubExportResource(EXPORT_ID, () -> {
+      throw new IllegalStateException("the export fails");
+    });
+    when(htmlUploadImageProcessor.processImagesForExport(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+    ExportThread exportThread = exportThread(exporter);
+
+    try (MockedStatic<PortalContainer> container = mockStatic(PortalContainer.class);
+         MockedStatic<RequestLifeCycle> lifeCycle = mockStatic(RequestLifeCycle.class)) {
+      container.when(PortalContainer::getInstance).thenReturn(portalContainer);
+
+      exportThread.run();
+    }
+
+    verify(notesExportService).endFailedExport(exportResource);
+  }
+
   /**
    * Exports one note whose content shows an image the note has attached, the
    * export being stopped once the note is processed.
@@ -318,6 +656,92 @@ public class ExportThreadImagesTest {
                         "exporter",
                         false,
                         new ByteArrayInputStream(data.getBytes()));
+  }
+
+  private void stubAnExportOf(Page note, Identity exporter) throws Exception {
+    when(noteService.getNoteById(NOTE_ID, exporter)).thenReturn(note);
+    when(noteService.getNoteById(NOTE_ID)).thenReturn(note);
+  }
+
+  /**
+   * @param exportId the id of the export
+   * @param onceFeaturedImagesWritten what runs once the export has written its
+   *          featured images, or null
+   * @return the export, which the service finds by its id
+   */
+  private ExportResource stubExportResource(int exportId, Runnable onceFeaturedImagesWritten) {
+    return stubExportResource(exportId, ExportAction.UPDATING_IMAGES_URLS, onceFeaturedImagesWritten);
+  }
+
+  /**
+   * @param exportId the id of the export
+   * @param step the action of the export from which the hook runs
+   * @param hook what runs once the export reaches that action, or null
+   * @return the export, which the service finds by its id
+   */
+  private ExportResource stubExportResource(int exportId, String step, Runnable hook) {
+    ExportResource exportResource = exportResource();
+    exportResource.setExportId(exportId);
+    exportResource.setAction(new ExportAction() {
+      @Override
+      public void setAction(String action) {
+        super.setAction(action);
+        if (hook != null && step.equals(action)) {
+          hook.run();
+        }
+      }
+    });
+    when(notesExportService.getExportRessourceById(exportId)).thenReturn(exportResource);
+    return exportResource;
+  }
+
+  private Page noteWithAFeaturedImage() {
+    Page note = note("<p>a note with a featured image</p>");
+    NoteFeaturedImage featuredImage = new NoteFeaturedImage();
+    featuredImage.setId(FEATURED_IMAGE_ID);
+    NotePageProperties properties = new NotePageProperties();
+    properties.setFeaturedImage(featuredImage);
+    note.setProperties(properties);
+    return note;
+  }
+
+  private FileItem featuredImageFile(String data) throws Exception {
+    return new FileItem(FEATURED_IMAGE_ID,
+                        "cover.png",
+                        "image/png",
+                        "wiki",
+                        data.length(),
+                        new Date(),
+                        "exporter",
+                        false,
+                        new ByteArrayInputStream(data.getBytes(StandardCharsets.UTF_8)));
+  }
+
+  private List<String> listTempFolder() {
+    try (Stream<Path> files = Files.walk(tempFolder.toPath())) {
+      return files.filter(Files::isRegularFile).map(file -> tempFolder.toPath().relativize(file).toString()).toList();
+    } catch (IOException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private static Map<String, byte[]> zipEntries(File zip) throws IOException {
+    Map<String, byte[]> entries = new HashMap<>();
+    try (ZipInputStream zipInput = new ZipInputStream(new FileInputStream(zip))) {
+      ZipEntry entry;
+      while ((entry = zipInput.getNextEntry()) != null) {
+        if (!entry.isDirectory()) {
+          entries.put(entry.getName(), zipInput.readAllBytes());
+        }
+      }
+    }
+    return entries;
+  }
+
+  private static String notesFile(Map<String, byte[]> entries) {
+    List<String> names = entries.keySet().stream().filter(name -> name.endsWith(".json")).toList();
+    assertEquals("The notes files of the archive: " + names, 1, names.size());
+    return new String(entries.get(names.get(0)), StandardCharsets.UTF_8);
   }
 
   private File copiedFile(String name) {
