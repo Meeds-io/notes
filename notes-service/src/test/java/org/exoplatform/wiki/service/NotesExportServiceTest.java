@@ -24,10 +24,15 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.commons.io.FileUtils;
 import org.junit.jupiter.api.AfterEach;
@@ -205,6 +210,21 @@ public class NotesExportServiceTest {
     }
     assertFalse(expired.getZipFile().exists());
     assertNull(notesExportService.getStatus(expired.getExportId(), OWNER));
+  }
+
+  /**
+   * The Kernel's start of the service starts the sweep, every five minutes;
+   * {@link #theSweeperForgetsTheExpiredExports()} pins what the sweep does.
+   * Mutants: a start that starts no sweep, a sweep on another period.
+   */
+  @Test
+  public void startingTheServiceStartsTheSweepEveryFiveMinutes() {
+    NotesExportService service = spy(notesExportService);
+    doNothing().when(service).startExpiredExportsSweeper(anyLong());
+
+    service.start();
+
+    verify(service).startExpiredExportsSweeper(TimeUnit.MINUTES.toMillis(5));
   }
 
   @Test

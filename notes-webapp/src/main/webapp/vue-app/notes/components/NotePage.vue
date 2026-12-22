@@ -478,6 +478,7 @@ export default {
       exportStatus: '',
       exportId: 0,
       exportCancelled: false,
+      exportStart: 0,
       iframelyOriginRegex: /^https?:\/\/if-cdn\.com$/,
       selectedTranslation: { value: null, text: this.$t('notes.label.translation.originalVersion') },
       translations: [],
@@ -1018,10 +1019,16 @@ export default {
       if (exportAll) {
         notesSelected = homeNoteId;
       }
+      // only the latest start is followed: a start the user made again before its answer is cancelled once answered
+      const exportStart = ++this.exportStart;
       this.exportId = 0;
       this.exportCancelled = false;
       // The server draws the export's id: the status is polled once it answered it
       return this.$notesService.exportNotes(notesSelected, exportAll).then(exportId => {
+        if (exportStart !== this.exportStart) {
+          this.$notesService.cancelExportNotes(exportId).catch(e => console.error('Error when cancelling a notes export', e));
+          return;
+        }
         this.exportId = exportId;
         if (this.exportCancelled) {
           // cancelled before the server answered its id
@@ -1031,7 +1038,9 @@ export default {
         }
       }).catch(e => {
         console.error('Error when exporting notes', e);
-        this.endExport(!this.exportCancelled);
+        if (exportStart === this.exportStart) {
+          this.endExport(!this.exportCancelled);
+        }
       });
     },
     endExport(showError) {
@@ -1084,7 +1093,7 @@ export default {
     },
     getExportStatus() {
       const exportId = this.exportId;
-      this.intervalId = window.setInterval(() =>{
+      const intervalId = window.setInterval(() =>{
         return this.$notesService.getExportStatus(exportId).then(data => {
           // an answer for an export since cancelled or ended is ignored
           if (this.exportId !== exportId) {
@@ -1093,13 +1102,15 @@ export default {
           this.exportStatus = data;
           this.$refs.notesBreadcrumb.setExportStaus(this.exportStatus);
         }).catch(() => {
-          this.stopGetStatus();
+          // a failed poll stops its own export's polling, never that of an export started since
+          clearInterval(intervalId);
           // the user has no export of that id any more
           if (this.exportId === exportId) {
             this.endExport(true);
           }
         });
       }, 500);
+      this.intervalId = intervalId;
     },
     stopGetStatus(){
       clearInterval(this.intervalId);

@@ -173,7 +173,13 @@ import io.meeds.notes.model.NotePageProperties;
       Files.deleteIfExists(Path.of(zipPath));
       return null;
     } catch (IOException e) {
-      log.warn("cannot zip files");
+      // a file that cannot be read or an archive that cannot be written fails the export: the part written is deleted
+      try {
+        Files.deleteIfExists(Path.of(zipPath));
+      } catch (IOException deleteFailure) {
+        e.addSuppressed(deleteFailure);
+      }
+      throw e;
     }
     File zip = new File(zipPath);
     if (!zip.exists()) {
@@ -864,8 +870,6 @@ import io.meeds.notes.model.NotePageProperties;
         while ((length = fis.read(bytes)) >= 0) {
           zipOut.write(bytes, 0, length);
         }
-      } catch (IOException e) {
-        log.warn("cannot add the file: {} to the zip", fileToZip.getName());
       }
     }
   }

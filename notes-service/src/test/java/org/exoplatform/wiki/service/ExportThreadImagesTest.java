@@ -20,6 +20,7 @@ package org.exoplatform.wiki.service;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
@@ -480,11 +481,40 @@ public class ExportThreadImagesTest {
   }
 
   @Test
-  public void anExportFailingWhileZippingHandsItsPartialArchiveToItsEnd() throws Exception {
+  public void aFileThatCannotBeReadWhileZippingFailsTheExportAndKeepsNoArchive() throws Exception {
+    Identity exporter = new Identity("exporter");
+    String address = "/portal/rest/images/repository/collaboration/abc";
+    String drawnName = "5d1c2a9e-0f3b-4c6d-8e7f-a1b2c3d4e5f6_image.png";
+    stubAnExportOf(note("<p><img src=\"" + address + "\" /></p>"), exporter);
+    when(htmlUploadImageProcessor.processImagesForExport(anyString())).thenAnswer(invocation -> {
+      Files.writeString(copiedFile(drawnName).toPath(), "processor data");
+      return invocation.getArgument(0, String.class).replace(address, "//-" + drawnName + "-//");
+    });
+    // an image the export registered can no longer be read as its archive is written: a real I/O failure of the zipping
+    ExportResource exportResource = stubExportResource(EXPORT_ID,
+                                                       ExportAction.CREATING_ZIP_FILE,
+                                                       () -> assertTrue(copiedFile(drawnName).delete()));
+    ExportThread exportThread = exportThread(exporter);
+
+    try (MockedStatic<PortalContainer> container = mockStatic(PortalContainer.class);
+         MockedStatic<RequestLifeCycle> lifeCycle = mockStatic(RequestLifeCycle.class)) {
+      container.when(PortalContainer::getInstance).thenReturn(portalContainer);
+
+      exportThread.run();
+    }
+
+    // the export ends as failed, and no part of its archive is kept or offered
+    verify(notesExportService).endFailedExport(exportResource);
+    assertNotEquals("ZIP_CREATED", exportResource.getStatus());
+    assertEquals(List.of(), listTempFolder());
+  }
+
+  @Test
+  public void anExportEndingOnAnErrorWhileZippingHandsItsPartialArchiveToItsEnd() throws Exception {
     Identity exporter = new Identity("exporter");
     stubAnExportOf(note("<p>a note</p>"), exporter);
     when(htmlUploadImageProcessor.processImagesForExport(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
-    // the run fails while its archive is written
+    // the run ends on an error while its archive is written
     ExportResource exportResource = stubExportResource(EXPORT_ID, ExportAction.CREATING_ZIP_FILE, () -> {
       when(notesExportService.getExportRessourceById(EXPORT_ID)).thenThrow(new LinkageError("the archive cannot be written"));
     });
