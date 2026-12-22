@@ -274,7 +274,7 @@ public class NoteMcpTool implements McpToolPlugin {
                                                                Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
   /** The end of the address of a user's profile, its query or fragment left out of the username. */
-  private static final Pattern    PROFILE_PATH         = Pattern.compile("/profile/([^/?#\\s%&;]+)/?(?:[?#].*)?$");
+  private static final Pattern    PROFILE_PATH         = Pattern.compile("^[^?#]*/profile/([^/?#\\s%&;]+)/?(?:[?#].*)?$");
 
   /** An attribute of a mention's link. */
   private static final Pattern    MENTION_ATTRIBUTE    = Pattern.compile("\\b(href|data-role|data-identity-id)=\"([^\"]*)\"",

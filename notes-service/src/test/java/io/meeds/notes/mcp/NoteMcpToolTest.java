@@ -876,7 +876,8 @@ public class NoteMcpToolTest {
 
     runWithStaticMocks(() -> tool.updateNote(NOTE_ID, null, read, null));
 
-    verify(note, atLeastOnce()).setContent("<p>@john and @paul , see @member:9</p><p><a href=\"/portal/dw/profile/mary\">Mary's page</a></p>");
+    verify(note, atLeastOnce()).setContent("<p><p>@john and @paul , see @member:9</p>"
+        + "<p><a href=\"/portal/dw/profile/mary\">Mary's page</a></p></p>");
   }
 
   @Test
@@ -893,7 +894,7 @@ public class NoteMcpToolTest {
 
     runWithStaticMocks(() -> tool.updateNote(NOTE_ID, null, read, "fr"));
 
-    verify(note, atLeastOnce()).setContent("<p>@john</p>");
+    verify(note, atLeastOnce()).setContent("<p><p>@john</p></p>");
   }
 
   @Test
@@ -905,11 +906,12 @@ public class NoteMcpToolTest {
     when(noteService.updateNote(eq(note), eq(PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE), eq(currentIdentity))).thenReturn(note);
     String read = "<p><a class=\"user-suggester\" href=\"https://example.org/john\">John</a>"
         + " <a class=\"user-suggester\">Paul</a>"
+        + " <a class=\"user-suggester\" href=\"/portal/dw/search?q=/profile/mary\">Mary</a>"
         + " <a class=\"user-suggester group-role-mention\" data-role=\"member\" href=\"/portal/g/x\">Members</a></p>";
 
     runWithStaticMocks(() -> tool.updateNote(NOTE_ID, null, read, null));
 
-    verify(note, atLeastOnce()).setContent(read);
+    verify(note, atLeastOnce()).setContent("<p>" + read + "</p>");
   }
 
   @Test
