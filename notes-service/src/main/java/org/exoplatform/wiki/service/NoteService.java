@@ -19,7 +19,9 @@
 package org.exoplatform.wiki.service;
 
 import java.io.IOException;
+import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 
 import io.meeds.notes.rest.model.NoteReorder;
 import org.gatein.api.EntityNotFoundException;
@@ -324,6 +326,19 @@ public interface NoteService {
    * @throws WikiException if an error occured
    */
   Page getNoteById(String id, Identity userIdentity, String source) throws IllegalAccessException, WikiException;
+
+  /**
+   * Checks the view right on several notes at once, with the rule of
+   * {@link #canViewNote(Page, String)}. The notes are read without their content.
+   *
+   * @param noteIds note identifiers
+   * @param username the user whose view right is checked
+   * @return the identifiers of the notes that exist, are not deleted and that the
+   *         user may view
+   */
+  default Set<Long> getViewableNoteIds(Collection<Long> noteIds, String username) {
+    throw new UnsupportedOperationException();
+  }
 
   /**
    * Get parent note of a note

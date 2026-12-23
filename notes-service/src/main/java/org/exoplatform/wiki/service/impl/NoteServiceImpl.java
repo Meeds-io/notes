@@ -35,6 +35,7 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import io.meeds.notes.rest.model.NoteReorder;
 import org.apache.commons.collections4.MapUtils;
@@ -708,6 +709,18 @@ public class NoteServiceImpl implements NoteService {
     page.setCanManage(canEditNote(page, userIdentity.getUserId()));
     page.setCanImport(canEditNote(page, userIdentity.getUserId()));
     return page;
+  }
+
+  @Override
+  public Set<Long> getViewableNoteIds(Collection<Long> noteIds, String username) {
+    if (noteIds == null || noteIds.isEmpty()) {
+      return Collections.emptySet();
+    }
+    return dataStorage.getPagesForViewRights(noteIds)
+                      .stream()
+                      .filter(page -> canViewNoteSafely(page, username))
+                      .map(page -> Long.parseLong(page.getId()))
+                      .collect(Collectors.toSet());
   }
 
   @Override
@@ -3264,6 +3277,16 @@ public class NoteServiceImpl implements NoteService {
                                                id,
                                                null,
                                                getLocale(lang)));
+  }
+
+  private boolean canViewNoteSafely(Page page, String username) {
+    try {
+      return canViewNote(page, username);
+    } catch (RuntimeException e) {
+      // One note whose rights cannot be resolved must not hide the other ones
+      log.debug("Unable to check the view right of user '{}' on note {}", username, page.getId(), e);
+      return false;
+    }
   }
 
   private Space getSpaceByWiki(String wikiType, String wikiOwner) {
