@@ -32,6 +32,7 @@ import java.nio.file.Path;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
@@ -197,11 +198,16 @@ import io.meeds.notes.model.NotePageProperties;
   }
 
   private void deleteExportedImages() {
-    for (Path file : exportedImages) {
+    deleteTemporaryFiles(exportedImages);
+    exportedImages.clear();
+  }
+
+  private void deleteTemporaryFiles(Collection<Path> files) {
+    for (Path file : files) {
       try {
         Files.deleteIfExists(file);
       } catch (IOException e) {
-        log.warn("Cannot delete a temporary image file of the export", e);
+        log.warn("Cannot delete a temporary file of the export", e);
       }
     }
   }
@@ -352,7 +358,9 @@ import io.meeds.notes.model.NotePageProperties;
       exportResource.setNotesExport(notesExport);
       List<File> files = new ArrayList<>();
       File temp;
-      temp = File.createTempFile("notesExport_" + new Date().getTime(), ".json");
+      temp = File.createTempFile("notesExport_" + new Date().getTime(),
+                                 ".json",
+                                 new File(System.getProperty(TEMP_DIRECTORY_PATH)));
       ObjectMapper mapper = new ObjectMapper();
       String json = mapper.writeValueAsString(notesExport);
       exportResource.getAction().setJsonCreated(true);
@@ -408,12 +416,22 @@ import io.meeds.notes.model.NotePageProperties;
                                                 "notesExport_" + date + ".zip",
                                                 "Documents/Notes/exports");
       }
-      exportResource.setStatus(ExportStatus.ZIP_CREATED.name());
-      exportResource.getAction().setZipCreated(true);
       exportResource.getAction().setAction(ExportAction.CLEANING_TEMP_FILE);
-      cleanUp(files);
-      cleanUp(featuredImages);
+      deleteTemporaryFiles(files.stream().map(File::toPath).toList());
+      deleteTemporaryFiles(featuredImages.stream().map(File::toPath).toList());
+      deleteExportedImages();
+      if (ExportStatus.CANCELLED.name().equals(exportResource.getStatus())) {
+        if (zipFile != null) {
+          deleteTemporaryFiles(List.of(zipFile.toPath()));
+        }
+        notesExportService.removeExportResource(exportId);
+        return;
+      }
+      exportResource.getAction().setZipCreated(true);
       exportResource.getAction().setAction(ExportAction.EXPORT_DATA_CREATED);
+      // The archive is announced once the export deletes nothing any more: an import that starts right after
+      // extracts the files of the archive into the same folder, under the same names
+      exportResource.setStatus(ExportStatus.ZIP_CREATED.name());
     }
   }
 
