@@ -26,6 +26,8 @@ import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import org.exoplatform.wiki.model.WikiType;
+import org.exoplatform.social.core.space.spi.SpaceService;
 import org.exoplatform.portal.config.UserACL;
 import org.exoplatform.services.security.Identity;
 import org.exoplatform.wiki.model.Page;
@@ -34,6 +36,7 @@ import org.exoplatform.wiki.service.search.SearchResult;
 import org.exoplatform.wiki.service.search.WikiSearchData;
 
 import io.meeds.social.cms.model.ContentLinkExtension;
+import io.meeds.social.cms.model.ContentLinkReaders;
 import io.meeds.social.cms.model.ContentLinkSearchResult;
 import io.meeds.social.cms.plugin.ContentLinkPlugin;
 import io.meeds.social.cms.service.ContentLinkPluginService;
@@ -56,6 +59,9 @@ public class NoteContentLinkPlugin implements ContentLinkPlugin {
                                                                                    TITLE_KEY,
                                                                                    ICON,
                                                                                    COMMAND);
+
+  @Autowired
+  private SpaceService                      spaceService;
 
   @Autowired
   private ContentLinkPluginService          contentLinkPluginService;
@@ -88,6 +94,23 @@ public class NoteContentLinkPlugin implements ContentLinkPlugin {
                   .map(searchResult -> toContentLink(searchResult, identity, locale))
                   .filter(Objects::nonNull)
                   .toList();
+  }
+
+  /**
+   * The members of its space for a note of a space's notebook; a site's or a
+   * user's note opens at no address
+   */
+  @Override
+  @SneakyThrows
+  public ContentLinkReaders getReaders(String objectId, Locale locale) {
+    Page note = noteService.getNoteById(objectId);
+    if (note == null
+        || note.isDeleted()
+        || !StringUtils.equalsIgnoreCase(WikiType.GROUP.name(), note.getWikiType())
+        || spaceService.getSpaceByGroupId(note.getWikiOwner()) == null) {
+      return ContentLinkReaders.UNKNOWN;
+    }
+    return ContentLinkReaders.ofGroup(note.getWikiOwner(), getContentTitle(objectId, locale));
   }
 
   @Override
