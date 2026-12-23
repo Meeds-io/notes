@@ -25,6 +25,7 @@ import org.exoplatform.services.listener.Listener;
 import org.exoplatform.social.core.storage.api.ActivityStorage;
 import org.exoplatform.social.core.storage.cache.CachedActivityStorage;
 import org.exoplatform.social.metadata.model.MetadataItem;
+import org.exoplatform.social.notification.impl.SpaceWebNotificationServiceImpl;
 import org.exoplatform.wiki.jpa.search.NoteVersionLanguageIndexingServiceConnector;
 import org.exoplatform.wiki.jpa.search.WikiPageIndexingServiceConnector;
 import org.exoplatform.wiki.model.Page;
@@ -52,7 +53,7 @@ public class MetadataItemModified extends Listener<Long, MetadataItem> {
     MetadataItem metadataItem = event.getData();
     String objectType = metadataItem.getObjectType();
     String objectId = metadataItem.getObjectId();
-    if (isNotesEvent(objectType)) {
+    if (isNotesEvent(objectType) && !isUnreadMarker(metadataItem)) {
       // Ensure to re-execute all ActivityProcessors to compute & cache
       // metadatas of the activity again
       if (!objectId.contains("-")) {
@@ -69,6 +70,12 @@ public class MetadataItemModified extends Listener<Long, MetadataItem> {
 
   protected boolean isNotesEvent(String objectType) {
     return StringUtils.equals(objectType, Utils.NOTES_METADATA_OBJECT_TYPE);
+  }
+
+  // An unread marker is one reader's own state: it changes neither the note nor
+  // what is searched of it
+  private boolean isUnreadMarker(MetadataItem metadataItem) {
+    return StringUtils.equals(metadataItem.getMetadataTypeName(), SpaceWebNotificationServiceImpl.METADATA_TYPE_NAME);
   }
 
   private void clearCache(String activityId) {
