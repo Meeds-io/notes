@@ -18,10 +18,6 @@
  */
 package io.meeds.notes.plugin;
 
-import io.meeds.layout.model.EmailRenderContext;
-import io.meeds.layout.model.EmailBlock;
-import org.exoplatform.wiki.model.Page;
-import java.util.Locale;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -35,6 +31,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -48,7 +45,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.exoplatform.commons.ObjectAlreadyExistsException;
 import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.services.security.Identity;
+import org.exoplatform.wiki.model.Page;
 
+import io.meeds.layout.model.EmailBlock;
+import io.meeds.layout.model.EmailRenderContext;
 import io.meeds.layout.model.EmailRendererSettingContext;
 import io.meeds.notes.model.NotePageData;
 import io.meeds.notes.service.NotePageViewService;
