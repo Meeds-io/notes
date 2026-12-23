@@ -38,6 +38,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TimeZone;
 import java.util.UUID;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.apache.commons.collections4.CollectionUtils;
@@ -266,6 +267,18 @@ public class NoteMcpTool implements McpToolPlugin {
   private static final String     SORT_BY_DATE     = "date";
 
   private static final String     SORT_DESC        = "desc";
+
+  /** The link a mention is read as: a user's profile, or a space's role. */
+  private static final Pattern    MENTION_LINK         =
+                                               Pattern.compile("<a\\b([^>]*\\bclass=\"[^\"]*\\buser-suggester\\b[^>]*)>.*?</a>",
+                                                               Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
+  /** The end of the address of a user's profile, its query or fragment left out of the username. */
+  private static final Pattern    PROFILE_PATH         = Pattern.compile("^[^?#]*/profile/([^/?#\\s%&;]+)/?(?:[?#].*)?$");
+
+  /** An attribute of a mention's link. */
+  private static final Pattern    MENTION_ATTRIBUTE    = Pattern.compile("\\b(href|data-role|data-identity-id)=\"([^\"]*)\"",
+                                                                         Pattern.CASE_INSENSITIVE);
 
   private static final Pattern    DATE_ONLY            = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
 
@@ -726,7 +739,7 @@ public class NoteMcpTool implements McpToolPlugin {
         note.setTitle(title);
       }
       if (StringUtils.isNotBlank(htmlContent)) {
-        note.setContent(markdownToHtml(htmlContent));
+        note.setContent(markdownToHtml(linksToMentions(htmlContent)));
       }
       note = noteService.updateNote(note, PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE, currentUserAclIdentity);
     } else {
@@ -754,7 +767,7 @@ public class NoteMcpTool implements McpToolPlugin {
         note.setTitle(title);
       }
       if (StringUtils.isNotBlank(htmlContent)) {
-        note.setContent(markdownToHtml(htmlContent));
+        note.setContent(markdownToHtml(linksToMentions(htmlContent)));
       }
     }
     noteService.createVersionOfNote(note, currentUserAclIdentity.getUserId(), true);
@@ -1399,6 +1412,52 @@ public class NoteMcpTool implements McpToolPlugin {
                                               false,
                                               true);
     return readNote(Long.parseLong(createdNote.getId()), null);
+  }
+
+  /**
+   * Turns the links a note's mentions are read as back into the mentions: a
+   * note read whole, then written back, still names the users and the roles
+   * it named. A link that tells neither is left as it is.
+   *
+   * @param htmlContent the content to write
+   * @return the same content, its mention links written {@code @username} or
+   *         {@code @role:spaceIdentityId}
+   */
+  private static String linksToMentions(String htmlContent) {
+    if (!StringUtils.contains(htmlContent, "user-suggester")) {
+      return htmlContent;
+    }
+    Matcher link = MENTION_LINK.matcher(htmlContent);
+    StringBuilder content = new StringBuilder();
+    while (link.find()) {
+      String mention = toMention(link.group(1));
+      if (mention != null) {
+        // a mention ends at a space or at a tag: any other character would be read as part of the name
+        boolean ended = link.end() == htmlContent.length() || htmlContent.charAt(link.end()) == '<'
+            || Character.isWhitespace(htmlContent.charAt(link.end()));
+        link.appendReplacement(content, Matcher.quoteReplacement(ended ? mention : mention + " "));
+      }
+    }
+    return link.appendTail(content).toString();
+  }
+
+  /**
+   * @param linkAttributes the attributes of a mention's link
+   * @return the mention it was made of, null when it doesn't tell
+   */
+  private static String toMention(String linkAttributes) {
+    Map<String, String> attributes = new HashMap<>();
+    Matcher attribute = MENTION_ATTRIBUTE.matcher(linkAttributes);
+    while (attribute.find()) {
+      attributes.put(attribute.group(1).toLowerCase(Locale.ROOT), attribute.group(2));
+    }
+    String role = attributes.get("data-role");
+    if (StringUtils.isNotBlank(role)) {
+      String identityId = attributes.get("data-identity-id");
+      return StringUtils.isNumeric(identityId) ? "@" + role + ":" + identityId : null;
+    }
+    Matcher profile = PROFILE_PATH.matcher(StringUtils.defaultString(attributes.get("href")));
+    return profile.find() ? "@" + profile.group(1) : null;
   }
 
   private String sanitizeAndSubstituteMentions(String htmlContent, Locale locale) {
