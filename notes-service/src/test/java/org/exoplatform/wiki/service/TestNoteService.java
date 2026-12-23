@@ -2994,6 +2994,78 @@ public class TestNoteService extends BaseTest {
     }
   }
 
+  /**
+   * A page's content of a site a plugin claims is written past the content
+   * rights by nobody: an administrator, who manages the notebook, neither
+   * updates it, puts a note under it nor imports over it, through the paths
+   * that carry their identity, until the plugin's content answer admits them.
+   * Another note of the same notebook keeps the notebook's rules.
+   */
+  public void testAPageNoteOfAClaimedSiteIsWrittenOnlyByWhomItsContentRightsAdmit() throws Exception {
+    LayoutService layoutService = getContainer().getComponentInstanceOfType(LayoutService.class);
+    CMSService cmsService = getContainer().getComponentInstanceOfType(CMSServiceImpl.class);
+    String pageName = "claimedSiteWrittenPage";
+    PageKey pageKey = new PageKey(PortalConfig.PORTAL_TYPE, PORTAL_NAME, pageName);
+    layoutService.save(new PageContext(pageKey,
+                                       new PageState(pageName,
+                                                     null,
+                                                     false,
+                                                     null,
+                                                     Collections.singletonList("*:/platform/administrators"),
+                                                     "*:/platform/administrators")));
+    Wiki wiki = getOrCreateWiki(wikiService, PortalConfig.PORTAL_TYPE, PORTAL_NAME);
+    Page home = noteService.getNoteOfNoteBookByName(PortalConfig.PORTAL_TYPE, PORTAL_NAME, "Home");
+    Page pageNote = new Page("claimedSiteWrittenNote", "claimedSiteWrittenNote");
+    pageNote.setOwner(IdentityConstants.SYSTEM);
+    pageNote.setContent("live content");
+    Page note = noteService.createNote(wiki, home, pageNote);
+    cmsService.saveSettingName(NotePageViewService.CMS_CONTENT_TYPE,
+                               note.getName(),
+                               pageKey.format(),
+                               0l,
+                               getIdentityId("root"));
+    // sanity: on a site no plugin claims, the notebook's manager edits the page's content
+    assertTrue(noteService.canEditNote(note, "root"));
+    assertTrue(noteService.getNoteById(note.getId(), ROOT_IDENTITY).isCanManage());
+
+    UserACL userAcl = getContainer().getComponentInstanceOfType(UserACL.class);
+    ClaimingPlugin.claim(userAcl, PORTAL_NAME);
+    try {
+      assertFalse(noteService.canEditNote(note, "root"));
+      assertFalse(noteService.getNoteById(note.getId(), ROOT_IDENTITY).isCanManage());
+      assertFalse("the read that names its source", noteService.getNoteById(note.getId(), ROOT_IDENTITY, "tree").isCanManage());
+      Page edited = noteService.getNoteById(note.getId());
+      edited.setContent("changed past the content rights");
+      assertThrows(IllegalAccessException.class, () -> noteService.updateNote(edited, PageUpdateType.EDIT_PAGE_CONTENT, ROOT_IDENTITY));
+      Page child = new Page("claimedSiteWrittenChild", "claimedSiteWrittenChild");
+      assertThrows(IllegalAccessException.class, () -> noteService.createNote(wiki, note.getName(), child, ROOT_IDENTITY));
+      File zip = createNotesImportZip(note.getName(), "<p>imported over the live content</p>", Map.of());
+      try {
+        noteService.importNotes(zip.getPath(), home, "overwrite", ROOT_IDENTITY);
+      } finally {
+        zip.delete();
+      }
+      // The same note under its name, never a new one made from the import
+      Page kept = noteService.getNoteOfNoteBookByName(PortalConfig.PORTAL_TYPE, PORTAL_NAME, note.getName());
+      assertNotNull(kept);
+      assertEquals(note.getId(), kept.getId());
+      assertEquals("live content", kept.getContent());
+      assertNull(noteService.getNoteOfNoteBookByName(PortalConfig.PORTAL_TYPE, PORTAL_NAME, "claimedSiteWrittenChild"));
+      assertTrue("another note of the notebook keeps the notebook's rules", noteService.canEditNote(home, "root"));
+
+      ClaimingPlugin.admitContentWriter("root");
+      assertTrue(noteService.canEditNote(note, "root"));
+      assertTrue(noteService.getNoteById(note.getId(), ROOT_IDENTITY).isCanManage());
+      assertTrue(noteService.getNoteById(note.getId(), ROOT_IDENTITY, "tree").isCanManage());
+      edited.setContent("changed by whom the content rights admit");
+      noteService.updateNote(edited, PageUpdateType.EDIT_PAGE_CONTENT, ROOT_IDENTITY);
+      assertEquals("changed by whom the content rights admit", noteService.getNoteById(note.getId()).getContent());
+    } finally {
+      ClaimingPlugin.admitContentWriter(null);
+      ClaimingPlugin.claim(userAcl, null);
+    }
+  }
+
   public void testUserNoteMoveRefusedUnderNoteTheUserCannotEdit() throws Exception {
     Page maryNote = createUserNote("mary", USER_IDENTITY, "moveRefusedOwn");
     Page rootNote = createUserNote("root", ROOT_IDENTITY, "moveRefusedForeign");
@@ -4225,6 +4297,9 @@ public class TestNoteService extends BaseTest {
 
     private static volatile String claimedSite;
 
+    /** The user the plugin's content answer admits, as inside the page's own save */
+    private static volatile String contentWriter;
+
     private static boolean         registered;
 
     static synchronized void claim(UserACL userAcl, String siteName) {
@@ -4255,9 +4330,13 @@ public class TestNoteService extends BaseTest {
       return false;
     }
 
+    static void admitContentWriter(String username) {
+      contentWriter = username;
+    }
+
     @Override
     public boolean hasContentEditPermission(PageKey pageKey, String contentType, String contentName, Identity identity) {
-      return false;
+      return identity != null && contentWriter != null && contentWriter.equals(identity.getUserId());
     }
 
   }
