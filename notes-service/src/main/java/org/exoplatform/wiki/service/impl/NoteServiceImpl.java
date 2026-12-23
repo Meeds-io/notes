@@ -275,6 +275,14 @@ public class NoteServiceImpl implements NoteService {
     }
 
     Page parentPage = getNoteOfNoteBookByName(noteBook.getType(), noteBook.getOwner(), parentNoteName);
+    if (parentPage != null && isOfClaimedSite(parentPage) && isCmsNote(parentPage)) {
+      // A page's content of a site a plugin claims is one note: nothing is
+      // written under it past the content rights
+      throw new IllegalAccessException(String.format("Note %s:%s:%s takes no sub-note",
+                                                     noteBook.getType(),
+                                                     noteBook.getOwner(),
+                                                     parentNoteName));
+    }
     if (parentPage != null) {
       note.setOwner(userIdentity.getUserId());
       note.setAuthor(userIdentity.getUserId());
@@ -753,6 +761,11 @@ public class NoteServiceImpl implements NoteService {
   public boolean canEditNote(Page page, String username) {
     if (page == null) {
       return false;
+    } else if (!page.isDraftPage() && isOfClaimedSite(page) && isCmsNote(page)) {
+      // A plugin answers who writes the content of the site's pages, which the
+      // content rights ask: neither the notebook's managers nor the site's
+      // editors, administrators included, write it past that answer
+      return cmsService.hasEditPermission(Utils.getIdentity(username), NotePageViewService.CMS_CONTENT_TYPE, page.getName());
     } else if (wikiService.canManageWiki(page.getWikiType(), page.getWikiOwner(), username)) {
       return true;
     } else if (page.isDraftPage()) {
@@ -825,7 +838,9 @@ public class NoteServiceImpl implements NoteService {
     page.setCanView(true);
     page.setUrl(Utils.getPageUrl(page));
     boolean canManageNotes = wikiService.canManageWiki(page.getWikiType(), page.getWikiOwner(), username);
-    page.setCanManage(canManageNotes || canEditNote(page, username));
+    // The notebook's managers edit its notes, but a page's content of a site a
+    // plugin claims, which canEditNote alone answers
+    page.setCanManage(canEditNote(page, username));
     page.setCanImport(canManageNotes);
     if (username != null) {
       Map<String, List<MetadataItem>> metadata = retrieveMetadataItems(id, username);
@@ -2354,6 +2369,10 @@ public class NoteServiceImpl implements NoteService {
       if (note_2 == null) {
         note_ = createNote(wiki, parent_.getName(), note, userIdentity, false, true);
         targetNote = note_;
+      } else if (!canEditNote(note_2, userIdentity.getUserId()) && !"duplicate".equals(conflict)) {
+        // An existing note is replaced or updated only by one who may edit it:
+        // it is left as it is
+        log.debug("Note {} is not imported over the existing one: {} may not edit it", note.getName(), userIdentity.getUserId());
       } else {
         if (StringUtils.isNotEmpty(conflict)) {
           if (conflict.equals("overwrite") || conflict.equals("replaceAll")) {
@@ -2432,7 +2451,7 @@ public class NoteServiceImpl implements NoteService {
     }
     draftPage.setCanView(true);
     boolean canManageNotes = wikiService.canManageWiki(draftPage.getWikiType(), draftPage.getWikiOwner(), username);
-    draftPage.setCanManage(canManageNotes || canEditNote(draftPage, username));
+    draftPage.setCanManage(canEditNote(draftPage, username));
     draftPage.setCanImport(canManageNotes);
     String authorFullName = identityManager.getOrCreateIdentity(OrganizationIdentityProvider.NAME, draftPage.getAuthor())
                                            .getProfile()

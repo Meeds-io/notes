@@ -18,6 +18,7 @@
  */
 package io.meeds.notes.plugin;
 
+import java.util.List;
 
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -73,6 +74,14 @@ public class NotePageViewEmailRendererPlugin implements EmailRendererPlugin {
   public String getSettingPageReference(String settingName) {
     CMSSetting setting = cmsService.getSetting(NotePageViewService.CMS_CONTENT_TYPE, settingName);
     return setting == null ? null : setting.getPageReference();
+  }
+
+  @Override
+  public List<String> getSettingNames(String pageReference) {
+    return cmsService.getSettingsByTypeAndPageReference(NotePageViewService.CMS_CONTENT_TYPE, pageReference)
+                     .stream()
+                     .map(CMSSetting::getName)
+                     .toList();
   }
 
   /**
