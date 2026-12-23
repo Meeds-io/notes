@@ -30,6 +30,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -94,6 +95,14 @@ public class NotePageViewEmailRendererPluginTest {
 
     assertEquals(PAGE, plugin.getSettingPageReference("known"));
     assertNull(plugin.getSettingPageReference("unknown"));
+  }
+
+  @Test
+  public void shouldListTheBlockSettingsRecordedUnderAPage() {
+    when(cmsService.getSettingsByTypeAndPageReference(TYPE, PAGE)).thenReturn(List.of(new CMSSetting(TYPE, "first", PAGE, 0),
+                                                                                      new CMSSetting(TYPE, "second", PAGE, 0)));
+
+    assertEquals(List.of("first", "second"), plugin.getSettingNames(PAGE));
   }
 
   @Test
