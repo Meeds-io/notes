@@ -100,6 +100,7 @@ import org.exoplatform.wiki.model.PageHistory;
 import org.exoplatform.wiki.model.PageVersion;
 import org.exoplatform.wiki.model.PermissionType;
 import org.exoplatform.wiki.model.Wiki;
+import org.exoplatform.wiki.service.impl.NoteServiceImpl;
 import org.exoplatform.wiki.service.plugin.WikiDraftPageAttachmentPlugin;
 import org.exoplatform.wiki.service.plugin.WikiPageAttachmentPlugin;
 import org.exoplatform.wiki.storage.NoteDataStorage;
@@ -407,6 +408,134 @@ public class TestNoteService extends BaseTest {
     assertNotNull(noteService.getNoteById(storedSystemPermissionPage.getId(), adminAclIdentity));
     assertThrows(IllegalAccessException.class,
                  () -> noteService.getNoteById(storedSystemPermissionPage.getId(), userAclIdentity));
+  }
+
+  /**
+   * The bulk check answers, note by note, as canViewNote does on the stored
+   * note, for each kind of notebook, and reads the ids beyond its first chunk. A
+   * deleted note is never answered.
+   */
+  public void testGetViewableNoteIdsAgreesWithCanViewNote() throws Exception {
+    NoteDataStorage storage = getContainer().getComponentInstanceOfType(NoteDataStorage.class);
+    IdentityRegistry identityRegistry = getContainer().getComponentInstanceOfType(IdentityRegistry.class);
+    identityRegistry.register(new Identity("admin",
+                                           Arrays.asList(new MembershipEntry(USERS_GROUP, "*"),
+                                                         new MembershipEntry("/platform/administrators", "*"))));
+
+    Space openSpace = createCoverSpace("viewableOpenSpace", "root");
+    Page openSpaceNote = createViewableTestNote(getOrCreateWiki(wikiService, PortalConfig.GROUP_TYPE, openSpace.getGroupId()),
+                                                "viewableSpaceNote",
+                                                ROOT_IDENTITY);
+    Space otherSpace = createCoverSpace("viewableOtherSpace", "john");
+    Page otherSpaceNote = createViewableTestNote(getOrCreateWiki(wikiService, PortalConfig.GROUP_TYPE, otherSpace.getGroupId()),
+                                                 "viewableOtherSpaceNote",
+                                                 new Identity("john"));
+    Page siteNote = createViewableTestNote(getOrCreateWiki(wikiService, PortalConfig.PORTAL_TYPE, PORTAL_NAME),
+                                           "viewableSiteNote",
+                                           ROOT_IDENTITY);
+    Page userNote = createViewableTestNote(getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "john"),
+                                           "viewableUserNote",
+                                           new Identity("john"));
+    Page deletedNote = createViewableTestNote(getOrCreateWiki(wikiService, PortalConfig.GROUP_TYPE, openSpace.getGroupId()),
+                                              "viewableDeletedNote",
+                                              ROOT_IDENTITY);
+    noteService.deleteNote(deletedNote.getId());
+    assertTrue(noteService.getNoteById(deletedNote.getId()).isDeleted());
+
+    Wiki cmsWiki = new Wiki();
+    cmsWiki.setType("portal");
+    cmsWiki.setOwner("testGetViewableNoteIds");
+    cmsWiki = storage.createWiki(cmsWiki);
+    getContainer().getComponentInstanceOfType(CMSService.class)
+                  .saveSettingName(NotePageViewService.CMS_CONTENT_TYPE,
+                                   "viewableCmsPage",
+                                   "portal::testGetViewableNoteIds::sitePage",
+                                   0L,
+                                   1L);
+    Page cmsNote = createViewableTestPage(storage, cmsWiki, "viewableCmsPage", IdentityConstants.SYSTEM);
+    // Named like the page content but owned by a user: the notebook rules apply
+    Page ownedNote = createViewableTestPage(storage, cmsWiki, "viewableCmsPage", "mary");
+
+    Wiki termsWiki = getOrCreateWiki(wikiService, "terms", IdentityConstants.SYSTEM);
+    Page termsNote = createViewableTestPage(storage, termsWiki, "termsAndConditions", IdentityConstants.SYSTEM);
+
+    List<Page> notes = Arrays.asList(openSpaceNote,
+                                     otherSpaceNote,
+                                     siteNote,
+                                     userNote,
+                                     cmsNote,
+                                     ownedNote,
+                                     termsNote,
+                                     deletedNote);
+    List<Long> noteIds = new ArrayList<>();
+    for (long unknownId = 1; unknownId <= 600; unknownId++) {
+      noteIds.add(1_000_000L + unknownId);
+    }
+    notes.forEach(note -> noteIds.add(Long.parseLong(note.getId())));
+
+    for (String username : Arrays.asList("root", "mary", "john", "admin", IdentityConstants.ANONIM)) {
+      Set<Long> viewableIds = noteService.getViewableNoteIds(noteIds, username);
+      Set<Long> expectedIds = notes.stream()
+                                   .filter(note -> !note.getId().equals(deletedNote.getId()))
+                                   .map(note -> noteService.getNoteById(note.getId()))
+                                   .filter(note -> canViewStoredNote(note, username))
+                                   .map(note -> Long.parseLong(note.getId()))
+                                   .collect(Collectors.toSet());
+      assertEquals(username, expectedIds, viewableIds);
+    }
+    assertTrue(noteService.getViewableNoteIds(noteIds, "john").contains(Long.parseLong(userNote.getId())));
+    assertFalse(noteService.getViewableNoteIds(noteIds, "mary").contains(Long.parseLong(userNote.getId())));
+    assertFalse(noteService.getViewableNoteIds(noteIds, "mary").contains(Long.parseLong(otherSpaceNote.getId())));
+    assertTrue(noteService.getViewableNoteIds(noteIds, "admin").contains(Long.parseLong(cmsNote.getId())));
+    assertFalse(noteService.getViewableNoteIds(noteIds, "admin").contains(Long.parseLong(ownedNote.getId())));
+    assertTrue(noteService.getViewableNoteIds(noteIds, IdentityConstants.ANONIM).contains(Long.parseLong(termsNote.getId())));
+    assertTrue(noteService.getViewableNoteIds(Collections.emptyList(), "root").isEmpty());
+  }
+
+  /**
+   * A note whose view right check fails is not answered and does not fail the
+   * others. The failure is injected.
+   */
+  public void testGetViewableNoteIdsSkipsANoteWhoseRightCannotBeChecked() throws Exception {
+    Wiki userWiki = getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "john");
+    Page viewableNote = createViewableTestNote(userWiki, "viewableNextToBroken", new Identity("john"));
+    Page brokenNote = createViewableTestNote(userWiki, "viewableBroken", new Identity("john"));
+    NoteServiceImpl failingNoteService = spy((NoteServiceImpl) noteService);
+    doAnswer(invocation -> {
+      Page page = invocation.getArgument(0);
+      if (brokenNote.getId().equals(page.getId())) {
+        throw new IllegalStateException("The right of this note cannot be checked");
+      }
+      return invocation.callRealMethod();
+    }).when(failingNoteService).canViewNote(nullable(Page.class), anyString());
+
+    assertEquals(Collections.singleton(Long.parseLong(viewableNote.getId())),
+                 failingNoteService.getViewableNoteIds(Arrays.asList(Long.parseLong(brokenNote.getId()),
+                                                                     Long.parseLong(viewableNote.getId())),
+                                                       "john"));
+  }
+
+  private boolean canViewStoredNote(Page note, String username) {
+    try {
+      return noteService.canViewNote(note, username);
+    } catch (RuntimeException e) {
+      return false;
+    }
+  }
+
+  private Page createViewableTestNote(Wiki wiki, String name, Identity author) throws Exception {
+    return noteService.createNote(wiki, "Home", new Page(name, name), author);
+  }
+
+  private Page createViewableTestPage(NoteDataStorage storage, Wiki wiki, String name, String owner) throws Exception {
+    Page page = new Page();
+    page.setWikiId(wiki.getId());
+    page.setWikiType(wiki.getType());
+    page.setWikiOwner(wiki.getOwner());
+    page.setName(name);
+    page.setTitle(name);
+    page.setOwner(owner);
+    return storage.createPage(wiki, wiki.getWikiHome(), page);
   }
 
   public void testUpdateNote() throws WikiException, IllegalAccessException, Exception {

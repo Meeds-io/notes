@@ -29,12 +29,14 @@ import static org.exoplatform.wiki.storage.EntityConverter.convertWikiToWikiEnti
 
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.BiPredicate;
 import java.util.Set;
 
@@ -83,6 +85,8 @@ public class NoteDataStorage {
   public static final String     WIKI_FILES_NAMESPACE_NAME = "wiki";
 
   private static final int       MAX_NOTE_TREE_DEPTH = 1000;
+
+  private static final int       VIEW_RIGHTS_CHUNK_SIZE = 500;
 
   private WikiDAO                wikiDAO;
 
@@ -231,6 +235,30 @@ public class NoteDataStorage {
 
   public Page getPageById(String id) {
     return convertPageEntityToPage(pageDAO.find(Long.parseLong(id)));
+  }
+
+  /**
+   * @param ids page identifiers
+   * @return the non deleted pages among them, filled only with what
+   *         NoteService#canViewNote reads: id, name, owner, wiki type and wiki
+   *         owner
+   */
+  public List<Page> getPagesForViewRights(Collection<Long> ids) {
+    List<Long> distinctIds = ids.stream().filter(Objects::nonNull).distinct().toList();
+    List<Page> pages = new ArrayList<>();
+    for (int start = 0; start < distinctIds.size(); start += VIEW_RIGHTS_CHUNK_SIZE) {
+      List<Long> chunk = distinctIds.subList(start, Math.min(start + VIEW_RIGHTS_CHUNK_SIZE, distinctIds.size()));
+      pageDAO.findViewRightsProperties(chunk).forEach(row -> {
+        Page page = new Page();
+        page.setId(String.valueOf(row.get(0, Long.class)));
+        page.setName(row.get(1, String.class));
+        page.setOwner(row.get(2, String.class));
+        page.setWikiType(row.get(3, String.class));
+        page.setWikiOwner(row.get(4, String.class));
+        pages.add(page);
+      });
+    }
+    return pages;
   }
 
   public DraftPage getDraftPageById(String id) {
