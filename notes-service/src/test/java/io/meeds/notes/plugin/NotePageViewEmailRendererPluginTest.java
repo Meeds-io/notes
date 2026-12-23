@@ -18,6 +18,10 @@
  */
 package io.meeds.notes.plugin;
 
+import io.meeds.layout.model.EmailRenderContext;
+import io.meeds.layout.model.EmailBlock;
+import org.exoplatform.wiki.model.Page;
+import java.util.Locale;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -175,6 +179,36 @@ public class NotePageViewEmailRendererPluginTest {
 
   private EmailRendererSettingContext context(Map<String, String> preferences) {
     return new EmailRendererSettingContext(NAME, preferences, PAGE, 5, MANAGER, 7);
+  }
+
+  @Test
+  void testTheNoteIsRenderedAsStoredInTheEmailsLanguage() throws Exception {
+    Identity reader = new Identity("reader");
+    Page note = new Page();
+    note.setContent("<p>Hello <content-link>/notes:5</content-link></p>");
+    when(notePageViewService.getNotePage("block", "fr", reader)).thenReturn(note);
+
+    EmailBlock block = plugin.render(renderContext(Map.of("name", "block"), reader));
+
+    assertEquals("<p>Hello <content-link>/notes:5</content-link></p>", block.html());
+    assertNull(block.text());
+  }
+
+  /** What the reader may not open leaves no trace in the email, never a failure of the whole email */
+  @Test
+  void testANoteTheReaderMayNotOpenOrAnEmptyOneRendersNoBlock() throws Exception {
+    Identity reader = new Identity("reader");
+    when(notePageViewService.getNotePage("refused", "fr", reader)).thenThrow(new IllegalAccessException("refused"));
+    when(notePageViewService.getNotePage("empty", "fr", reader)).thenReturn(new Page());
+
+    assertNull(plugin.render(renderContext(Map.of("name", "refused"), reader)));
+    assertNull(plugin.render(renderContext(Map.of("name", "empty"), reader)));
+    assertNull(plugin.render(renderContext(Map.of("name", "gone"), reader)));
+    assertNull(plugin.render(renderContext(Map.of(), reader)));
+  }
+
+  private EmailRenderContext renderContext(Map<String, String> preferences, Identity reader) {
+    return new EmailRenderContext(preferences, Locale.FRENCH, "https://platform.example", null, reader);
   }
 
 }

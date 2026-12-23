@@ -28,7 +28,10 @@ import org.springframework.stereotype.Service;
 import org.exoplatform.commons.ObjectAlreadyExistsException;
 import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.services.security.Identity;
+import org.exoplatform.wiki.model.Page;
 
+import io.meeds.layout.model.EmailBlock;
+import io.meeds.layout.model.EmailRenderContext;
 import io.meeds.layout.model.EmailRendererSettingContext;
 import io.meeds.layout.plugin.EmailRendererPlugin;
 import io.meeds.notes.model.NotePageData;
@@ -50,6 +53,8 @@ public class NotePageViewEmailRendererPlugin implements EmailRendererPlugin {
   public static final String       APPLICATION_KEY      = "notes/NotePageView";
 
   public static final String       DATA_INIT_PREFERENCE = "data.init";
+
+  public static final String       NAME_PREFERENCE      = "name";
 
   @Autowired
   private CMSService               cmsService;
@@ -82,6 +87,24 @@ public class NotePageViewEmailRendererPlugin implements EmailRendererPlugin {
                      .stream()
                      .map(CMSSetting::getName)
                      .toList();
+  }
+
+  /**
+   * The note's content as it is stored: the newsletter module copies its
+   * pictures, resolves its content links and makes its text
+   */
+  @Override
+  public EmailBlock render(EmailRenderContext context) {
+    String name = context.preferences().get(NAME_PREFERENCE);
+    if (StringUtils.isBlank(name)) {
+      return null;
+    }
+    try {
+      Page page = notePageViewService.getNotePage(name, context.locale().toString(), context.identity());
+      return page == null || StringUtils.isBlank(page.getContent()) ? null : new EmailBlock(page.getContent(), null, null);
+    } catch (IllegalAccessException e) {
+      return null;
+    }
   }
 
   /**
