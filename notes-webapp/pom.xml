@@ -22,7 +22,7 @@
   <parent>
     <artifactId>notes</artifactId>
     <groupId>io.meeds.notes</groupId>
-    <version>8.0.x-SNAPSHOT</version>
+    <version>8.0.0-20261223</version>
   </parent>
   <artifactId>notes-webapp</artifactId>
   <packaging>war</packaging>
