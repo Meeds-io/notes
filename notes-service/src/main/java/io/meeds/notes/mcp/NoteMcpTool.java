@@ -271,11 +271,11 @@ public class NoteMcpTool implements McpToolPlugin {
   /**
    * The link of a mention: a user's profile, or a space's role. Its quotes may
    * be written {@code \"}, as a model that escapes its arguments twice does. A
-   * fenced code block, whose fences start a line, matches first, with no
-   * attributes, to be left as it is.
+   * fenced code block, whose fences start a line, matches first, as group 1, to
+   * be left as it is; the attributes of a link are group 2.
    */
   private static final Pattern    MENTION_LINK         =
-                                               Pattern.compile("^ {0,3}```.*?^ {0,3}```|<a\\b([^>]*\\bclass=\\\\*\"[^\"]*\\buser-suggester\\b[^>]*)>.*?</a>",
+                                               Pattern.compile("(^ {0,3}```.*?^ {0,3}```)|<a\\b([^>]*\\bclass=\\\\*\"[^\"]*\\buser-suggester\\b[^>]*)>.*?</a>",
                                                                Pattern.CASE_INSENSITIVE | Pattern.DOTALL | Pattern.MULTILINE);
 
   /** The end of the address of a user's profile, its query or fragment left out of the username. */
@@ -1436,7 +1436,7 @@ public class NoteMcpTool implements McpToolPlugin {
     Matcher link = MENTION_LINK.matcher(htmlContent);
     StringBuilder content = new StringBuilder();
     while (link.find()) {
-      String mention = link.group(1) == null ? null : toMention(link.group(1));
+      String mention = link.group(2) == null ? null : toMention(link.group(2));
       if (mention != null) {
         // a mention ends at a space or at a tag: any other character would be read as part of the name
         boolean ended = link.end() == htmlContent.length() || htmlContent.charAt(link.end()) == '<'
