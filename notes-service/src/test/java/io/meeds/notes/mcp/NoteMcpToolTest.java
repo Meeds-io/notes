@@ -30,6 +30,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
@@ -158,6 +159,9 @@ public class NoteMcpToolTest {
   // this text as is
   private static final String     LONG_HTML      =
                                             "<p>Hello <b>world</b></p><p>a&amp;b <a href=\"https://meeds.test/x?a&#61;1&amp;b&#61;2\" rel=\"nofollow\">link</a></p>";
+
+  /** A content whose user mention came back as its profile link, its quotes escaped twice. */
+  private static final String     LINKED_MENTION = "Ask <a class=\\\"user-suggester\\\" href=\\\"/portal/dw/profile/john\\\">John</a>";
 
   private static final JsonMapper JSON           = JsonMapper.builder().build();
 
@@ -594,10 +598,15 @@ public class NoteMcpToolTest {
     when(noteService.canViewNote(created, USER)).thenReturn(true);
     when(noteService.canEditNote(created, USER)).thenReturn(true);
 
-    NoteModel result = runWithStaticMocks(() -> tool.createSpaceNote(SPACE_ID, TITLE, SUMMARY, CONTENT));
+    NoteModel result = runWithStaticMocks(() -> tool.createSpaceNote(SPACE_ID, TITLE, SUMMARY, LINKED_MENTION));
 
     assertEquals(NOTE_ID, result.noteId());
-    verify(noteService).createNote(eq(wiki), eq(name), any(Page.class), eq(currentIdentity), eq(false), eq(true));
+    verify(noteService).createNote(eq(wiki),
+                                   eq(name),
+                                   argThat(note -> "<p>Ask @john</p>".equals(note.getContent())),
+                                   eq(currentIdentity),
+                                   eq(false),
+                                   eq(true));
   }
 
   @Test(expected = IllegalArgumentException.class)
@@ -635,7 +644,7 @@ public class NoteMcpToolTest {
     when(noteService.canViewNote(created, USER)).thenReturn(true);
     when(noteService.canEditNote(created, USER)).thenReturn(true);
 
-    NoteModel result = runWithStaticMocks(() -> tool.createPersonalNote(TITLE, SUMMARY, CONTENT));
+    NoteModel result = runWithStaticMocks(() -> tool.createPersonalNote(TITLE, SUMMARY, LINKED_MENTION));
 
     assertEquals(NOTE_ID, result.noteId());
     assertEquals(TITLE, result.title());
@@ -646,6 +655,7 @@ public class NoteMcpToolTest {
     verify(noteService).createNote(eq(wiki), eq(rootName), noteCaptor.capture(), eq(currentIdentity), eq(false), eq(true));
     Page note = noteCaptor.getValue();
     assertEquals(TITLE, note.getTitle());
+    assertEquals("<p>Ask @john</p>", note.getContent());
     assertEquals(SUMMARY, note.getProperties().getSummary());
     assertEquals(USER, note.getAuthor());
     assertEquals(USER, note.getOwner());
@@ -837,10 +847,15 @@ public class NoteMcpToolTest {
     when(noteService.canViewNote(created, USER)).thenReturn(true);
     when(noteService.canEditNote(created, USER)).thenReturn(true);
 
-    NoteModel result = runWithStaticMocks(() -> tool.createChildNote(PARENT_NOTE_ID, TITLE, SUMMARY, CONTENT));
+    NoteModel result = runWithStaticMocks(() -> tool.createChildNote(PARENT_NOTE_ID, TITLE, SUMMARY, LINKED_MENTION));
 
     assertEquals(NOTE_ID, result.noteId());
-    verify(noteService).createNote(eq(wiki), eq(parentName), any(Page.class), eq(currentIdentity), eq(false), eq(true));
+    verify(noteService).createNote(eq(wiki),
+                                   eq(parentName),
+                                   argThat(note -> "<p>Ask @john</p>".equals(note.getContent())),
+                                   eq(currentIdentity),
+                                   eq(false),
+                                   eq(true));
   }
 
   @Test
@@ -915,7 +930,8 @@ public class NoteMcpToolTest {
     String written = "<p><a class=\\\"user-suggester\\\" href=\\\"http://localhost:8080/portal/dw/profile/john\\\""
         + " target=\\\"_parent\\\" v-identity-popover=\\\"{id: '47',username: 'john',fullName: 'John'}\\\">John</a> when?"
         + " <a class=\\\"user-suggester group-role-mention\\\" data-identity-id=\\\"9\\\" data-role=\\\"member\\\">Members</a></p>";
-    String sample = "<pre><code>&lt;a class=\\\"user-suggester\\\" href=\\\"/portal/dw/profile/paul\\\"&gt; say \\\"hi\\\"</code></pre>";
+    String sample = "<pre><code>&lt;a class=\\\"user-suggester\\\" href=\\\"/portal/dw/profile/paul\\\"&gt; say \\\"hi\\\"</code></pre>"
+        + "\n```java\nString s = \"<a class=\\\"user-suggester\\\" href=\\\"/portal/dw/profile/paul\\\">Paul</a>\";\n```";
 
     runWithStaticMocks(() -> tool.updateNote(NOTE_ID, null, written + sample, null));
 

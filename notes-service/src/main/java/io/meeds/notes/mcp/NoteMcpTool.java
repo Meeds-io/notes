@@ -270,17 +270,18 @@ public class NoteMcpTool implements McpToolPlugin {
 
   /**
    * The link of a mention: a user's profile, or a space's role. Its quotes may
-   * be written {@code \"}, as a model that escapes its arguments twice does.
+   * be written {@code \"}, as a model that escapes its arguments twice does. A
+   * fenced code block matches first, with no attributes, to be left as it is.
    */
   private static final Pattern    MENTION_LINK         =
-                                               Pattern.compile("<a\\b([^>]*\\bclass=\\\\*\"[^\"]*\\buser-suggester\\b[^>]*)>.*?</a>",
+                                               Pattern.compile("```.*?```|<a\\b([^>]*\\bclass=\\\\*\"[^\"]*\\buser-suggester\\b[^>]*)>.*?</a>",
                                                                Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
   /** The end of the address of a user's profile, its query or fragment left out of the username. */
   private static final Pattern    PROFILE_PATH         = Pattern.compile("^[^?#]*/profile/([^/?#\\s%&;]+)/?(?:[?#].*)?$");
 
   /** An attribute of a mention's link, its quotes escaped or not. */
-  private static final Pattern    MENTION_ATTRIBUTE    = Pattern.compile("\\b(href|data-role|data-identity-id)=\\\\*\"([^\"]*?)\\\\*\"",
+  private static final Pattern    MENTION_ATTRIBUTE    = Pattern.compile("\\b(href|data-role|data-identity-id)=\\\\*\"([^\"\\\\]*)\\\\*\"",
                                                                          Pattern.CASE_INSENSITIVE);
 
   private static final Pattern    DATE_ONLY            = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
@@ -661,7 +662,7 @@ public class NoteMcpTool implements McpToolPlugin {
       throw new IllegalArgumentException("Either choose a target space identified by its id or a parent note to add a child note into.");
     }
     Page parentPage = getSpaceParentPage(spaceId);
-    return createNote(parentPage, title, summary, markdownToHtml(htmlContent));
+    return createNote(parentPage, title, summary, markdownToHtml(linksToMentions(htmlContent)));
   }
 
   /**
@@ -687,7 +688,7 @@ public class NoteMcpTool implements McpToolPlugin {
       throw new IllegalArgumentException("A title is required to create a personal note. Ask the user for one rather than inventing it.");
     }
     Page parentPage = getPersonalParentPage();
-    return createNote(parentPage, title, summary, markdownToHtml(htmlContent));
+    return createNote(parentPage, title, summary, markdownToHtml(linksToMentions(htmlContent)));
   }
 
   /**
@@ -711,7 +712,7 @@ public class NoteMcpTool implements McpToolPlugin {
       throw new IllegalArgumentException("Either choose a target space identified by its id or a parent note to add a child note into.");
     }
     Page parentPage = getNoteById(parentNoteId);
-    return createNote(parentPage, title, summary, markdownToHtml(htmlContent));
+    return createNote(parentPage, title, summary, markdownToHtml(linksToMentions(htmlContent)));
   }
 
   /**
@@ -1421,7 +1422,7 @@ public class NoteMcpTool implements McpToolPlugin {
    * Turns the links of mentions back into the mentions: a note read whole,
    * then written back, still names the users and the roles it named, even when
    * the quotes of a link come back escaped. A link that tells neither is left
-   * as it is.
+   * as it is, and so is a fenced code block.
    *
    * @param htmlContent the content to write
    * @return the same content, its mention links written {@code @username} or
@@ -1434,7 +1435,7 @@ public class NoteMcpTool implements McpToolPlugin {
     Matcher link = MENTION_LINK.matcher(htmlContent);
     StringBuilder content = new StringBuilder();
     while (link.find()) {
-      String mention = toMention(link.group(1));
+      String mention = link.group(1) == null ? null : toMention(link.group(1));
       if (mention != null) {
         // a mention ends at a space or at a tag: any other character would be read as part of the name
         boolean ended = link.end() == htmlContent.length() || htmlContent.charAt(link.end()) == '<'
