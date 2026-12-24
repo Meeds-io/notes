@@ -268,16 +268,21 @@ public class NoteMcpTool implements McpToolPlugin {
 
   private static final String     SORT_DESC        = "desc";
 
-  /** The link a mention is read as: a user's profile, or a space's role. */
+  /**
+   * The link of a mention: a user's profile, or a space's role. Its quotes may
+   * be written {@code \"}, as a model that escapes its arguments twice does. A
+   * fenced code block, whose fences start a line, matches first, as group 1, to
+   * be left as it is; the attributes of a link are group 2.
+   */
   private static final Pattern    MENTION_LINK         =
-                                               Pattern.compile("<a\\b([^>]*\\bclass=\"[^\"]*\\buser-suggester\\b[^>]*)>.*?</a>",
-                                                               Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+                                               Pattern.compile("(^ {0,3}```.*?^ {0,3}```)|<a\\b([^>]*\\bclass=\\\\*\"[^\"]*\\buser-suggester\\b[^>]*)>.*?</a>",
+                                                               Pattern.CASE_INSENSITIVE | Pattern.DOTALL | Pattern.MULTILINE);
 
   /** The end of the address of a user's profile, its query or fragment left out of the username. */
   private static final Pattern    PROFILE_PATH         = Pattern.compile("^[^?#]*/profile/([^/?#\\s%&;]+)/?(?:[?#].*)?$");
 
-  /** An attribute of a mention's link. */
-  private static final Pattern    MENTION_ATTRIBUTE    = Pattern.compile("\\b(href|data-role|data-identity-id)=\"([^\"]*)\"",
+  /** An attribute of a mention's link, its quotes escaped or not. */
+  private static final Pattern    MENTION_ATTRIBUTE    = Pattern.compile("\\b(href|data-role|data-identity-id)=\\\\*\"([^\"\\\\]*)\\\\*\"",
                                                                          Pattern.CASE_INSENSITIVE);
 
   private static final Pattern    DATE_ONLY            = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
@@ -658,7 +663,7 @@ public class NoteMcpTool implements McpToolPlugin {
       throw new IllegalArgumentException("Either choose a target space identified by its id or a parent note to add a child note into.");
     }
     Page parentPage = getSpaceParentPage(spaceId);
-    return createNote(parentPage, title, summary, markdownToHtml(htmlContent));
+    return createNote(parentPage, title, summary, markdownToHtml(linksToMentions(htmlContent)));
   }
 
   /**
@@ -684,7 +689,7 @@ public class NoteMcpTool implements McpToolPlugin {
       throw new IllegalArgumentException("A title is required to create a personal note. Ask the user for one rather than inventing it.");
     }
     Page parentPage = getPersonalParentPage();
-    return createNote(parentPage, title, summary, markdownToHtml(htmlContent));
+    return createNote(parentPage, title, summary, markdownToHtml(linksToMentions(htmlContent)));
   }
 
   /**
@@ -708,7 +713,7 @@ public class NoteMcpTool implements McpToolPlugin {
       throw new IllegalArgumentException("Either choose a target space identified by its id or a parent note to add a child note into.");
     }
     Page parentPage = getNoteById(parentNoteId);
-    return createNote(parentPage, title, summary, markdownToHtml(htmlContent));
+    return createNote(parentPage, title, summary, markdownToHtml(linksToMentions(htmlContent)));
   }
 
   /**
@@ -1415,9 +1420,10 @@ public class NoteMcpTool implements McpToolPlugin {
   }
 
   /**
-   * Turns the links a note's mentions are read as back into the mentions: a
-   * note read whole, then written back, still names the users and the roles
-   * it named. A link that tells neither is left as it is.
+   * Turns the links of mentions back into the mentions: a note read whole,
+   * then written back, still names the users and the roles it named, even when
+   * the quotes of a link come back escaped. A link that tells neither is left
+   * as it is, and so is a fenced code block.
    *
    * @param htmlContent the content to write
    * @return the same content, its mention links written {@code @username} or
@@ -1430,7 +1436,7 @@ public class NoteMcpTool implements McpToolPlugin {
     Matcher link = MENTION_LINK.matcher(htmlContent);
     StringBuilder content = new StringBuilder();
     while (link.find()) {
-      String mention = toMention(link.group(1));
+      String mention = link.group(2) == null ? null : toMention(link.group(2));
       if (mention != null) {
         // a mention ends at a space or at a tag: any other character would be read as part of the name
         boolean ended = link.end() == htmlContent.length() || htmlContent.charAt(link.end()) == '<'
@@ -1460,7 +1466,18 @@ public class NoteMcpTool implements McpToolPlugin {
     return profile.find() ? "@" + profile.group(1) : null;
   }
 
-  private String sanitizeAndSubstituteMentions(String htmlContent, Locale locale) {
+  /**
+   * Sanitizes a note's content for its reader. A user's mention is left as
+   * {@code @username}, the form a write takes: a model that copies the link of
+   * a profile, full of quotes, may escape them wrongly and lose the mention. A
+   * role's mention becomes its link, since {@code @role:spaceIdentityId} names
+   * nothing a reader knows.
+   *
+   * @param htmlContent the stored content
+   * @param locale the locale of the role labels
+   * @return the content to read, as escaped text when sanitizing it fails
+   */
+  private String sanitizeAndSubstituteRoles(String htmlContent, Locale locale) {
     ConversationState conversationState = ConversationState.getCurrent();
     if (conversationState == null) {
       throw new IllegalStateException("No current user to sanitize a note content for");
@@ -1470,7 +1487,7 @@ public class NoteMcpTool implements McpToolPlugin {
                                                       new HtmlTransformerContext(conversationState.getIdentity(), locale));
       String sanitizedBody = HTMLSanitizer.sanitize(transformedContent);
       sanitizedBody = sanitizedBody.replace("&#64;", "@");
-      return MentionUtils.substituteUsernames(CommonsUtils.getCurrentPortalOwner(), sanitizedBody, locale);
+      return MentionUtils.substituteRoles(identityManager, sanitizedBody, locale);
     } catch (Exception e) {
       // Fails closed when sanitizing or substituting mentions fails: the stored
       // body is returned as escaped text, never as markup
@@ -1504,7 +1521,7 @@ public class NoteMcpTool implements McpToolPlugin {
   private NoteModel toNoteModel(Page note, Long versionNumber) {
     NoteLinks links = new NoteLinks();
     Locale currentUserLocale = getCurrentUserLocale();
-    String htmlContent = sanitizeAndSubstituteMentions(note.getContent(), currentUserLocale);
+    String htmlContent = sanitizeAndSubstituteRoles(note.getContent(), currentUserLocale);
     note.setContent(htmlContent);
     String currentUserName = getCurrentUserName();
     boolean canEdit = noteService.canEditNote(note, currentUserName);
