@@ -271,10 +271,11 @@ public class NoteMcpTool implements McpToolPlugin {
   /**
    * The link of a mention: a user's profile, or a space's role. Its quotes may
    * be written {@code \"}, as a model that escapes its arguments twice does. A
-   * fenced code block matches first, with no attributes, to be left as it is.
+   * fenced code block, whose fences start a line, matches first, with no
+   * attributes, to be left as it is.
    */
   private static final Pattern    MENTION_LINK         =
-                                               Pattern.compile("```.*?```|<a\\b([^>]*\\bclass=\\\\*\"[^\"]*\\buser-suggester\\b[^>]*)>.*?</a>",
+                                               Pattern.compile("(?m:^) {0,3}```.*?(?m:^) {0,3}```|<a\\b([^>]*\\bclass=\\\\*\"[^\"]*\\buser-suggester\\b[^>]*)>.*?</a>",
                                                                Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
   /** The end of the address of a user's profile, its query or fragment left out of the username. */

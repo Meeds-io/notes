@@ -933,9 +933,13 @@ public class NoteMcpToolTest {
     String sample = "<pre><code>&lt;a class=\\\"user-suggester\\\" href=\\\"/portal/dw/profile/paul\\\"&gt; say \\\"hi\\\"</code></pre>"
         + "\n```java\nString s = \"<a class=\\\"user-suggester\\\" href=\\\"/portal/dw/profile/paul\\\">Paul</a>\";\n```";
 
-    runWithStaticMocks(() -> tool.updateNote(NOTE_ID, null, written + sample, null));
+    // backticks typed as text in a paragraph open no code block
+    String backticks = "\n<p>```</p><p><a class=\"user-suggester\" href=\"/portal/dw/profile/mary\">Mary</a></p><p>```</p>";
 
-    verify(note, atLeastOnce()).setContent("<p><p>@john when? @member:9</p>" + sample + "</p>");
+    runWithStaticMocks(() -> tool.updateNote(NOTE_ID, null, written + sample + backticks, null));
+
+    verify(note, atLeastOnce()).setContent("<p><p>@john when? @member:9</p>" + sample
+        + "\n<p>```</p><p>@mary</p><p>```</p></p>");
   }
 
   @Test
