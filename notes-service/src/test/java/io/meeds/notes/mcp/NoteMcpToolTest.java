@@ -30,8 +30,10 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.lenient;
@@ -77,6 +79,7 @@ import org.exoplatform.services.security.Identity;
 import org.exoplatform.social.attachment.AttachmentService;
 import org.exoplatform.social.core.manager.ActivityManager;
 import org.exoplatform.social.core.manager.IdentityManager;
+import org.exoplatform.social.core.service.LinkProvider;
 import org.exoplatform.social.core.processor.I18NActivityProcessor;
 import org.exoplatform.social.core.profileproperty.ProfilePropertyService;
 import org.exoplatform.social.core.space.model.Space;
@@ -156,6 +159,9 @@ public class NoteMcpToolTest {
   // this text as is
   private static final String     LONG_HTML      =
                                             "<p>Hello <b>world</b></p><p>a&amp;b <a href=\"https://meeds.test/x?a&#61;1&amp;b&#61;2\" rel=\"nofollow\">link</a></p>";
+
+  /** A content whose user mention came back as its profile link, its quotes escaped twice. */
+  private static final String     LINKED_MENTION = "Ask <a class=\\\"user-suggester\\\" href=\\\"/portal/dw/profile/john\\\">John</a>";
 
   private static final JsonMapper JSON           = JsonMapper.builder().build();
 
@@ -515,6 +521,28 @@ public class NoteMcpToolTest {
   }
 
   @Test
+  public void getNoteShouldLeaveAUserMentionAsItIsStoredAndLinkARoleMention() throws Exception { // NOSONAR
+    Page note = mockPage(String.valueOf(NOTE_ID), "Note");
+    when(note.getContent()).thenReturn("<p>@john and @member:9 , when?</p><p>@paul</p>");
+    when(noteService.getNoteByIdAndLang(eq(NOTE_ID), eq(currentIdentity), eq(null), eq(null))).thenReturn(note);
+    when(noteService.canViewNote(note, USER)).thenReturn(true);
+    when(identityManager.getIdentity(9L)).thenReturn(new org.exoplatform.social.core.identity.model.Identity("space", "x"));
+    // both users are active: a read that linked them would find their profile
+    lenient().when(identityManager.getOrCreateUserIdentity(anyString()))
+             .thenAnswer(invocation -> new org.exoplatform.social.core.identity.model.Identity("organization",
+                                                                                               invocation.getArgument(0)));
+
+    try (MockedStatic<LinkProvider> links = mockStatic(LinkProvider.class, CALLS_REAL_METHODS)) {
+      links.when(() -> LinkProvider.getGroupRoleLink(eq("member"), eq("9"), any())).thenReturn("<a data-role=\"member\">Members</a>");
+      links.when(() -> LinkProvider.getProfileLink(anyString(), any())).thenReturn("<a class=\"user-suggester\">A user</a>");
+
+      NoteModel result = runWithConversationAndStaticMocks(() -> tool.getNote(NOTE_ID, null, null, null, null));
+
+      assertEquals("<p>@john and <a data-role=\"member\">Members</a> , when?</p><p>@paul</p>", result.htmlContent());
+    }
+  }
+
+  @Test
   public void getNoteShouldReturnEscapedContentWhenSanitizingFails() throws Exception { // NOSONAR
     Page note = mockPage(String.valueOf(NOTE_ID), "Note");
     when(noteService.getNoteByIdAndLang(eq(NOTE_ID), eq(currentIdentity), eq(null), eq(null))).thenReturn(note);
@@ -570,10 +598,15 @@ public class NoteMcpToolTest {
     when(noteService.canViewNote(created, USER)).thenReturn(true);
     when(noteService.canEditNote(created, USER)).thenReturn(true);
 
-    NoteModel result = runWithStaticMocks(() -> tool.createSpaceNote(SPACE_ID, TITLE, SUMMARY, CONTENT));
+    NoteModel result = runWithStaticMocks(() -> tool.createSpaceNote(SPACE_ID, TITLE, SUMMARY, LINKED_MENTION));
 
     assertEquals(NOTE_ID, result.noteId());
-    verify(noteService).createNote(eq(wiki), eq(name), any(Page.class), eq(currentIdentity), eq(false), eq(true));
+    verify(noteService).createNote(eq(wiki),
+                                   eq(name),
+                                   argThat(note -> "<p>Ask @john</p>".equals(note.getContent())),
+                                   eq(currentIdentity),
+                                   eq(false),
+                                   eq(true));
   }
 
   @Test(expected = IllegalArgumentException.class)
@@ -611,7 +644,7 @@ public class NoteMcpToolTest {
     when(noteService.canViewNote(created, USER)).thenReturn(true);
     when(noteService.canEditNote(created, USER)).thenReturn(true);
 
-    NoteModel result = runWithStaticMocks(() -> tool.createPersonalNote(TITLE, SUMMARY, CONTENT));
+    NoteModel result = runWithStaticMocks(() -> tool.createPersonalNote(TITLE, SUMMARY, LINKED_MENTION));
 
     assertEquals(NOTE_ID, result.noteId());
     assertEquals(TITLE, result.title());
@@ -622,6 +655,7 @@ public class NoteMcpToolTest {
     verify(noteService).createNote(eq(wiki), eq(rootName), noteCaptor.capture(), eq(currentIdentity), eq(false), eq(true));
     Page note = noteCaptor.getValue();
     assertEquals(TITLE, note.getTitle());
+    assertEquals("<p>Ask @john</p>", note.getContent());
     assertEquals(SUMMARY, note.getProperties().getSummary());
     assertEquals(USER, note.getAuthor());
     assertEquals(USER, note.getOwner());
@@ -813,10 +847,15 @@ public class NoteMcpToolTest {
     when(noteService.canViewNote(created, USER)).thenReturn(true);
     when(noteService.canEditNote(created, USER)).thenReturn(true);
 
-    NoteModel result = runWithStaticMocks(() -> tool.createChildNote(PARENT_NOTE_ID, TITLE, SUMMARY, CONTENT));
+    NoteModel result = runWithStaticMocks(() -> tool.createChildNote(PARENT_NOTE_ID, TITLE, SUMMARY, LINKED_MENTION));
 
     assertEquals(NOTE_ID, result.noteId());
-    verify(noteService).createNote(eq(wiki), eq(parentName), any(Page.class), eq(currentIdentity), eq(false), eq(true));
+    verify(noteService).createNote(eq(wiki),
+                                   eq(parentName),
+                                   argThat(note -> "<p>Ask @john</p>".equals(note.getContent())),
+                                   eq(currentIdentity),
+                                   eq(false),
+                                   eq(true));
   }
 
   @Test
@@ -878,6 +917,32 @@ public class NoteMcpToolTest {
 
     verify(note, atLeastOnce()).setContent("<p><p>@john and @paul , see @member:9</p>"
         + "<p><a href=\"/portal/dw/profile/mary\">Mary's page</a></p></p>");
+  }
+
+  @Test
+  public void updateNoteShouldWriteAMentionLinkWithEscapedQuotesBackAsAMention() throws Exception { // NOSONAR
+    Page note = mockPage(String.valueOf(NOTE_ID), "Note");
+    when(noteService.getNoteByIdAndLang(eq(NOTE_ID), eq(currentIdentity), eq(null), eq(null))).thenReturn(note);
+    when(noteService.canViewNote(note, USER)).thenReturn(true);
+    when(noteService.canEditNote(note, USER)).thenReturn(true);
+    when(noteService.updateNote(note, PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE, currentIdentity)).thenReturn(note);
+    // as a model wrote it: the quotes of the link escaped twice in its arguments
+    String written = "<p><a class=\\\"user-suggester\\\" href=\\\"http://localhost:8080/portal/dw/profile/john\\\""
+        + " target=\\\"_parent\\\" v-identity-popover=\\\"{id: '47',username: 'john',fullName: 'John'}\\\">John</a> when?"
+        + " <a class=\\\"user-suggester group-role-mention\\\" data-identity-id=\\\"9\\\" data-role=\\\"member\\\">Members</a></p>";
+    String sample = """
+        <pre><code>&lt;a class=\\"user-suggester\\" href=\\"/portal/dw/profile/paul\\"&gt; say \\"hi\\"</code></pre>
+        ```java
+        String s = "<a class=\\"user-suggester\\" href=\\"/portal/dw/profile/paul\\">Paul</a>";
+        ```""";
+
+    // backticks typed as text in a paragraph open no code block
+    String backticks = "\n<p>```</p><p><a class=\"user-suggester\" href=\"/portal/dw/profile/mary\">Mary</a></p><p>```</p>";
+
+    runWithStaticMocks(() -> tool.updateNote(NOTE_ID, null, written + sample + backticks, null));
+
+    verify(note, atLeastOnce()).setContent("<p><p>@john when? @member:9</p>" + sample
+        + "\n<p>```</p><p>@mary</p><p>```</p></p>");
   }
 
   @Test
