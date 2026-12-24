@@ -275,8 +275,8 @@ public class NoteMcpTool implements McpToolPlugin {
    * attributes, to be left as it is.
    */
   private static final Pattern    MENTION_LINK         =
-                                               Pattern.compile("(?m:^) {0,3}```.*?(?m:^) {0,3}```|<a\\b([^>]*\\bclass=\\\\*\"[^\"]*\\buser-suggester\\b[^>]*)>.*?</a>",
-                                                               Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+                                               Pattern.compile("^ {0,3}```.*?^ {0,3}```|<a\\b([^>]*\\bclass=\\\\*\"[^\"]*\\buser-suggester\\b[^>]*)>.*?</a>",
+                                                               Pattern.CASE_INSENSITIVE | Pattern.DOTALL | Pattern.MULTILINE);
 
   /** The end of the address of a user's profile, its query or fragment left out of the username. */
   private static final Pattern    PROFILE_PATH         = Pattern.compile("^[^?#]*/profile/([^/?#\\s%&;]+)/?(?:[?#].*)?$");

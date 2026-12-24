@@ -925,13 +925,16 @@ public class NoteMcpToolTest {
     when(noteService.getNoteByIdAndLang(eq(NOTE_ID), eq(currentIdentity), eq(null), eq(null))).thenReturn(note);
     when(noteService.canViewNote(note, USER)).thenReturn(true);
     when(noteService.canEditNote(note, USER)).thenReturn(true);
-    when(noteService.updateNote(eq(note), eq(PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE), eq(currentIdentity))).thenReturn(note);
+    when(noteService.updateNote(note, PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE, currentIdentity)).thenReturn(note);
     // as a model wrote it: the quotes of the link escaped twice in its arguments
     String written = "<p><a class=\\\"user-suggester\\\" href=\\\"http://localhost:8080/portal/dw/profile/john\\\""
         + " target=\\\"_parent\\\" v-identity-popover=\\\"{id: '47',username: 'john',fullName: 'John'}\\\">John</a> when?"
         + " <a class=\\\"user-suggester group-role-mention\\\" data-identity-id=\\\"9\\\" data-role=\\\"member\\\">Members</a></p>";
-    String sample = "<pre><code>&lt;a class=\\\"user-suggester\\\" href=\\\"/portal/dw/profile/paul\\\"&gt; say \\\"hi\\\"</code></pre>"
-        + "\n```java\nString s = \"<a class=\\\"user-suggester\\\" href=\\\"/portal/dw/profile/paul\\\">Paul</a>\";\n```";
+    String sample = """
+        <pre><code>&lt;a class=\\"user-suggester\\" href=\\"/portal/dw/profile/paul\\"&gt; say \\"hi\\"</code></pre>
+        ```java
+        String s = "<a class=\\"user-suggester\\" href=\\"/portal/dw/profile/paul\\">Paul</a>";
+        ```""";
 
     // backticks typed as text in a paragraph open no code block
     String backticks = "\n<p>```</p><p><a class=\"user-suggester\" href=\"/portal/dw/profile/mary\">Mary</a></p><p>```</p>";
