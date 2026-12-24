@@ -38,6 +38,7 @@ import java.util.regex.Pattern;
 
 import io.meeds.notes.rest.model.NoteReorder;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.LocaleUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -154,8 +155,13 @@ public class NoteServiceImpl implements NoteService {
   private static final Pattern                            IMAGES_IMPORT_PATTERN                  =
                                                                                 Pattern.compile("src=\"//-(.*?)-//\"");
 
-  // The files the notes import running on the current thread extracted: the only ones a note content may import as images
+  // The files of the notes import running on the current thread: the only ones a note content may import as images
   private static final ThreadLocal<Set<Path>>             IMPORTED_FILES                         = new ThreadLocal<>();
+
+  // The folder of that import, where the image names of a note content are looked up
+  private static final ThreadLocal<String>                IMPORT_FOLDER                          = new ThreadLocal<>();
+
+  private static final String                             IMPORT_FOLDER_PREFIX                   = "notes-import-";
 
   private static final Log                                log                                    =
                                                               ExoLogger.getLogger(NoteServiceImpl.class);
@@ -1444,8 +1450,15 @@ public class NoteServiceImpl implements NoteService {
    */
   @Override
   public void importNotes(String zipLocation, Page parent, String conflict, Identity userIdentity) throws Exception {
-    List<String> files = Utils.unzip(zipLocation, System.getProperty(TEMP_DIRECTORY_PATH));
-    importNotes(files, parent, conflict, userIdentity);
+    checkCanImport(parent, userIdentity);
+    // The uploaded archive is extracted in a folder of its own, removed once the import ends
+    Path importFolder = Files.createTempDirectory(Paths.get(System.getProperty(TEMP_DIRECTORY_PATH)), IMPORT_FOLDER_PREFIX);
+    try {
+      List<String> files = Utils.unzip(zipLocation, importFolder.toString());
+      importFromFolder(files, importFolder.toString(), parent, conflict, userIdentity);
+    } finally {
+      deleteImportFolder(importFolder);
+    }
   }
 
   /**
@@ -1453,11 +1466,37 @@ public class NoteServiceImpl implements NoteService {
    */
   @Override
   public void importNotes(List<String> files, Page parent, String conflict, Identity userIdentity) throws Exception {
+    checkCanImport(parent, userIdentity);
+    importFromFolder(files, System.getProperty(TEMP_DIRECTORY_PATH), parent, conflict, userIdentity);
+  }
+
+  private void checkCanImport(Page parent, Identity userIdentity) throws IllegalAccessException {
+    if (userIdentity == null
+        || !wikiService.canManageWiki(parent.getWikiType(), parent.getWikiOwner(), userIdentity.getUserId())) {
+      throw new IllegalAccessException("An import needs the right to manage the notebook");
+    }
+  }
+
+  private void importFromFolder(List<String> files,
+                                String folderPath,
+                                Page parent,
+                                String conflict,
+                                Identity userIdentity) throws Exception {
     IMPORTED_FILES.set(getRealPaths(files));
+    IMPORT_FOLDER.set(folderPath);
     try {
       importExtractedNotes(files, parent, conflict, userIdentity);
     } finally {
       IMPORTED_FILES.remove();
+      IMPORT_FOLDER.remove();
+    }
+  }
+
+  private void deleteImportFolder(Path importFolder) {
+    try {
+      FileUtils.deleteDirectory(importFolder.toFile());
+    } catch (IOException e) {
+      log.warn("The folder of a notes import couldn't be removed: {}", importFolder, e);
     }
   }
 
@@ -1480,6 +1519,7 @@ public class NoteServiceImpl implements NoteService {
       File notesFile = new File(notesFilePath);
       ImportList notes = mapper.readValue(notesFile, new TypeReference<ImportList>() {
       });
+      clearActivityAndAttachmentType(notes.getNotes());
       Wiki wiki = wikiService.getWikiByTypeAndOwner(parent.getWikiType(), parent.getWikiOwner());
       if (StringUtils.isNotEmpty(conflict) && (conflict.equals("replaceAll"))) {
         List<Page> notesTodelete = getAllNotes(parent);
@@ -2111,10 +2151,9 @@ public class NoteServiceImpl implements NoteService {
     for (PageWikiListener l : listeners) {
       try {
         l.postDeletePage(wikiType, wikiOwner, pageId, page);
-      } catch (WikiException e) {
-        if (log.isWarnEnabled()) {
-          log.warn(String.format("Executing listener [%s] on [%s] failed", l, page.getName()), e);
-        }
+      } catch (Exception e) {
+        // The note is already deleted: a failing listener doesn't stop the others
+        log.warn("Executing listener [{}] on [{}] failed", l, page.getName(), e);
       }
     }
   }
@@ -2288,7 +2327,7 @@ public class NoteServiceImpl implements NoteService {
       } else {
         if (StringUtils.isNotEmpty(conflict)) {
           if (conflict.equals("overwrite") || conflict.equals("replaceAll")) {
-            deleteNote(wiki.getType(), wiki.getOwner(), note.getName());
+            deleteNote(wiki.getType(), wiki.getOwner(), note.getName(), userIdentity);
             note_ = createNote(wiki, parent_.getName(), note, userIdentity, false, true);
             targetNote = note_;
           }
@@ -2339,6 +2378,19 @@ public class NoteServiceImpl implements NoteService {
     if (note.getChildren() != null) {
       for (Page child : note.getChildren()) {
         importNote(child, note_, featuredImages, wiki, conflict, userIdentity, importedNotesIdsByName, importedNotesIdsBySourceId);
+      }
+    }
+  }
+
+  // A note created by the import has no activity and isn't published by it.
+  // Its images are attached to it as a note's.
+  private void clearActivityAndAttachmentType(List<Page> notes) {
+    if (notes != null) {
+      for (Page note : notes) {
+        note.setActivityId(null);
+        note.setToBePublished(false);
+        note.setAttachmentObjectType(null);
+        clearActivityAndAttachmentType(note.getChildren());
       }
     }
   }
@@ -3220,7 +3272,7 @@ public class NoteServiceImpl implements NoteService {
   }
 
   private File getImportedImageFile(String fileName) {
-    return Utils.getRegisteredTempFile(fileName, IMPORTED_FILES.get());
+    return Utils.getRegisteredFile(fileName, IMPORT_FOLDER.get(), IMPORTED_FILES.get());
   }
 
   private Set<Path> getRealPaths(List<String> files) {

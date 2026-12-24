@@ -717,8 +717,8 @@ public interface NoteService {
    *          "overwrite","replaceAll","duplicate" or "duplicate")
    * @param userIdentity current user Identity
    * @throws WikiException if an error occured
-   * @throws IllegalAccessException if the user don't have edit rights on the
-   *           note
+   * @throws IllegalAccessException if the user can't manage the notebook of the
+   *           parent note
    * @throws IOException if can't read zip file
    */
   void importNotes(String zipLocation, Page parent, String conflict, Identity userIdentity) throws WikiException,
@@ -734,8 +734,8 @@ public interface NoteService {
    *          "overwrite","replaceAll","duplicate" or "duplicate")
    * @param userIdentity current user Identity
    * @throws WikiException if an error occured
-   * @throws IllegalAccessException if the user don't have edit rights on the
-   *           note
+   * @throws IllegalAccessException if the user can't manage the notebook of the
+   *           parent note
    * @throws IOException if can't read files
    */
   void importNotes(List<String> files, Page parent, String conflict, Identity userIdentity) throws WikiException,

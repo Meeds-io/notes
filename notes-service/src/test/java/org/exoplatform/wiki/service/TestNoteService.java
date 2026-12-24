@@ -62,6 +62,7 @@ import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.junit.FixMethodOrder;
 import org.junit.runners.MethodSorters;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.commons.file.model.FileItem;
@@ -77,12 +78,14 @@ import org.exoplatform.services.listener.Listener;
 import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.services.listener.ListenerService;
 import org.exoplatform.services.organization.OrganizationService;
+import org.exoplatform.services.security.ConversationState;
 import org.exoplatform.services.security.Identity;
 import org.exoplatform.services.security.IdentityConstants;
 import org.exoplatform.services.security.IdentityRegistry;
 import org.exoplatform.services.security.MembershipEntry;
 import org.exoplatform.social.attachment.AttachmentService;
 import org.exoplatform.social.common.service.HTMLUploadImageProcessor;
+import org.exoplatform.social.core.manager.ActivityManager;
 import org.exoplatform.social.core.manager.IdentityManager;
 import org.exoplatform.social.core.space.model.Space;
 import org.exoplatform.social.core.space.SpaceUtils;
@@ -90,6 +93,7 @@ import org.exoplatform.social.core.space.spi.SpaceService;
 import org.exoplatform.upload.UploadResource;
 import org.exoplatform.upload.UploadService;
 import org.exoplatform.wiki.WikiException;
+import org.exoplatform.wiki.ext.impl.WikiSpaceActivityPublisher;
 import org.exoplatform.wiki.jpa.BaseTest;
 import org.exoplatform.wiki.jpa.dao.DraftPageDAO;
 import org.exoplatform.wiki.jpa.entity.DraftPageEntity;
@@ -100,6 +104,7 @@ import org.exoplatform.wiki.model.PageHistory;
 import org.exoplatform.wiki.model.PageVersion;
 import org.exoplatform.wiki.model.PermissionType;
 import org.exoplatform.wiki.model.Wiki;
+import org.exoplatform.wiki.service.listener.PageWikiListener;
 import org.exoplatform.wiki.service.plugin.WikiDraftPageAttachmentPlugin;
 import org.exoplatform.wiki.service.plugin.WikiPageAttachmentPlugin;
 import org.exoplatform.wiki.storage.NoteDataStorage;
@@ -811,6 +816,364 @@ public class TestNoteService extends BaseTest {
     // Only the imported note should remain as a direct child of Home
     assertEquals(1, noteService.getChildrenNoteOf(userWiki.getWikiHome(), false, false).size());
     assertTrue(childrenBefore > 1);
+  }
+
+  /**
+   * An import needs the right to manage the notebook, in every conflict mode.
+   */
+  public void testImportNeedsTheRightToManageTheNotebook() throws Exception {
+    Space space = createMarySpace("importRefused97346", true);
+    Wiki wiki = getOrCreateWiki(wikiService, PortalConfig.GROUP_TYPE, space.getGroupId());
+    Page viewed = new Page("viewed97346", "Viewed 97346");
+    viewed.setContent("original");
+    viewed = noteService.createNote(wiki, "Home", viewed, ROOT_IDENTITY);
+    String name = viewed.getName();
+    Page home = wiki.getWikiHome();
+    File zip = createNotesImportZip(name, "imported", Map.of());
+    File notesFile = File.createTempFile("notesExport_refused97346", ".json");
+    Files.writeString(notesFile.toPath(), notesExportJson(name, "imported"));
+    try {
+      for (String conflict : Arrays.asList("overwrite", "replaceAll", "update", "duplicate", null)) {
+        assertThrows(IllegalAccessException.class,
+                     () -> noteService.importNotes(zip.getPath(), home, conflict, USER_IDENTITY));
+        assertThrows(IllegalAccessException.class,
+                     () -> noteService.importNotes(List.of(notesFile.getPath()), home, conflict, USER_IDENTITY));
+      }
+      // A refused import doesn't open the archive: a missing one is refused too
+      assertThrows(IllegalAccessException.class,
+                   () -> noteService.importNotes(zip.getPath() + ".missing", home, "overwrite", USER_IDENTITY));
+      assertThrows(IllegalAccessException.class, () -> noteService.importNotes(zip.getPath(), home, "overwrite", null));
+
+      Page unchanged = noteService.getNoteOfNoteBookByName(PortalConfig.GROUP_TYPE, space.getGroupId(), name);
+      assertNotNull(unchanged);
+      assertEquals(viewed.getId(), unchanged.getId());
+      assertEquals("Viewed 97346", unchanged.getTitle());
+      assertEquals("original", unchanged.getContent());
+      assertEquals(1, noteService.getChildrenNoteOf(home, false, false).size());
+      assertTrue(notesFile.exists());
+    } finally {
+      assertTrue(zip.delete());
+      Files.deleteIfExists(notesFile.toPath());
+    }
+  }
+
+  /**
+   * Who manages the notebook imports in every conflict mode, and a note replaced
+   * by an import is deleted with the importer's identity, which announces the
+   * deletion.
+   */
+  public void testImportOfWhoManagesTheNotebookInEveryConflictMode() throws Exception {
+    Space space = createMarySpace("importManaged97346", true);
+    Wiki wiki = getOrCreateWiki(wikiService, PortalConfig.GROUP_TYPE, space.getGroupId());
+    List<String> deletions = new ArrayList<>();
+    getContainer().getComponentInstanceOfType(ListenerService.class)
+                  .addListener("note.deleted", new Listener<Identity, Page>() {
+                    @Override
+                    public void onEvent(Event<Identity, Page> event) {
+                      deletions.add(event.getSource().getUserId() + " " + event.getData().getName());
+                    }
+                  });
+    Page existing = new Page("managed97346", "Existing title");
+    existing.setContent("existing");
+    existing = noteService.createNote(wiki, "Home", existing, ROOT_IDENTITY);
+    String name = existing.getName();
+    Page other = noteService.createNote(wiki, "Home", new Page("other97346", "other97346"), ROOT_IDENTITY);
+    Page home = wiki.getWikiHome();
+    File zip = createNotesImportZip(name, "imported", Map.of());
+    try {
+      // No conflict value: the note of the same name is kept
+      noteService.importNotes(zip.getPath(), home, null, ROOT_IDENTITY);
+      assertEquals(existing.getId(), spaceNote(space, name).getId());
+      assertEquals("existing", spaceNote(space, name).getContent());
+      assertEquals(2, noteService.getChildrenNoteOf(home, false, false).size());
+
+      noteService.importNotes(zip.getPath(), home, "duplicate", ROOT_IDENTITY);
+      assertEquals("existing", spaceNote(space, name).getContent());
+      assertEquals(3, noteService.getChildrenNoteOf(home, false, false).size());
+
+      noteService.importNotes(zip.getPath(), home, "update", ROOT_IDENTITY);
+      assertEquals(existing.getId(), spaceNote(space, name).getId());
+      assertEquals(name, spaceNote(space, name).getTitle());
+      assertEquals("existing", spaceNote(space, name).getContent());
+      assertTrue(deletions.isEmpty());
+
+      noteService.importNotes(zip.getPath(), home, "overwrite", ROOT_IDENTITY);
+      assertNotEquals(existing.getId(), spaceNote(space, name).getId());
+      assertEquals("imported", spaceNote(space, name).getContent());
+      assertEquals(List.of("root " + name), deletions);
+
+      noteService.importNotes(zip.getPath(), home, "replaceAll", ROOT_IDENTITY);
+      assertNull(spaceNote(space, other.getName()));
+      assertEquals("imported", spaceNote(space, name).getContent());
+      assertEquals(1, noteService.getChildrenNoteOf(home, false, false).size());
+    } finally {
+      assertTrue(zip.delete());
+    }
+  }
+
+  /**
+   * The automatic import runs as an administrator, who may manage a space's
+   * notebook without being a member of the space.
+   */
+  public void testImportOfAnAdministratorWhoIsNotAMemberOfTheSpace() throws Exception {
+    Space space = createCoverSpace("importAdministrator97346", "mary");
+    assertFalse(spaceService.isMember(space, "root"));
+    Wiki wiki = getOrCreateWiki(wikiService, PortalConfig.GROUP_TYPE, space.getGroupId());
+    File notesFile = File.createTempFile("notesExport_administrator97346", ".json");
+    Files.writeString(notesFile.toPath(), notesExportJson("administrator97346", "imported"));
+    try {
+      noteService.importNotes(List.of(notesFile.getPath()), wiki.getWikiHome(), "replaceAll", ROOT_IDENTITY);
+      assertEquals("imported", spaceNote(space, "administrator97346").getContent());
+    } finally {
+      Files.deleteIfExists(notesFile.toPath());
+    }
+  }
+
+  /**
+   * Who may manage a notebook imports into it, administrator or not.
+   */
+  public void testImportByWhoManagesTheNotebookWithoutBeingAnAdministrator() throws Exception {
+    // A member of a space whose members may write notes, a redactor, the owner of a personal notebook
+    Space open = createMarySpace("importMember97346", false);
+    Space restricted = createMarySpace("importRedactor97346", false);
+    restricted.setRedactors(new String[] { "mary" });
+    restricted = spaceService.updateSpace(restricted);
+    assertFalse(spaceService.isManager(restricted, "mary"));
+    List<Wiki> wikis = List.of(getOrCreateWiki(wikiService, PortalConfig.GROUP_TYPE, open.getGroupId()),
+                               getOrCreateWiki(wikiService, PortalConfig.GROUP_TYPE, restricted.getGroupId()),
+                               getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "mary"));
+    for (Wiki wiki : wikis) {
+      Page existing = new Page("member97346", "member97346");
+      existing.setContent("existing");
+      existing = noteService.createNote(wiki, "Home", existing, USER_IDENTITY);
+      File zip = createNotesImportZip(existing.getName(), "imported", Map.of());
+      try {
+        noteService.importNotes(zip.getPath(), wiki.getWikiHome(), "overwrite", USER_IDENTITY);
+        Page replaced = noteService.getNoteOfNoteBookByName(wiki.getType(), wiki.getOwner(), existing.getName());
+        assertEquals("imported", replaced.getContent());
+      } finally {
+        assertTrue(zip.delete());
+      }
+    }
+  }
+
+  public void testANoteWhoseActivityNoLongerExistsIsOverwrittenAndDeleted() throws Exception {
+    Space space = createMarySpace("importNoActivity97346", false);
+    Wiki wiki = getOrCreateWiki(wikiService, PortalConfig.GROUP_TYPE, space.getGroupId());
+    Page overwritten = createNoteWithMissingActivity(wiki, "overwritten97346");
+    Page deleted = createNoteWithMissingActivity(wiki, "deleted97346");
+    File zip = createNotesImportZip(overwritten.getName(), "imported", Map.of());
+    PageWikiListener publisher = addActivityPublisher();
+    try {
+      noteService.importNotes(zip.getPath(), wiki.getWikiHome(), "overwrite", ROOT_IDENTITY);
+      assertEquals("imported", spaceNote(space, overwritten.getName()).getContent());
+
+      assertTrue(noteService.deleteNote(wiki.getType(), wiki.getOwner(), deleted.getName(), ROOT_IDENTITY));
+      assertNull(spaceNote(space, deleted.getName()));
+    } finally {
+      removePageListeners(publisher);
+      assertTrue(zip.delete());
+    }
+  }
+
+  private Page createNoteWithMissingActivity(Wiki wiki, String name) throws Exception {
+    Page note = new Page(name, name);
+    // No activity has this id
+    note.setActivityId("97346000");
+    note = noteService.createNote(wiki, "Home", note, ROOT_IDENTITY);
+    assertEquals("97346000",
+                 noteService.getNoteOfNoteBookByName(wiki.getType(), wiki.getOwner(), note.getName()).getActivityId());
+    return note;
+  }
+
+  public void testImportGoesOnWhenADeletionListenerFails() throws Exception {
+    Space space = createMarySpace("importFailingListener97346", false);
+    Wiki wiki = getOrCreateWiki(wikiService, PortalConfig.GROUP_TYPE, space.getGroupId());
+    String name = noteService.createNote(wiki, "Home", new Page("listened97346", "listened97346"), ROOT_IDENTITY).getName();
+    List<String> heard = new ArrayList<>();
+    PageWikiListener failing = new PageWikiListener() {
+      @Override
+      public void postDeletePage(String wikiType, String wikiOwner, String pageId, Page page) {
+        throw new IllegalStateException("A listener that fails");
+      }
+    };
+    // Registered after the failing one: still called
+    PageWikiListener following = new PageWikiListener() {
+      @Override
+      public void postDeletePage(String wikiType, String wikiOwner, String pageId, Page page) {
+        heard.add(page.getName());
+      }
+    };
+    File zip = createNotesImportZip(name, "imported", Map.of());
+    wikiService.addComponentPlugin(failing);
+    wikiService.addComponentPlugin(following);
+    try {
+      noteService.importNotes(zip.getPath(), wiki.getWikiHome(), "overwrite", ROOT_IDENTITY);
+      assertEquals("imported", spaceNote(space, name).getContent());
+      assertEquals(List.of(name), heard);
+    } finally {
+      removePageListeners(failing, following);
+      assertTrue(zip.delete());
+    }
+  }
+
+  /**
+   * A note created by the import has no activity and isn't published by it.
+   */
+  public void testImportedNoteHasNoActivity() throws Exception {
+    Space space = createMarySpace("importActivity97346", false);
+    Wiki wiki = getOrCreateWiki(wikiService, PortalConfig.GROUP_TYPE, space.getGroupId());
+    Page home = wiki.getWikiHome();
+    ActivityManager activityManager = getContainer().getComponentInstanceOfType(ActivityManager.class);
+    org.exoplatform.social.core.identity.model.Identity stream =
+                                                               identityManager.getOrCreateSpaceIdentity(space.getPrettyName());
+    int activities = activityManager.getActivitiesOfSpaceWithListAccess(stream).getSize();
+    Page existing = noteService.createNote(wiki, "Home", new Page("activity97346", "activity97346"), ROOT_IDENTITY);
+    // No activity has this id
+    String values = ",\"content\":\"imported\",\"activityId\":\"999999999\",\"toBePublished\":true";
+    File notesFile = File.createTempFile("notesExport_activity97346", ".json");
+    Files.writeString(notesFile.toPath(),
+                      "{\"notes\":[{\"name\":" + jsonString(existing.getName()) + ",\"title\":\"parent97346\"" + values
+                          + ",\"children\":[{\"name\":\"child97346\",\"title\":\"child97346\"" + values + "}]}]}");
+    ConversationState previousState = ConversationState.getCurrent();
+    ConversationState.setCurrent(new ConversationState(ROOT_IDENTITY));
+    PageWikiListener publisher = addActivityPublisher();
+    try {
+      noteService.importNotes(List.of(notesFile.getPath()), home, "duplicate", ROOT_IDENTITY);
+
+      List<Page> imported = new ArrayList<>(noteService.getChildrenNoteOf(home, false, false));
+      imported.removeIf(note -> note.getId().equals(existing.getId()));
+      assertEquals(1, imported.size());
+      Page parentNote = noteService.getNoteById(imported.get(0).getId());
+      List<Page> children = noteService.getChildrenNoteOf(parentNote, false, false);
+      assertEquals(1, children.size());
+      assertNull(parentNote.getActivityId());
+      assertNull(noteService.getNoteById(children.get(0).getId()).getActivityId());
+      assertEquals(activities, activityManager.getActivitiesOfSpaceWithListAccess(stream).getSize());
+    } finally {
+      removePageListeners(publisher);
+      ConversationState.setCurrent(previousState);
+      Files.deleteIfExists(notesFile.toPath());
+    }
+  }
+
+  /**
+   * The images of a note created by the import are attached to it as a note's.
+   */
+  public void testImportedImagesAreAttachedAsTheImagesOfANote() throws Exception {
+    AttachmentService attachmentService = registerNoteAttachmentPlugins();
+    Page home = getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "root").getWikiHome();
+    File image = File.createTempFile("attached97346", ".png");
+    Files.write(image.toPath(), new byte[] { 1, 2, 3 });
+    File notesFile = File.createTempFile("notesExport_attached97346", ".json");
+    Files.writeString(notesFile.toPath(),
+                      "{\"notes\":[{\"name\":\"imported_attached97346\",\"title\":\"imported_attached97346\",\"content\":"
+                          + jsonString("<img src=\"//-" + image.getName() + "-//\" >")
+                          + ",\"attachmentObjectType\":\"otherType\"}]}");
+    try {
+      noteService.importNotes(List.of(notesFile.getPath(), image.getPath()), home, "update", ROOT_IDENTITY);
+
+      Page imported = noteService.getNoteOfNoteBookByName(PortalConfig.USER_TYPE, "root", "imported_attached97346");
+      assertEquals(1, attachmentService.getAttachmentFileIds(WikiPageAttachmentPlugin.OBJECT_TYPE, imported.getId()).size());
+    } finally {
+      Files.deleteIfExists(image.toPath());
+      Files.deleteIfExists(notesFile.toPath());
+    }
+  }
+
+  // The publisher of the space activities, as the product registers it
+  private PageWikiListener addActivityPublisher() {
+    PageWikiListener publisher =
+                               new WikiSpaceActivityPublisher(noteService,
+                                                              identityManager,
+                                                              getContainer().getComponentInstanceOfType(ActivityManager.class),
+                                                              spaceService);
+    wikiService.addComponentPlugin(publisher);
+    return publisher;
+  }
+
+  private void removePageListeners(PageWikiListener... listeners) {
+    ((List<?>) ReflectionTestUtils.getField(wikiService, "plugins")).removeAll(Arrays.asList(listeners));
+  }
+
+  private Page spaceNote(Space space, String name) throws WikiException {
+    return noteService.getNoteOfNoteBookByName(PortalConfig.GROUP_TYPE, space.getGroupId(), name);
+  }
+
+  public void testImportExtractsItsArchiveInAFolderOfItsOwnAndRemovesIt() throws Exception {
+    AttachmentService attachmentService = registerNoteAttachmentPlugins();
+    String initialTempFolder = System.getProperty("java.io.tmpdir");
+    File tempFolder = Files.createTempDirectory("notesImportFolder97346").toFile();
+    String imageName = "samename97346.png";
+    File sameName = new File(tempFolder, imageName);
+    Files.write(sameName.toPath(), new byte[] { 9 });
+    String content = "<img src=\"//-" + imageName + "-//\" >";
+    // An archive with sub-folders
+    File zip = createNotesImportZip("imported_own_folder97346",
+                                    content,
+                                    Map.of(imageName,
+                                           new byte[] { 1, 2, 3 },
+                                           "featuredImages/97346.png",
+                                           new byte[] { 4 },
+                                           "images97346/nested97346.png",
+                                           new byte[] { 5 }));
+    // The last export file of the archive is the one read, and it can't be
+    File failingZip = createNotesImportZip("imported_failing97346",
+                                           content,
+                                           Map.of(imageName,
+                                                  new byte[] { 1, 2, 3 },
+                                                  "notesExport_unreadable.json",
+                                                  "not json".getBytes(StandardCharsets.UTF_8)));
+    System.setProperty("java.io.tmpdir", tempFolder.getPath());
+    try {
+      Page home = getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "root").getWikiHome();
+      noteService.importNotes(zip.getPath(), home, "update", ROOT_IDENTITY);
+
+      Page imported = noteService.getNoteOfNoteBookByName(PortalConfig.USER_TYPE, "root", "imported_own_folder97346");
+      List<String> attachedFiles = attachmentService.getAttachmentFileIds(WikiPageAttachmentPlugin.OBJECT_TYPE, imported.getId());
+      assertEquals(1, attachedFiles.size());
+      assertEquals(3, fileService.getFile(Long.parseLong(attachedFiles.get(0))).getFileInfo().getSize());
+      // The file of the same name is untouched, and nothing else is left
+      assertArrayEquals(new byte[] { 9 }, Files.readAllBytes(sameName.toPath()));
+      assertArrayEquals(new String[] { imageName }, tempFolder.list());
+
+      assertThrows(IOException.class, () -> noteService.importNotes(failingZip.getPath(), home, "update", ROOT_IDENTITY));
+      assertArrayEquals(new byte[] { 9 }, Files.readAllBytes(sameName.toPath()));
+      assertArrayEquals(new String[] { imageName }, tempFolder.list());
+
+      // An extraction that fails leaves no folder either
+      String missingZip = new File(tempFolder, "missing97346.zip").getPath();
+      assertThrows(IOException.class, () -> noteService.importNotes(missingZip, home, "update", ROOT_IDENTITY));
+      assertArrayEquals(new String[] { imageName }, tempFolder.list());
+    } finally {
+      System.setProperty("java.io.tmpdir", initialTempFolder);
+      assertTrue(zip.delete());
+      assertTrue(failingZip.delete());
+      FileUtils.deleteDirectory(tempFolder);
+    }
+  }
+
+  public void testImportSavesTheFeaturedImageOfItsArchive() throws Exception {
+    String json = "{\"exportDate\":1,\"notes\":[{\"name\":\"featured97346\",\"title\":\"featured97346\",\"content\":\"featured\","
+        + "\"properties\":{\"featuredImage\":{\"id\":97346}}}]}";
+    // The last export file of the archive is the one read
+    File zip = createNotesImportZip("unread97346",
+                                    "unread",
+                                    Map.of("notesExport_featured97346.json",
+                                           json.getBytes(StandardCharsets.UTF_8),
+                                           "featuredImages/97346.png",
+                                           new byte[] { 1, 2, 3 }));
+    try {
+      Page home = getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "root").getWikiHome();
+      noteService.importNotes(zip.getPath(), home, "update", ROOT_IDENTITY);
+
+      Page imported = noteService.getNoteOfNoteBookByName(PortalConfig.USER_TYPE, "root", "featured97346");
+      Page read = noteService.getNoteByIdAndLang(Long.parseLong(imported.getId()), ROOT_IDENTITY, null, null);
+      Long imageId = read.getProperties().getFeaturedImage().getId();
+      assertEquals(3, fileService.getFile(imageId).getFileInfo().getSize());
+    } finally {
+      assertTrue(zip.delete());
+    }
   }
 
   public void testImportNotesReindexesInsertedNoteLinks() throws Exception {
@@ -2089,9 +2452,15 @@ public class TestNoteService extends BaseTest {
                              + imported.getId() + "/"));
       assertEquals(1, attachmentService.getAttachmentFileIds(WikiPageAttachmentPlugin.OBJECT_TYPE, imported.getId()).size());
 
-      // The extracted file stays in the temporary folder, but the import is over:
-      // no later note content can import it
-      assertTrue(extractedImage.exists());
+      // The files of an imported list stay, but the import is over: no later note
+      // content can import them
+      Files.write(extractedImage.toPath(), new byte[] { 1, 2, 3 });
+      File notesFile = File.createTempFile("notesExport_listed97346", ".json");
+      Files.writeString(notesFile.toPath(), notesExportJson("listed_image_note97346", "listed"));
+      noteService.importNotes(List.of(notesFile.getPath(), extractedImage.getPath()),
+                              getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "root").getWikiHome(),
+                              "update",
+                              ROOT_IDENTITY);
       Page created = createUserNoteWithContent("root", ROOT_IDENTITY, "imported_image_reuse", "<img src=\"//-" + imageName + "-//\" >");
       assertEquals("<img src=\"//-" + imageName + "-//\" >", created.getContent());
       assertTrue(attachmentService.getAttachmentFileIds(WikiPageAttachmentPlugin.OBJECT_TYPE, created.getId()).isEmpty());
@@ -2108,13 +2477,15 @@ public class TestNoteService extends BaseTest {
     File leftover = new File(System.getProperty("java.io.tmpdir"), leftoverName);
     File extractedImage = new File(System.getProperty("java.io.tmpdir"), ownName);
     Files.write(leftover.toPath(), new byte[] { 1, 2, 3, 4, 5 });
+    Files.write(extractedImage.toPath(), new byte[] { 1, 2, 3 });
     String leftoverAddress = "<img src=\"//-" + leftoverName + "-//\" >";
-    File zip = createNotesImportZip("imported_image_leftover",
-                                    leftoverAddress + "<img src=\"//-" + ownName + "-//\" >",
-                                    Map.of(ownName, new byte[] { 1, 2, 3 }));
+    File notesFile = File.createTempFile("notesExport_leftover96497", ".json");
+    Files.writeString(notesFile.toPath(),
+                      notesExportJson("imported_image_leftover",
+                                      leftoverAddress + "<img src=\"//-" + ownName + "-//\" >"));
     try {
-      // The file of the temporary folder is not in the archive: only the archived image is imported
-      noteService.importNotes(zip.getPath(),
+      // The file of the temporary folder is not in the list: only the listed image is imported
+      noteService.importNotes(List.of(notesFile.getPath(), extractedImage.getPath()),
                               getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "root").getWikiHome(),
                               "update",
                               ROOT_IDENTITY);
@@ -2126,7 +2497,7 @@ public class TestNoteService extends BaseTest {
       assertEquals(1, attachedFiles.size());
       assertEquals(3, fileService.getFile(Long.parseLong(attachedFiles.get(0))).getFileInfo().getSize());
     } finally {
-      assertTrue(zip.delete());
+      Files.deleteIfExists(notesFile.toPath());
       Files.deleteIfExists(leftover.toPath());
       Files.deleteIfExists(extractedImage.toPath());
     }

@@ -184,4 +184,22 @@ public class WikiSpaceActivityPublisherTest {
     verify(activityManager, times(1)).updateActivity(activity, page.isToBePublished());
   }
 
+  @Test
+  public void shouldDeleteTheActivityOfADeletedPageOnlyWhenItExists() throws Exception {
+    WikiSpaceActivityPublisher wikiSpaceActivityPublisher = new WikiSpaceActivityPublisher(
+        noteService,
+        identityManager,
+        activityManager,
+        spaceService);
+    Page page = new Page();
+    page.setActivityId("1");
+
+    wikiSpaceActivityPublisher.postDeletePage("group", "/spaces/team", "page1", page);
+    verify(activityManager, never()).deleteActivity("1");
+
+    when(activityManager.isActivityExists("1")).thenReturn(true);
+    wikiSpaceActivityPublisher.postDeletePage("group", "/spaces/team", "page1", page);
+    verify(activityManager).deleteActivity("1");
+  }
+
 }
