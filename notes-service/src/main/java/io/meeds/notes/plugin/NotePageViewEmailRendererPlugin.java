@@ -102,7 +102,7 @@ public class NotePageViewEmailRendererPlugin implements EmailRendererPlugin {
     try {
       Page page = notePageViewService.getNotePage(name, context.locale().toString(), context.identity());
       return page == null || StringUtils.isBlank(page.getContent()) ? null : new EmailBlock(page.getContent(), null, null);
-    } catch (IllegalAccessException e) {
+    } catch (IllegalAccessException _) {
       return null;
     }
   }

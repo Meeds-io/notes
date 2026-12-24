@@ -40,7 +40,7 @@ import org.exoplatform.wiki.service.NoteService;
 import io.meeds.social.cms.model.ContentLinkReaders;
 
 @ExtendWith(MockitoExtension.class)
-public class NoteContentLinkPluginReadersTest {
+class NoteContentLinkPluginReadersTest {
 
   @Mock
   private NoteService           noteService;
@@ -54,7 +54,7 @@ public class NoteContentLinkPluginReadersTest {
   private Page                  note;
 
   @BeforeEach
-  void setUp() throws Exception {
+  void setUp() {
     note = new Page();
     note.setWikiType("group");
     note.setWikiOwner("/spaces/sales");
@@ -64,7 +64,7 @@ public class NoteContentLinkPluginReadersTest {
   }
 
   @Test
-  public void testASpacesNoteIsItsMembersInTheAskedLanguage() throws Exception {
+  void testASpacesNoteIsItsMembersInTheAskedLanguage() throws Exception {
     Page french = new Page();
     french.setTitle("Le plan");
     when(noteService.getNoteByIdAndLang(5L, "fr")).thenReturn(french);
@@ -73,7 +73,7 @@ public class NoteContentLinkPluginReadersTest {
   }
 
   @Test
-  public void testASitesOrAUsersNoteAMissingOrDeletedOneAndOneOfNoSpaceAreUnknown() {
+  void testASitesOrAUsersNoteAMissingOrDeletedOneAndOneOfNoSpaceAreUnknown() {
     for (String type : new String[] { "portal", "user" }) {
       note.setWikiType(type);
       assertEquals(ContentLinkReaders.UNKNOWN, plugin.getReaders("5", Locale.FRENCH));
