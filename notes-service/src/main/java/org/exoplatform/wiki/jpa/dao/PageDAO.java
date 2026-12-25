@@ -28,6 +28,7 @@ import org.exoplatform.wiki.jpa.entity.WikiEntity;
 import org.exoplatform.wiki.model.WikiType;
 
 import jakarta.persistence.NonUniqueResultException;
+import jakarta.persistence.Tuple;
 import jakarta.persistence.TypedQuery;
 import jakarta.transaction.Transactional;
 
@@ -123,6 +124,18 @@ public class PageDAO extends WikiBaseDAO<PageEntity, Long> {
   public List<PageEntity> getAllChildrenPages(PageEntity page) {
     return getEntityManager().createNamedQuery("wikiPage.getAllChildrenPages", PageEntity.class)
                              .setParameter("id", page.getId())
+                             .getResultList();
+  }
+
+  /**
+   * @param ids page identifiers
+   * @return for each non deleted page among them, its id, name, owner, and its
+   *         wiki type and owner, without loading any entity
+   */
+  public List<Tuple> findViewRightsProperties(List<Long> ids) {
+    return getEntityManager().createQuery("SELECT p.id, p.name, p.owner, w.type, w.owner FROM WikiPageEntity p"
+        + " LEFT JOIN p.wiki w WHERE p.id IN (:ids) AND p.deleted = false", Tuple.class)
+                             .setParameter("ids", ids)
                              .getResultList();
   }
 
