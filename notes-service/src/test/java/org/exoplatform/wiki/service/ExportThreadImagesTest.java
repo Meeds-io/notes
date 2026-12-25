@@ -40,6 +40,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.commons.io.FileUtils;
@@ -62,13 +63,19 @@ import org.exoplatform.social.attachment.AttachmentService;
 import org.exoplatform.social.common.service.HTMLUploadImageProcessor;
 import org.exoplatform.wiki.model.Page;
 
+import io.meeds.notes.model.NoteFeaturedImage;
+import io.meeds.notes.model.NotePageProperties;
+
+import lombok.SneakyThrows;
+
 /**
  * The images a note export copies. The content processor reads the file each
  * image of the content points at on the identity bound to the calling thread,
  * the export thread being taken from a pool shared by the exports, which
  * carries none: the exporter's state is bound for the call of the processor
  * only. The export also copies only the files the note has attached, whatever
- * the content points at.
+ * the content points at, and deletes its copies before it announces its
+ * archive.
  */
 @RunWith(MockitoJUnitRunner.class)
 public class ExportThreadImagesTest {
@@ -82,6 +89,8 @@ public class ExportThreadImagesTest {
   private static final String ATTACHED_FILE_ID     = "11";
 
   private static final String NOT_ATTACHED_FILE_ID = "22";
+
+  private static final long   FEATURED_IMAGE_ID    = 33;
 
   @Mock
   private NoteService              noteService;
@@ -219,6 +228,111 @@ public class ExportThreadImagesTest {
 
     verify(fileService, never()).getFile(anyLong());
     assertEquals(content, exported);
+  }
+
+  @Test
+  public void theArchiveIsAnnouncedOnceTheExportDeletesNothingAnyMore() throws Exception {
+    List<String> filesWhenAnnounced = new ArrayList<>();
+    AtomicReference<File> image = new AtomicReference<>();
+    ExportResource exportResource = new ExportResource() {
+      @Override
+      @SneakyThrows
+      public void setStatus(String status) {
+        super.setStatus(status);
+        if (ExportStatus.ZIP_CREATED.name().equals(status)) {
+          filesWhenAnnounced.addAll(filesOfTheTempFolder());
+          if (image.get() != null) {
+            // an import that starts at once extracts the image under the same name
+            Files.writeString(image.get().toPath(), "imported data");
+          }
+        }
+      }
+    };
+
+    exportANoteWithAnAttachedImageToTheEnd(exportResource, runWhenTheFilesAreDeleted(() -> image.set(imageOfTheTempFolder())));
+
+    assertEquals(ExportStatus.ZIP_CREATED.name(), exportResource.getStatus());
+    assertTrue(exportResource.getAction().isZipCreated());
+    assertEquals(List.of(exportResource.getZipFile().getName()), filesWhenAnnounced);
+    assertTrue(image.get().exists());
+    assertEquals("imported data", Files.readString(image.get().toPath()));
+  }
+
+  @Test
+  public void anExportCancelledWhileItsFilesAreDeletedStaysCancelled() throws Exception {
+    ExportResource exportResource = new ExportResource();
+    ExportAction action = runWhenTheFilesAreDeleted(() -> exportResource.setStatus(ExportStatus.CANCELLED.name()));
+
+    exportANoteWithAnAttachedImageToTheEnd(exportResource, action);
+
+    assertEquals(ExportStatus.CANCELLED.name(), exportResource.getStatus());
+    assertFalse(exportResource.getAction().isZipCreated());
+    verify(notesExportService).removeExportResource(EXPORT_ID);
+    assertEquals(List.of(), filesOfTheTempFolder());
+  }
+
+  @Test
+  public void anExportIsAnnouncedWhenATemporaryFileCannotBeDeleted() throws Exception {
+    ExportResource exportResource = new ExportResource();
+    // a folder that is not empty takes the place of the image: its deletion fails
+    ExportAction action = runWhenTheFilesAreDeleted(() -> {
+      File image = imageOfTheTempFolder();
+      assertTrue(image.delete());
+      assertTrue(new File(image, "file").mkdirs());
+    });
+
+    exportANoteWithAnAttachedImageToTheEnd(exportResource, action);
+
+    assertEquals(ExportStatus.ZIP_CREATED.name(), exportResource.getStatus());
+    // the other temporary files, the featured image and the JSON of the notes, are deleted all the same
+    assertEquals(Set.of(exportResource.getZipFile().getName(), imageOfTheTempFolder().getName()),
+                 Set.copyOf(filesOfTheTempFolder()));
+  }
+
+  /**
+   * Exports one note that has a featured image and whose content shows an image
+   * the note has attached, up to the end of the export.
+   */
+  private void exportANoteWithAnAttachedImageToTheEnd(ExportResource exportResource, ExportAction action) throws Exception {
+    Identity exporter = new Identity("exporter");
+    Page note = note("<p><img src=\"" + ATTACHMENT_URL + ATTACHED_FILE_ID + "\" /></p>");
+    NoteFeaturedImage featuredImage = new NoteFeaturedImage();
+    featuredImage.setId(FEATURED_IMAGE_ID);
+    NotePageProperties properties = new NotePageProperties();
+    properties.setFeaturedImage(featuredImage);
+    note.setProperties(properties);
+    exportResource.setExportId(EXPORT_ID);
+    exportResource.setAction(action);
+    exportResource.setStatus(ExportStatus.STARTED.name());
+    when(notesExportService.getExportRessourceById(EXPORT_ID)).thenReturn(exportResource);
+    when(noteService.getNoteById(NOTE_ID, exporter)).thenReturn(note);
+    when(noteService.getNoteById(NOTE_ID)).thenReturn(note);
+    when(attachmentService.getAttachmentFileIds("wikiPage", NOTE_ID)).thenReturn(List.of(ATTACHED_FILE_ID));
+    when(fileService.getFile(Long.parseLong(ATTACHED_FILE_ID))).thenReturn(imageFile("attached data"));
+    when(fileService.getFile(FEATURED_IMAGE_ID)).thenReturn(imageFile("featured data"));
+    when(htmlUploadImageProcessor.processImagesForExport(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+
+    exportThread(exporter).processExport(EXPORT_ID, new String[] { NOTE_ID }, false, exporter);
+  }
+
+  private ExportAction runWhenTheFilesAreDeleted(Runnable task) {
+    return new ExportAction() {
+      @Override
+      public void setAction(String action) {
+        super.setAction(action);
+        if (CLEANING_TEMP_FILE.equals(action)) {
+          task.run();
+        }
+      }
+    };
+  }
+
+  private List<String> filesOfTheTempFolder() {
+    return List.of(tempFolder.list());
+  }
+
+  private File imageOfTheTempFolder() {
+    return tempFolder.listFiles((folder, name) -> name.endsWith("_" + ATTACHED_FILE_ID + ".png"))[0];
   }
 
   /**
