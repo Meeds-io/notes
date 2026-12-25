@@ -21,11 +21,15 @@ package org.exoplatform.wiki.service;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
-import java.util.ArrayList;
-import java.util.List;
+import java.security.SecureRandom;
+import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.concurrent.BasicThreadFactory;
@@ -33,13 +37,25 @@ import org.apache.commons.lang3.concurrent.BasicThreadFactory;
 import org.exoplatform.commons.file.services.FileService;
 import org.picocontainer.Startable;
 
+import org.exoplatform.services.log.ExoLogger;
+import org.exoplatform.services.log.Log;
 import org.exoplatform.services.security.Identity;
 import org.exoplatform.social.attachment.AttachmentService;
 import org.exoplatform.social.common.service.HTMLUploadImageProcessor;
 
 public class NotesExportService implements Startable {
 
-  private static final List<ExportResource> exportResourceList = new ArrayList<>();
+  // An export ended, its archive created, its run failed or cancelled, is forgotten, its archive deleted, after this time
+  static final long                          EXPIRY_MILLIS      = TimeUnit.MINUTES.toMillis(30);
+
+  private static final long                  SWEEP_PERIOD_MILLIS = TimeUnit.MINUTES.toMillis(5);
+
+  private static final Log                   LOG                = ExoLogger.getLogger(NotesExportService.class);
+
+  private static final SecureRandom          EXPORT_ID_RANDOM = new SecureRandom();
+
+  // The exports in progress, by the id the server drew for each
+  private final Map<Integer, ExportResource> exportResources  = new ConcurrentHashMap<>();
 
   private final NoteService                 noteService;
 
@@ -52,6 +68,8 @@ public class NotesExportService implements Startable {
   private final FileService                 fileService;
 
   private final AttachmentService           attachmentService;
+
+  private ScheduledExecutorService          expiredExportsSweeper;
 
   public NotesExportService(NoteService noteService,
                             WikiService wikiService,
@@ -70,14 +88,22 @@ public class NotesExportService implements Startable {
 
   @Override
   public void start() {
-    // Nothing to start
+    startExpiredExportsSweeper(SWEEP_PERIOD_MILLIS);
   }
 
   @Override
   public void stop() {
+    if (expiredExportsSweeper != null) {
+      expiredExportsSweeper.shutdownNow();
+    }
     if (exportThreadPool != null) {
       exportThreadPool.shutdownNow();
     }
+    // no temporary archive outlives the server's run: a run still going sees its export cancelled and deletes what it wrote
+    exportResources.forEach((exportId, exportResource) -> {
+      exportResource.cancel();
+      forget(exportResource);
+    });
   }
 
   public static void cleanUp(File file) throws IOException {
@@ -86,60 +112,196 @@ public class NotesExportService implements Startable {
     }
   }
 
-  public void startExportNotes(int exportId, String[] notesToExportIds, boolean exportAll, Identity identity) {
+  /**
+   * Starts an export of notes, under an id the server draws: the export is
+   * then found by its id among its owner's exports only.
+   *
+   * @param notesToExportIds the ids of the notes to export
+   * @param exportAll whether the whole notebook is exported
+   * @param identity the identity of the user starting the export, its owner
+   * @return the id drawn for the export
+   */
+  public int startExportNotes(String[] notesToExportIds, boolean exportAll, Identity identity) {
     ExportResource exportResource = new ExportResource();
-    exportResource.setExportId(exportId);
+    exportResource.setOwner(identity.getUserId());
     exportResource.setStatus(ExportStatus.STARTED.name());
     exportResource.setAction(new ExportAction());
-    exportResourceList.add(exportResource);
+    int exportId = register(exportResource);
 
-    CompletableFuture.runAsync(new ExportThread(noteService,
-                                                wikiService,
-                                                this,
-                                                htmlUploadImageProcessor,
-                                                new ExportData(exportId, notesToExportIds, exportAll, identity),
-                                                fileService,
-                                                attachmentService),
-                               exportThreadPool);
+    boolean submitted = false;
+    try {
+      CompletableFuture.runAsync(new ExportThread(noteService,
+                                                  wikiService,
+                                                  this,
+                                                  htmlUploadImageProcessor,
+                                                  new ExportData(exportId, notesToExportIds, exportAll, identity),
+                                                  fileService,
+                                                  attachmentService),
+                                 exportThreadPool);
+      submitted = true;
+    } finally {
+      // refused by the pool: no run ends the export
+      if (!submitted) {
+        removeExportResource(exportResource);
+      }
+    }
+    return exportId;
   }
 
-  public void cancelExportNotes(int exportId) {
-    ExportResource exportResource = getExportRessourceById(exportId);
-    if (exportResource != null) {
-      exportResource.setStatus(ExportStatus.CANCELLED.name());
+  /**
+   * @param exportId the id of an export
+   * @param userId the user asking
+   * @return whether the user has an export of that id, now cancelled
+   */
+  public boolean cancelExportNotes(int exportId, String userId) {
+    ExportResource exportResource = getOwnExport(exportId, userId);
+    if (exportResource == null) {
+      return false;
+    }
+    // a running export ends at its next step, which removes it; a temporary archive already created is deleted now
+    if (exportResource.cancel() == ExportStatus.ZIP_CREATED) {
+      forget(exportResource);
+    }
+    return true;
+  }
+
+  /**
+   * Ends an export whose run threw: a running one is marked failed, its status
+   * answering FAILED until it expires; a cancelled one, which only its run
+   * removes, is removed. Either one's temporary archive, when created, is deleted.
+   *
+   * @param exportResource the export of the run
+   */
+  public void endFailedExport(ExportResource exportResource) {
+    if (exportResource.fail()) {
+      deleteArchive(exportResource);
+    } else if (ExportStatus.CANCELLED.name().equals(exportResource.getStatus())) {
+      forget(exportResource);
     }
   }
 
-  public void removeExportResource(int exportId) {
-    ExportResource exportResource = getExportRessourceById(exportId);
-    if (exportResource != null) {
-      exportResourceList.remove(exportResource);
-    }
+  /**
+   * Removes an export, as its run ends it.
+   *
+   * @param exportResource the export
+   */
+  public void removeExportResource(ExportResource exportResource) {
+    exportResources.remove(exportResource.getExportId(), exportResource);
   }
 
-  public byte[] getExportedNotes(int exportId) throws IOException {
-    ExportResource exportResource = getExportRessourceById(exportId);
-    if (exportResource != null) {
-      File zipped = exportResource.getZipFile();
-      byte[] filesBytes = FileUtils.readFileToByteArray(zipped);
-      cleanUp(zipped);
-      exportResource.setStatus(ExportStatus.DONE.name());
-      exportResourceList.remove(exportResource);
-      return filesBytes;
-    } else
+  /**
+   * @param exportId the id of an export
+   * @param userId the user asking
+   * @return the archive of the user's export of that id, then removed, or null
+   *         when the user has no export of that id
+   * @throws IOException when the archive cannot be read
+   */
+  public byte[] getExportedNotes(int exportId, String userId) throws IOException {
+    ExportResource exportResource = getOwnExport(exportId, userId);
+    // the fetch that claims the archive and removes the export reads it; a sweep or a cancel that removed it first deleted it
+    if (exportResource == null || !exportResource.claimArchive() || !exportResources.remove(exportId, exportResource)) {
       return null; // NOSONAR
+    }
+    File zipped = exportResource.getZipFile();
+    try {
+      return FileUtils.readFileToByteArray(zipped);
+    } finally {
+      cleanUp(zipped);
+    }
   }
 
-  public ExportingStatus getStatus(int exportId) {
-    ExportResource exportResource = getExportRessourceById(exportId);
+  /**
+   * @param exportId the id of an export
+   * @param userId the user asking
+   * @return the status of the user's export of that id, or null when the user
+   *         has no export of that id
+   */
+  public ExportingStatus getStatus(int exportId, String userId) {
+    ExportResource exportResource = getOwnExport(exportId, userId);
     if (exportResource != null) {
       return new ExportingStatus(exportResource.getStatus(), exportResource.getAction(), exportResource.getExportedNotesCount());
     }
-    return new ExportingStatus();
+    return null;
   }
 
+  /**
+   * Finds an export by its id alone, for the export thread that runs it: a
+   * request finds an export among its user's own only.
+   *
+   * @param id the id of an export
+   * @return the export, or null
+   */
   public ExportResource getExportRessourceById(int id) {
-    return exportResourceList.stream().filter(resource -> id == resource.getExportId()).findFirst().orElse(null);
+    return exportResources.get(id);
+  }
+
+  /**
+   * Forgets the exports whose run ended more than {@link #EXPIRY_MILLIS} ago,
+   * deleting their temporary archives: an archive its owner never fetched, an export
+   * that failed. A cancelled export is left to its run, which removes it: its
+   * id stays its own until then.
+   *
+   * @param now the current time
+   */
+  void deleteExpiredExports(long now) {
+    exportResources.forEach((exportId, exportResource) -> {
+      long endedAt = exportResource.getEndedAt();
+      if (endedAt > 0 && now - endedAt >= EXPIRY_MILLIS
+          && !ExportStatus.CANCELLED.name().equals(exportResource.getStatus())) {
+        forget(exportResource);
+      }
+    });
+  }
+
+  void startExpiredExportsSweeper(long periodMillis) {
+    expiredExportsSweeper = Executors.newSingleThreadScheduledExecutor(new BasicThreadFactory.Builder().namingPattern("Notes-Export-Expiry-%d")
+                                                                                                        .daemon(true)
+                                                                                                        .build());
+    expiredExportsSweeper.scheduleWithFixedDelay(() -> {
+      try {
+        deleteExpiredExports(System.currentTimeMillis());
+      } catch (RuntimeException e) {
+        LOG.warn("Cannot delete the expired notes exports", e);
+      }
+    }, periodMillis, periodMillis, TimeUnit.MILLISECONDS);
+  }
+
+  /**
+   * Registers an export under an id drawn for it, free among the exports in
+   * progress.
+   *
+   * @param exportResource the export
+   * @return the id drawn
+   */
+  int register(ExportResource exportResource) {
+    int exportId;
+    do {
+      exportId = EXPORT_ID_RANDOM.nextInt(1, Integer.MAX_VALUE);
+      exportResource.setExportId(exportId);
+    } while (exportResources.putIfAbsent(exportId, exportResource) != null);
+    return exportId;
+  }
+
+  private void forget(ExportResource exportResource) {
+    if (exportResources.remove(exportResource.getExportId(), exportResource)) {
+      deleteArchive(exportResource);
+    }
+  }
+
+  private void deleteArchive(ExportResource exportResource) {
+    File zipFile = exportResource.getZipFile();
+    if (zipFile != null) {
+      try {
+        cleanUp(zipFile);
+      } catch (IOException e) {
+        LOG.warn("Cannot delete the archive of notes export {}", exportResource.getExportId(), e);
+      }
+    }
+  }
+
+  private ExportResource getOwnExport(int exportId, String userId) {
+    ExportResource exportResource = exportResources.get(exportId);
+    return exportResource != null && userId != null && Objects.equals(exportResource.getOwner(), userId) ? exportResource : null;
   }
 
 }
