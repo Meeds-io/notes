@@ -79,6 +79,7 @@ import org.exoplatform.social.core.space.spi.SpaceService;
 import org.exoplatform.social.rest.api.EntityBuilder;
 import org.exoplatform.social.rest.api.RestUtils;
 import org.exoplatform.social.rest.entity.IdentityEntity;
+import org.exoplatform.upload.UploadResource;
 import org.exoplatform.upload.UploadService;
 import org.exoplatform.wiki.WikiException;
 import org.exoplatform.wiki.model.DraftPage;
@@ -1385,7 +1386,7 @@ public class NotesRestServiceTest extends AbstractKernelTest {
                                           any(org.exoplatform.services.security.Identity.class));
 
     assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), notesRestService.importNote("12", "upload", "overwrite").getStatus());
-    verify(uploadService, never()).getUploadResource(anyString());
+    verify(uploadService, never()).getUploadResource(anyString(), anyString());
 
     // a deleted parent, for a new note and for a draft
     PageEntity child = new PageEntity();
@@ -1404,5 +1405,48 @@ public class NotesRestServiceTest extends AbstractKernelTest {
     reorder.setPageId("12");
     doThrow(new EntityNotFoundException("Note to update not found")).when(noteService).updateNotesPosition(eq(reorder), any());
     assertEquals(Response.Status.NOT_FOUND.getStatusCode(), notesRestService.reorderNotes(reorder).getStatus());
+  }
+
+  /**
+   * An import reads the upload of the user who asks for it, once it is received.
+   */
+  @Test
+  public void testAnImportReadsTheUploadOfItsUserOnly() throws Exception {
+    Page parent = new Page("parent", "parent");
+    parent.setId("13");
+    when(identity.getUserId()).thenReturn("john");
+    when(noteService.getNoteById("13", identity)).thenReturn(parent);
+    UploadResource own = new UploadResource("own");
+    own.setStoreLocation("own.zip");
+    own.setStatus(UploadResource.UPLOADED_STATUS);
+    UploadResource other = new UploadResource("other");
+    other.setStoreLocation("other.zip");
+    other.setStatus(UploadResource.UPLOADED_STATUS);
+    // Still being received, with no file yet
+    UploadResource receiving = new UploadResource("receiving");
+    when(uploadService.getUploadResource("receiving", "john")).thenReturn(receiving);
+    // Refused by the upload service, with no file either
+    UploadResource refused = new UploadResource("refused");
+    refused.setStatus(UploadResource.FAILED_STATUS);
+    when(uploadService.getUploadResource("refused", "john")).thenReturn(refused);
+    when(uploadService.getUploadResource("own", "john")).thenReturn(own);
+    when(uploadService.getUploadResource("other")).thenReturn(other);
+
+    assertEquals(Response.Status.NOT_FOUND.getStatusCode(), notesRestService.importNote("13", "other", "overwrite").getStatus());
+    assertEquals(Response.Status.NOT_FOUND.getStatusCode(),
+                 notesRestService.importNote("13", "receiving", "overwrite").getStatus());
+    assertEquals(Response.Status.NOT_FOUND.getStatusCode(),
+                 notesRestService.importNote("13", "refused", "overwrite").getStatus());
+    verify(noteService, never()).importNotes(anyString(),
+                                             any(Page.class),
+                                             anyString(),
+                                             any(org.exoplatform.services.security.Identity.class));
+
+    assertEquals(Response.Status.OK.getStatusCode(), notesRestService.importNote("13", "own", "overwrite").getStatus());
+    verify(noteService).importNotes("own.zip", parent, "overwrite", identity);
+
+    doThrow(new IllegalAccessException()).when(noteService).importNotes("own.zip", parent, "update", identity);
+    assertEquals(Response.Status.UNAUTHORIZED.getStatusCode(),
+                 notesRestService.importNote("13", "own", "update").getStatus());
   }
 }

@@ -1255,9 +1255,9 @@ public class NotesRestService implements ResourceContainer {
         return Response.status(Response.Status.BAD_REQUEST).build();
       }
 
-      UploadResource uploadResource = uploadService.getUploadResource(uploadId);
+      UploadResource uploadResource = uploadService.getUploadResource(uploadId, identity.getUserId());
 
-      if (uploadResource != null) {
+      if (uploadResource != null && uploadResource.getStatus() == UploadResource.UPLOADED_STATUS) {
         noteService.importNotes(uploadResource.getStoreLocation(), parent, conflict, identity);
         return Response.ok().build();
       } else {
