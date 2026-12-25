@@ -155,20 +155,14 @@ export default {
     };
   },
   computed: {
+    fileUploaded() {
+      return !!(this.value?.[0]?.uploadId && this.value[0].uploadProgress === 100);
+    },
     continueButtonDisabled(){
-      if (this.value && this.value[0] && this.value[0].uploadId){
-        return false;
-      } else {
-        return true;
-      }
+      return !this.fileUploaded;
     },
     importButtonDisabled(){
-      if ((this.selected === 'replaceAll' && this.value && this.value[0] && this.value[0].uploadId)
-      || (this.choice !== 'nothing' && this.value && this.value[0] && this.value[0].uploadId)){
-        return false;
-      } else {
-        return true;
-      }
+      return !(this.fileUploaded && (this.selected === 'replaceAll' || this.choice !== 'nothing'));
     },
     enableOptionList() {
       return this.showImportOptionsList;
