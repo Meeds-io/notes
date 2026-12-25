@@ -35,6 +35,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -53,10 +54,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.junit.After;
@@ -749,7 +753,7 @@ public class ExportThreadImagesTest {
       statesOutsideTheProcessor.add(ConversationState.getCurrent());
       return note;
     });
-    when(noteService.getNoteById(NOTE_ID)).thenAnswer(invocation -> {
+    lenient().when(noteService.getNoteById(NOTE_ID)).thenAnswer(invocation -> {
       statesOutsideTheProcessor.add(ConversationState.getCurrent());
       return note;
     });
@@ -796,6 +800,244 @@ public class ExportThreadImagesTest {
     statesOutsideTheProcessor.forEach(state -> assertSame(previousState, state));
   }
 
+  @Test
+  public void aLinkNamesOnlyALiveNoteTheUserCanViewReadOnce() throws Exception {
+    Identity exporter = new Identity("exporter");
+    Page viewable = namedNote("3", "viewable_note");
+    Page deleted = namedNote("4", "deleted_note");
+    deleted.setDeleted(true);
+    Page ofTheSameNotebook = namedNote("5", "note_of_the_same_notebook");
+    // a number too big to be an id is read as a name of the notebook of the exported note
+    String tooBig = "99999999999999999999";
+    Page exported = namedNote(NOTE_ID, "exported_note");
+    when(noteService.getNoteById("3")).thenReturn(viewable);
+    when(noteService.getNoteById("4")).thenReturn(deleted);
+    when(noteService.getNoteById(NOTE_ID)).thenReturn(exported);
+    when(noteService.getNoteById(tooBig)).thenThrow(NumberFormatException.class);
+    when(noteService.getNoteOfNoteBookByName("portal", "classic", tooBig)).thenReturn(ofTheSameNotebook);
+    when(noteService.canViewNote(viewable, "exporter")).thenReturn(true);
+    lenient().when(noteService.canViewNote(deleted, "exporter")).thenReturn(true);
+    String content = noteLink("3") + noteLink("4") + noteLink("3") + noteLink(tooBig);
+    NoteToExport noteToExport = new NoteToExport();
+    noteToExport.setId(NOTE_ID);
+    noteToExport.setContent(content);
+
+    String written = exportThread(exporter).processNotesLinkForExport(noteToExport);
+
+    String viewableLink = "class=\"noteLink\" href=\"//-portal-////-classic-////-viewable_note-//\"";
+    assertEquals("<a " + viewableLink + ">3</a>" + noteLink("4") + "<a " + viewableLink + ">3</a>" + noteLink(tooBig),
+                 written);
+    verify(noteService, times(1)).getNoteById("3");
+  }
+
+  @Test
+  public void anExportHoldsTheNotesBelowThatItsUserCanViewWithTheirBranches() throws Exception {
+    Identity exporter = new Identity("exporter");
+    Page shown = noteBelow("2", "shown_note", true);
+    Page deeper = noteBelow("3", "deeper_note", true);
+    Page hidden = noteBelow("4", "hidden_note", false);
+    Page belowHidden = noteBelow("5", "note_below_hidden", true);
+    Map<String, List<Page>> below = Map.of(NOTE_ID, List.of(shown, hidden), "2", List.of(deeper), "4", List.of(belowHidden));
+    ExportResource exportResource = stubAnExportOfANotebook(below, exporter);
+
+    exportThread(exporter, true).processExport(EXPORT_ID, new String[] { NOTE_ID }, true, exporter);
+
+    Map<String, byte[]> entries = zipEntries(exportResource.getZipFile());
+    String notes = notesFile(entries);
+    assertTrue(notes, notes.contains("shown_note") && notes.contains("deeper_note"));
+    assertFalse(notes, notes.contains("hidden_note") || notes.contains("note_below_hidden"));
+    // the images of the notes the archive holds, and theirs only: an attached one and a featured one of each
+    List<String> images = entries.keySet().stream().filter(name -> !name.endsWith(".json")).sorted().toList();
+    assertEquals(images.toString(), 4, images.size());
+    assertTrue(images.toString(), images.contains("featuredImages/2002.png") && images.contains("featuredImages/2003.png"));
+    assertTrue(images.toString(), images.stream().anyMatch(name -> name.endsWith("_1002.png")));
+    assertTrue(images.toString(), images.stream().anyMatch(name -> name.endsWith("_1003.png")));
+    // the images of a note left out are not read, nor the notes below it: the note is read once, to check it
+    verify(fileService, never()).getFile(1004L);
+    verify(fileService, never()).getFile(2004L);
+    verify(noteService, times(1)).getNoteById("4");
+    verify(noteService, never()).getNoteById("5");
+    // each note is read once, the exported one as its export checked it
+    verify(noteService, never()).getNoteById(NOTE_ID);
+    verify(noteService, times(1)).getNoteById("2");
+    verify(noteService, times(1)).getNoteById("3");
+    assertEquals(3, exportResource.getExportedNotesCount());
+    // only the notes the export holds have the notes below them listed
+    verify(noteService, times(3)).getChildrenNoteOf(any(NoteToExport.class));
+  }
+
+  @Test
+  public void anExportOfAHundredNotesReadsEachOfThemOnce() throws Exception {
+    Identity exporter = new Identity("exporter");
+    Map<String, List<Page>> below = new HashMap<>();
+    List<Page> sections = new ArrayList<>();
+    for (int section = 0; section < 9; section++) {
+      List<Page> pages = new ArrayList<>();
+      for (int page = 0; page < 10; page++) {
+        pages.add(viewableNote(String.valueOf(200 + section * 10 + page), "page_note"));
+      }
+      sections.add(viewableNote(String.valueOf(100 + section), "section_note"));
+      below.put(String.valueOf(100 + section), pages);
+    }
+    below.put(NOTE_ID, sections);
+    ExportResource exportResource = stubAnExportOfANotebook(below, exporter);
+
+    exportThread(exporter, true).processExport(EXPORT_ID, new String[] { NOTE_ID }, true, exporter);
+
+    // the exported note is read by its export, and each of the 99 below it once
+    verify(noteService, times(99)).getNoteById(anyString());
+    verify(noteService, times(99)).canViewNote(any(Page.class), eq("exporter"));
+    assertEquals(100, exportResource.getExportedNotesCount());
+  }
+
+  @Test
+  public void theAncestorsAnExportWritesAreThoseItsUserCanView() throws Exception {
+    Identity exporter = new Identity("exporter");
+    viewableNote("6", "top_note");
+    Page between = namedNote("7", "note_between");
+    between.setParentPageId("6");
+    lenient().when(noteService.getNoteById("7")).thenReturn(between);
+    Page exported = note("<p>a note below two others</p>");
+    exported.setParentPageId("7");
+    stubAnExportOf(exported, exporter);
+    ExportResource exportResource = stubExportResource(EXPORT_ID, null);
+    when(htmlUploadImageProcessor.processImagesForExport(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+
+    exportThread(exporter).processExport(EXPORT_ID, new String[] { NOTE_ID }, false, exporter);
+
+    String notes = notesFile(zipEntries(exportResource.getZipFile()));
+    assertTrue(notes, notes.contains("\"ancestors\":[\"6\"]"));
+    verify(noteService, times(1)).getNoteById("6");
+    verify(noteService, times(1)).getNoteById("7");
+    verify(noteService, never()).canViewNote(exported, "exporter");
+  }
+
+  @Test
+  public void aSelectedNoteNamesTheNearestSelectedNoteAboveIt() throws Exception {
+    Identity exporter = new Identity("exporter");
+    ExportResource exportResource = stubAnExportOfAChain(exporter);
+
+    exportThread(exporter).processExport(EXPORT_ID, new String[] { "6", NOTE_ID }, false, exporter);
+
+    // the note between the two is not selected: the one below it names the one above
+    JsonNode notes = new ObjectMapper().readTree(notesFile(zipEntries(exportResource.getZipFile()))).get("notes");
+    assertEquals(notes.toString(), 1, notes.size());
+    JsonNode exported = notes.get(0).get("children").get(0);
+    assertEquals("6", exported.get("parent").get("id").asText());
+    assertEquals("[\"6\"]", exported.get("ancestors").toString());
+  }
+
+  @Test
+  public void aSelectedNoteBelowASelectedNoteThatIsNotExportedNamesNoParent() throws Exception {
+    Identity exporter = new Identity("exporter");
+    ExportResource exportResource = stubAnExportOfAChain(exporter);
+    when(noteService.getNoteById("7", exporter)).thenThrow(new IllegalAccessException());
+
+    exportThread(exporter).processExport(EXPORT_ID, new String[] { "6", "7", NOTE_ID }, false, exporter);
+
+    JsonNode notes = new ObjectMapper().readTree(notesFile(zipEntries(exportResource.getZipFile()))).get("notes");
+    assertEquals(notes.toString(), 2, notes.size());
+    assertTrue(notes.toString(), notes.get(1).get("parent").isNull());
+  }
+
+  private static String noteLink(String noteId) {
+    return "<a class=\"noteLink\" href=\"/portal/notes/" + noteId + "\">" + noteId + "</a>";
+  }
+
+  private static Page namedNote(String id, String name) {
+    Page note = new Page(name, name);
+    note.setId(id);
+    note.setWikiType("portal");
+    note.setWikiOwner("classic");
+    return note;
+  }
+
+  private Page viewableNote(String id, String name) {
+    Page note = namedNote(id, name);
+    note.setContent("<p>" + name + "</p>");
+    lenient().when(noteService.getNoteById(id)).thenReturn(note);
+    lenient().when(noteService.canViewNote(note, "exporter")).thenReturn(true);
+    return note;
+  }
+
+  /**
+   * Stubs a note that the export reads below another, with an attached image and
+   * a featured image whose file ids follow its own
+   */
+  private Page noteBelow(String id, String name, boolean viewable) throws Exception {
+    long attachedImage = 1000 + Long.parseLong(id);
+    long featuredImageId = 2000 + Long.parseLong(id);
+    Page note = viewableNote(id, name);
+    note.setContent("<img src=\"/portal/rest/v1/social/attachments/wikiPage/" + id + "/" + attachedImage + "\">");
+    NoteFeaturedImage featuredImage = new NoteFeaturedImage();
+    featuredImage.setId(featuredImageId);
+    NotePageProperties properties = new NotePageProperties();
+    properties.setFeaturedImage(featuredImage);
+    note.setProperties(properties);
+    lenient().when(noteService.canViewNote(note, "exporter")).thenReturn(viewable);
+    lenient().when(attachmentService.getAttachmentFileIds("wikiPage", id)).thenReturn(List.of(String.valueOf(attachedImage)));
+    lenient().when(fileService.getFile(attachedImage)).thenAnswer(invocation -> imageFile("attached data"));
+    lenient().when(fileService.getFile(featuredImageId)).thenAnswer(invocation -> featuredImageFile("featured data"));
+    return note;
+  }
+
+  /**
+   * Stubs a whole notebook export of the exported note, the notes below each note
+   * and the parent of each being answered as the note service does
+   *
+   * @param below the notes below each note, by its id
+   * @param exporter the user of the export
+   * @return the export, which the service finds by its id
+   */
+  private ExportResource stubAnExportOfANotebook(Map<String, List<Page>> below, Identity exporter) throws Exception {
+    Page exported = namedNote(NOTE_ID, "exported_note");
+    exported.setContent("<p>a note with notes below</p>");
+    when(noteService.getNoteById(NOTE_ID, exporter)).thenReturn(exported);
+    lenient().when(noteService.getChildrenNoteOf(any(NoteToExport.class))).thenAnswer(invocation -> {
+      String id = invocation.<NoteToExport> getArgument(0).getId();
+      return below.getOrDefault(id, List.of())
+                  .stream()
+                  .map(page -> noteToExport(page.getId(), page.getName(), page.getContent()))
+                  .collect(Collectors.toList());
+    });
+    lenient().when(noteService.getParentNoteOf(any(NoteToExport.class))).thenAnswer(invocation -> {
+      String id = invocation.<NoteToExport> getArgument(0).getId();
+      return below.entrySet()
+                  .stream()
+                  .filter(entry -> entry.getValue().stream().anyMatch(page -> page.getId().equals(id)))
+                  .findFirst()
+                  .map(entry -> noteToExport(entry.getKey(), "parent_note", ""))
+                  .orElse(null);
+    });
+    when(htmlUploadImageProcessor.processImagesForExport(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+    return stubExportResource(EXPORT_ID, null);
+  }
+
+  private static NoteToExport noteToExport(String id, String name, String content) {
+    NoteToExport noteToExport = new NoteToExport();
+    noteToExport.setId(id);
+    noteToExport.setName(name);
+    noteToExport.setContent(content);
+    return noteToExport;
+  }
+
+  /**
+   * Stubs an export of selected notes of a chain: the note 6, the note 7 below
+   * it, which its user cannot view, and the exported note below that one
+   */
+  private ExportResource stubAnExportOfAChain(Identity exporter) throws Exception {
+    Page top = viewableNote("6", "top_note");
+    lenient().when(noteService.getNoteById("6", exporter)).thenReturn(top);
+    Page between = namedNote("7", "note_between");
+    between.setParentPageId("6");
+    lenient().when(noteService.getNoteById("7")).thenReturn(between);
+    Page exported = note("<p>a note below two others</p>");
+    exported.setParentPageId("7");
+    stubAnExportOf(exported, exporter);
+    when(htmlUploadImageProcessor.processImagesForExport(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+    return stubExportResource(EXPORT_ID, null);
+  }
+
   private ExportThread exportThread(Identity exporter) {
     return exportThread(exporter, false);
   }
@@ -831,7 +1073,8 @@ public class ExportThreadImagesTest {
 
   private void stubAnExportOf(Page note, Identity exporter) throws Exception {
     when(noteService.getNoteById(NOTE_ID, exporter)).thenReturn(note);
-    when(noteService.getNoteById(NOTE_ID)).thenReturn(note);
+    // read again by an export of selected notes only, for the ancestors
+    lenient().when(noteService.getNoteById(NOTE_ID)).thenReturn(note);
   }
 
   /**

@@ -63,6 +63,7 @@ import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 import io.meeds.notes.rest.model.NoteReorder;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.junit.FixMethodOrder;
@@ -736,6 +737,46 @@ public class TestNoteService extends BaseTest {
     assertNotNull(fetchExportedNotes(exportId));
     assertNull("a fetched export is no longer found", notesExportService.getStatus(exportId, ROOT_IDENTITY.getUserId()));
     assertNotNull(fetchExportedNotes(otherExportId));
+  }
+
+  public void testAnExportNamesTheLinkedAndInsertedNotesItsUserCanView() throws Exception {
+    startSessionAs("root");
+    Wiki portalWiki = getOrCreateWiki(wikiService, PortalConfig.PORTAL_TYPE, PORTAL_NAME);
+    Wiki rootWiki = getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "root");
+    Wiki otherWiki = getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "demo");
+    Page shown = noteService.createNote(rootWiki, "Home", new Page("shown_named_note", "shown_named_note"), ROOT_IDENTITY);
+    // a note of demo's notebook, which root cannot view
+    Page kept = noteService.createNote(otherWiki, "Home", new Page("kept_named_note", "kept_named_note"), new Identity("demo"));
+    String keptLink = "class=\"noteLink\" href=\"/portal/meeds/notes/" + kept.getId() + "\"";
+    Page source = new Page("naming_export_source", "naming_export_source");
+    source.setContent("<p><a class=\"noteLink\" href=\"/portal/meeds/notes/" + shown.getId() + "\">shown link</a></p>"
+        + "<p><a " + keptLink + ">kept link</a></p>"
+        + "<p><content-link class=\"navigationContentLink\">/notes:" + shown.getId() + "</content-link></p>"
+        + "<p><content-link class=\"navigationContentLink\">/notes:" + kept.getId() + "</content-link></p>");
+    source = noteService.createNote(portalWiki, "Home", source, ROOT_IDENTITY);
+
+    byte[] archive = exportNotes(new String[] { source.getId() }, false);
+
+    String notesFile = getNotesFile(readArchiveEntries(archive));
+    String content = new ObjectMapper().readTree(notesFile).get("notes").get(0).get("content").asText();
+    assertTrue(content, content.contains("href=\"//-user-////-root-////-" + shown.getName() + "-//\""));
+    assertTrue(content, content.contains("/notes:" + shown.getName() + "</--content--link-to-insert>"));
+    assertTrue("a refused link stays as written: " + content, content.contains(keptLink));
+    assertTrue(content, content.contains("noteNotFound"));
+    assertFalse(notesFile, notesFile.contains("kept_named_note"));
+    assertFalse(notesFile, notesFile.contains("demo"));
+
+    File zipFile = File.createTempFile("notesExportNaming", ".zip");
+    FileUtils.writeByteArrayToFile(zipFile, archive);
+    noteService.importNotes(zipFile.getPath(), rootWiki.getWikiHome(), "update", ROOT_IDENTITY);
+    assertTrue(zipFile.delete());
+
+    Page imported = noteService.getNoteOfNoteBookByName(PortalConfig.USER_TYPE, "root", source.getName());
+    assertNotNull(imported);
+    assertTrue(imported.getContent(), imported.getContent().contains(keptLink));
+    assertTrue(imported.getContent(), imported.getContent().contains("noteNotFound"));
+    assertTrue(imported.getContent(), imported.getContent().contains("shown link"));
+    assertFalse(imported.getContent(), imported.getContent().contains("/notes:" + kept.getId() + "</content-link>"));
   }
 
   public void testAnExportIsCancelledByItsOwner() throws Exception {

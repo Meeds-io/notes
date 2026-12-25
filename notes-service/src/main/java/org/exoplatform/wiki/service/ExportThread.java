@@ -132,6 +132,9 @@ import io.meeds.notes.model.NotePageProperties;
   // The export this run fills, read once at its start: its id stays its own until the run removes it, or ends it
   private ExportResource                 runExport;
 
+  // The notes already read for this export, by id: null for one its user cannot view
+  private final Map<String, Page>        namedNotes                   = new HashMap<>();
+
   public ExportThread(NoteService noteService,
                       WikiService wikiService,
                       NotesExportService notesExportService,
@@ -284,6 +287,7 @@ import io.meeds.notes.model.NotePageProperties;
             }
             if (note_ == null)
               note_ = note;
+            namedNotes.put(note.getId(), note);
             NoteToExport noteToExport = getNoteToExport(new NoteToExport(note.getId(),
                                                                          note.getName(),
                                                                          note.getOwner(),
@@ -323,6 +327,7 @@ import io.meeds.notes.model.NotePageProperties;
               log.warn("Failed to export note {}: note not find ", noteId);
               continue;
             }
+            namedNotes.put(note.getId(), note);
             NoteToExport noteToExport = new NoteToExport(note.getId(),
                                                          note.getName(),
                                                          note.getOwner(),
@@ -362,6 +367,8 @@ import io.meeds.notes.model.NotePageProperties;
           noteToExport.setParent(getParentOfNoteFromExistingNotes(noteToExport.getAncestors(),
                                                                   allNotesToExport,
                                                                   notesToExportIds));
+          // written in the archive: the ancestors its user can view
+          noteToExport.getAncestors().removeIf(ancestorId -> getViewableNote(ancestorId) == null);
         }
         if (exportResource.getStatus().equals(ExportStatus.CANCELLED.name())) {
           notesExportService.removeExportResource(exportResource);
@@ -485,7 +492,7 @@ import io.meeds.notes.model.NotePageProperties;
      StringBuilder result = new StringBuilder();
      while (matcher.find()) {
        String id = matcher.group(3);
-       Page note = noteService.getNoteById(id);
+       Page note = getViewableNote(id);
        String noteName = "noteNotFound";
        if (note != null) {
          noteName = matcher.group(1) + CONTENT_LINK_TAG_REPLACEMENT + matcher.group(2)
@@ -526,7 +533,9 @@ import io.meeds.notes.model.NotePageProperties;
   }
 
   /**
-   * Recursive method to build the children and parent of a note
+   * Recursive method to build the children and parent of a note, among the notes
+   * the user of the export can view: a note below that the user cannot view is
+   * left out with the notes below it
    *
    * @param note get the note details to be exported
    * @return
@@ -537,7 +546,7 @@ import io.meeds.notes.model.NotePageProperties;
                                                                                           InterruptedException {
 
     try {
-      Page page = noteService.getNoteById(note.getId());
+      Page page = getViewableNote(note.getId());
       if (page != null) {
         note.setProperties(page.getProperties());
         note.setContent(processImagesForExport(page));
@@ -562,12 +571,16 @@ import io.meeds.notes.model.NotePageProperties;
         return null;
       }
     }
-    List<NoteToExport> children = noteService.getChildrenNoteOf(note);
+    List<NoteToExport> children = noteService.getChildrenNoteOf(note)
+                                             .stream()
+                                             .filter(child -> getViewableNote(child.getId()) != null)
+                                             .collect(Collectors.toList());
     for (NoteToExport child : children) {
       child.setParent(note);
     }
     note.setChildren(children);
-    note.setParent(noteService.getParentNoteOf(note));
+    NoteToExport parent = noteService.getParentNoteOf(note);
+    note.setParent(parent == null || getViewableNote(parent.getId()) == null ? null : parent);
     for (NoteToExport child : children) {
       getNoteToExport(child, exportId);
     }
@@ -593,10 +606,10 @@ import io.meeds.notes.model.NotePageProperties;
       
       Page linkedNote = null;
       try {
-        linkedNote = noteService.getNoteById(noteId);
+        linkedNote = getViewableNote(noteId);
       } catch (NumberFormatException e) {
         Page note_ = noteService.getNoteById(note.getId());
-        linkedNote = noteService.getNoteOfNoteBookByName(note_.getWikiType(), note_.getWikiOwner(), noteId);
+        linkedNote = asViewable(noteService.getNoteOfNoteBookByName(note_.getWikiType(), note_.getWikiOwner(), noteId));
       }
       if (linkedNote != null) {
         String noteParams = IMAGE_URL_REPLACEMENT_PREFIX + linkedNote.getWikiType() + IMAGE_URL_REPLACEMENT_SUFFIX
@@ -611,13 +624,24 @@ import io.meeds.notes.model.NotePageProperties;
     return content;
   }
 
-  public List<File> getFilesfromContent(NoteToExport note, List<File> files) throws WikiException {
-    files.addAll(getExportedImageFiles(note.getContent()));
-    List<NoteToExport> children = noteService.getChildrenNoteOf(note);
-    for (NoteToExport child : children) {
-      getFilesfromContent(child, files);
+  /**
+   * Reads a note once for the whole export, which writes it only when its user
+   * can view it.
+   *
+   * @param noteId the id of the note
+   * @return the note, or null when it does not exist, is deleted, or the user of
+   *         the export cannot view it
+   * @throws WikiException when the note cannot be read
+   */
+  private Page getViewableNote(String noteId) throws WikiException {
+    if (!namedNotes.containsKey(noteId)) {
+      namedNotes.put(noteId, asViewable(noteService.getNoteById(noteId)));
     }
-    return files;
+    return namedNotes.get(noteId);
+  }
+
+  private Page asViewable(Page note) {
+    return note != null && !note.isDeleted() && noteService.canViewNote(note, exportData.getIdentity().getUserId()) ? note : null;
   }
 
   private List<File> getExportedImageFiles(String content) {
@@ -829,6 +853,9 @@ import io.meeds.notes.model.NotePageProperties;
       return ancestorsIds;
     }
     Page note = noteService.getNoteById(noteId);
+    if (!namedNotes.containsKey(noteId)) {
+      namedNotes.put(noteId, asViewable(note));
+    }
     String parentId = note.getParentPageId();
 
     if (parentId != null) {
