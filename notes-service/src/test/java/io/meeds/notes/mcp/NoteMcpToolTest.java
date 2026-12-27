@@ -44,6 +44,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
@@ -539,6 +540,61 @@ public class NoteMcpToolTest {
       NoteModel result = runWithConversationAndStaticMocks(() -> tool.getNote(NOTE_ID, null, null, null, null));
 
       assertEquals("<p>@john and <a data-role=\"member\">Members</a> , when?</p><p>@paul</p>", result.htmlContent());
+    }
+  }
+
+  /**
+   * How often a passage quoted from the note get_note returns is found in the
+   * note as stored (EXO-98465), on invented notes the notes editor's CKEditor
+   * wrote: it stores accents, apostrophes and quotes as character references,
+   * which the sanitizer returns otherwise. Searched by its visible words, only
+   * the passage naming a role, returned as a link, is missing. The totals are
+   * those a model of the sanitizer gave; the failure message lists what the
+   * sanitizer itself gives.
+   */
+  @Test
+  public void passagesQuotedFromAReadNoteAreFoundInItsStoredTextByTheirVisibleWords() throws Exception { // NOSONAR
+    JsonNode notes;
+    try (InputStream json = getClass().getResourceAsStream("/quoted-passages/stored-notes.json")) {
+      notes = JSON.readTree(json);
+    }
+    when(identityManager.getIdentity(9L)).thenReturn(new org.exoplatform.social.core.identity.model.Identity("space", "x"));
+    int passages = 0;
+    int wordForWord = 0;
+    int decoded = 0;
+    List<String> missing = new ArrayList<>();
+    StringBuilder report = new StringBuilder();
+    for (JsonNode stored : notes) {
+      String text = stored.get("stored").asString();
+      for (String passage : QuotedPassages.of(readStoredNote(text))) {
+        int exact = QuotedPassages.countWordForWord(text, passage);
+        int unescaped = QuotedPassages.countDecoded(text, passage);
+        int visible = QuotedPassages.countVisibleWords(text, passage);
+        passages++;
+        wordForWord += exact == 1 ? 1 : 0;
+        decoded += unescaped == 1 ? 1 : 0;
+        if (visible == 0) {
+          missing.add(passage);
+        }
+        report.append("%n%s: %d/%d/%d %s".formatted(stored.get("name").asString(), exact, unescaped, visible, passage));
+      }
+    }
+    assertEquals(report.toString(), List.of("Owner: <a data-role=\"member\">Members</a> of the space."), missing);
+    assertEquals(report.toString(), "41 and 66 of 72", "%d and %d of %d".formatted(wordForWord, decoded, passages));
+  }
+
+  /**
+   * @param stored a note's stored content
+   * @return the content get_note returns for it
+   */
+  private String readStoredNote(String stored) throws Exception { // NOSONAR
+    Page note = mockPage(String.valueOf(NOTE_ID), "Note");
+    when(note.getContent()).thenReturn(stored);
+    when(noteService.getNoteByIdAndLang(eq(NOTE_ID), eq(currentIdentity), eq(null), eq(null))).thenReturn(note);
+    when(noteService.canViewNote(note, USER)).thenReturn(true);
+    try (MockedStatic<LinkProvider> links = mockStatic(LinkProvider.class, CALLS_REAL_METHODS)) {
+      links.when(() -> LinkProvider.getGroupRoleLink(eq("member"), eq("9"), any())).thenReturn("<a data-role=\"member\">Members</a>");
+      return runWithConversationAndStaticMocks(() -> tool.getNote(NOTE_ID, null, null, null, null)).htmlContent();
     }
   }
 
