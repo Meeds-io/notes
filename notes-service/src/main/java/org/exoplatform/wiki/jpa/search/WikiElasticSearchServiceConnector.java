@@ -461,7 +461,11 @@ public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConne
 
   /**
    * Maps the search response's hits to search results, each with its index
-   * document id.
+   * document id. A document id that is a number is a note's id, and is the
+   * result's id whatever the document's {@code id} field: an index may hold
+   * default-language documents whose field is a version's id (EXO-98467). A
+   * translation's document id, {@code <note id>-<language>}, is no number: its
+   * result takes the field.
    *
    * @param jsonResponse the search response
    * @return the results, in the hits' order
@@ -494,8 +498,9 @@ public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConne
       String wikiType = (String) hitSource.get("wikiType");
       String wikiOwner = (String) hitSource.get("wikiOwner");
       String owner = (String) hitSource.get("owner");
-      String id = (String) hitSource.get("id");
       Object documentId = ((JSONObject) jsonHit).get("_id");
+      String documentKey = documentId == null ? null : String.valueOf(documentId);
+      String id = StringUtils.isNumeric(documentKey) ? documentKey : (String) hitSource.get("id");
 
       Calendar createdDate = Calendar.getInstance();
       createdDate.setTimeInMillis(Long.parseLong((String) hitSource.get("createdDate")));
@@ -534,7 +539,7 @@ public class WikiElasticSearchServiceConnector extends ElasticSearchServiceConne
         wikiSearchResult.setId(Long.parseLong(id));
       }
       wikiSearchResult.setLang(lang);
-      wikiSearchResult.setDocumentId(documentId == null ? null : String.valueOf(documentId));
+      wikiSearchResult.setDocumentId(documentKey);
       wikiSearchResult.setWikiType(wikiType);
       wikiSearchResult.setWikiOwner(wikiOwner);
       wikiSearchResult.setPageName(pageName);

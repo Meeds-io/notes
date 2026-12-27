@@ -185,6 +185,30 @@ public class WikiElasticSearchServiceConnectorTest extends AbstractKernelTest {
   }
 
   /**
+   * The first document has the key, {@code id}, {@code lang} and dates of one
+   * read from an Elasticsearch 9.4.5 index: a note's default language, its
+   * {@code id} field being a version's id. The second, a translation, is
+   * written from what {@link NoteVersionLanguageIndexingServiceConnector}
+   * indexes.
+   */
+  @Test
+  public void shouldTakeTheNoteIdFromANumericKeyOnly() {
+    utils.when(() -> Utils.html2text(anyString())).thenReturn("");
+
+    List<SearchResult> results = searchServiceConnector.buildWikiResult("""
+        {"hits": {"hits": [
+          {"_id": "274", "_score": 1.0, "_source": {"id": "295", "lang": null, "name": "note", "title": "Note",
+            "wikiType": "group", "createdDate": "1798364850314", "updatedDate": "1798364850314"}},
+          {"_id": "274-fr", "_score": 1.0, "_source": {"id": "296", "lang": "fr", "name": "note", "title": "Note",
+            "wikiType": "group", "createdDate": "1798364850314", "updatedDate": "1798364850314"}}
+        ]}}
+        """);
+
+    assertEquals(List.of(274L, 296L), results.stream().map(SearchResult::getId).toList());
+    assertEquals(List.of("274", "274-fr"), results.stream().map(SearchResult::getDocumentId).toList());
+  }
+
+  /**
    * Runs {@code searchWiki} against the query template the connector ships,
    * {@code notes-search-query.json}, and returns the Elasticsearch statement
    * sent to the client.
