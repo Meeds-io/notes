@@ -514,6 +514,15 @@ public interface NoteService {
   List<PageHistory> getVersionsHistoryOfNote(Page note);
 
   /**
+   * Counts the versions of a note, in every language, without reading them.
+   *
+   * @param note the note
+   * @return the number of versions of the note
+   * @throws WikiException if the note does not exist
+   */
+  long countVersionsOfNote(Page note) throws WikiException;
+
+  /**
    * Retrieves the history version of given note by language
    *
    * @param note the target note id

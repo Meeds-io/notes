@@ -832,6 +832,15 @@ public class NoteDataStorage {
     }
   }
 
+  public long countVersionsOfPage(Page page) throws WikiException {
+    PageEntity pageEntity = fetchPageEntity(page);
+    if (pageEntity == null) {
+      throw new WikiException("Cannot get versions of page " + page.getWikiType() + ":" + page.getWikiOwner() + ":" +
+          page.getName() + " because page does not exist.");
+    }
+    return pageVersionDAO.countVersionsByPage(pageEntity.getId());
+  }
+
   @ExoTransactional
   public PageVersion addPageVersion(Page page, String userName) throws WikiException {
     if (page != null) {

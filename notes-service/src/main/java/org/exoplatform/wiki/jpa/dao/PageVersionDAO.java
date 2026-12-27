@@ -110,6 +110,12 @@ public class PageVersionDAO extends WikiBaseDAO<PageVersionEntity, Long> {
                              .getResultList();
   }
 
+  public long countVersionsByPage(long pageId) {
+    return getEntityManager().createNamedQuery("wikiPageVersion.countVersionsByPage", Long.class)
+                             .setParameter(PAGE_ID_PARAM, pageId)
+                             .getSingleResult();
+  }
+
   public void deletePageVersions(long pageId) {
     List<PageVersionEntity> versions = findVersionsByPage(pageId);
     if (CollectionUtils.isNotEmpty(versions)) {

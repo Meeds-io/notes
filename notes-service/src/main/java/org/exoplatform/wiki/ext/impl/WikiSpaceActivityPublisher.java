@@ -42,7 +42,6 @@ import org.exoplatform.social.core.space.spi.SpaceService;
 import org.exoplatform.social.core.storage.SpaceStorageException;
 import org.exoplatform.wiki.WikiException;
 import org.exoplatform.wiki.model.Page;
-import org.exoplatform.wiki.model.PageHistory;
 import org.exoplatform.wiki.model.WikiType;
 import org.exoplatform.wiki.service.NoteService;
 import org.exoplatform.wiki.service.PageUpdateType;
@@ -142,11 +141,7 @@ public class WikiSpaceActivityPublisher extends PageWikiListener {
     templateParams.put(PAGE_TITLE_KEY, page.getTitle());
     String pageURL = (page.getUrl() == null) ? (spaceUrl != null ? (spaceUrl + "/" + WIKI_PAGE_NAME) : "") : page.getUrl();
     templateParams.put(URL_KEY, pageURL);
-    int versionsTotal = 0;
-    List<PageHistory> versions = noteService.getVersionsHistoryOfNote(page);
-    if (versions != null && !versions.isEmpty()) {
-      versionsTotal = versions.size();
-    }
+    long versionsTotal = noteService.countVersionsOfNote(page);
     templateParams.put(WIKI_PAGE_VERSION, String.valueOf(versionsTotal));
     activity.setMetadataObjectType(Utils.NOTES_METADATA_OBJECT_TYPE);
     activity.setMetadataObjectId(page.getId());
@@ -164,10 +159,7 @@ public class WikiSpaceActivityPublisher extends PageWikiListener {
     templateParams.put(PAGE_EXCERPT, validateExcerpt(excerpt.toString()));
     templateParams.put(org.exoplatform.social.core.BaseActivityProcessorPlugin.TEMPLATE_PARAM_TO_PROCESS, PAGE_EXCERPT);
     if (!PageUpdateType.ADD_PAGE.equals(activityType)) {
-      String verName = null;
-      if (versions != null && !versions.isEmpty()) {
-        verName = String.valueOf(versions.size() + 1);
-      }
+      String verName = versionsTotal > 0 ? String.valueOf(versionsTotal + 1) : null;
       templateParams.put(VIEW_CHANGE_URL_KEY, Utils.getURL(page.getUrl(), verName));
     }
 
