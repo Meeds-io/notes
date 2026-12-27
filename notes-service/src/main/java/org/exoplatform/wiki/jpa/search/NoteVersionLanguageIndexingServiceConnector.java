@@ -48,6 +48,16 @@ public class NoteVersionLanguageIndexingServiceConnector extends WikiPageIndexin
     this.noteService = noteService;
   }
 
+  /**
+   * Builds the search entry of a note's latest version in a language. A
+   * translation's entry holds the version's id and a link to the translation.
+   * The default language's entry has the same key as the one
+   * {@link WikiPageIndexingServiceConnector} writes for the note, and either
+   * may be written last: it holds the note's id and link too.
+   *
+   * @param id the note's id, then {@code -<language>} for a translation
+   * @return the entry, or null when the version isn't found or can't be indexed
+   */
   @Override
   public Document create(String id) {
     if (StringUtils.isBlank(id)) {
@@ -68,7 +78,7 @@ public class NoteVersionLanguageIndexingServiceConnector extends WikiPageIndexin
       Map<String, String> fields = new HashMap<>();
       fields.put("owner", pageVersion.getOwner());
       fields.put("name", page.getName());
-      fields.put("id", pageVersion.getId());
+      fields.put("id", lang == null ? String.valueOf(pageId) : pageVersion.getId());
       // Remove HTML tag when indexing wiki page
       fields.put("content", Utils.html2text(pageVersion.getContent()));
       fields.put("title", pageVersion.getTitle());
@@ -80,8 +90,8 @@ public class NoteVersionLanguageIndexingServiceConnector extends WikiPageIndexin
       fields.put("lang", lang);
       DocumentWithMetadata document = new DocumentWithMetadata();
       document.setId(id);
-      String url = Utils.getPageUrl(page) + "?translation=" + pageVersion.getLang();
-      document.setUrl(url);
+      String url = Utils.getPageUrl(page);
+      document.setUrl(lang == null ? url : url + "?translation=" + pageVersion.getLang());
       document.setLastUpdatedDate(pageVersion.getUpdatedDate());
       document.setPermissions(computePermissions(page));
       document.setFields(fields);
