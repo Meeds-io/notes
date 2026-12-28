@@ -457,7 +457,8 @@ public class NotePageViewService {
    * content as stored; the site's default language and a blank language write
    * the default content. A note with no content yet takes the content as its
    * default content, and also as that language's version when the language
-   * isn't the site's default one. On a site with no languages, the default
+   * isn't the site's default one. The site's default language writes its own
+   * version when the note holds one. On a site with no languages, the default
    * content is written unless the language already has a version.
    */
   private Page persistNotePage(String name,
@@ -519,8 +520,14 @@ public class NotePageViewService {
              || StringUtils.isBlank(pageWithLang.getLang())
              || StringUtils.equals(getDefaultLanguage(), pageWithLang.getLang()) ? null : pageWithLang.getLang();
     }
-    Locale locale = LocaleContextInfo.getLocale(lang.trim().replace('-', '_'));
-    return locale.equals(LocaleContextInfoUtils.getSiteDefaultLocale(site, siteLocales)) ? null : locale.toString();
+    String storedLang = LocaleContextInfo.getLocale(lang.trim().replace('-', '_')).toString();
+    if (!isSiteDefaultLanguage(site, siteLocales, storedLang)) {
+      return storedLang;
+    } else if (noContent) {
+      return null;
+    }
+    Page pageWithLang = getNotePage(pageKey, name, storedLang);
+    return pageWithLang != null && StringUtils.equals(storedLang, pageWithLang.getLang()) ? storedLang : null;
   }
 
   /**
@@ -532,12 +539,28 @@ public class NotePageViewService {
    *                       else the platform's
    */
   public boolean isSiteDefaultLanguage(String pageReference, String lang) {
-    PageKey pageKey = StringUtils.isBlank(pageReference) ? null : PageKey.create(pageReference);
-    PortalConfig site = pageKey == null ? null : getLayoutService().getPortalConfig(pageKey.getType(), pageKey.getId());
-    List<Locale> siteLocales = LocaleContextInfoUtils.getSiteLocales(site);
+    PortalConfig site = getSite(pageReference);
+    return isSiteDefaultLanguage(site, LocaleContextInfoUtils.getSiteLocales(site), lang);
+  }
+
+  /**
+   * @param  pageReference the reference of the window's page
+   *                         ({@code portal::classic::home})
+   * @return               whether the page's site offers languages of its own
+   */
+  public boolean hasSiteLanguages(String pageReference) {
+    return !LocaleContextInfoUtils.getSiteLocales(getSite(pageReference)).isEmpty();
+  }
+
+  private boolean isSiteDefaultLanguage(PortalConfig site, List<Locale> siteLocales, String lang) {
     Locale defaultLocale = siteLocales.isEmpty() ? localeConfigService.getDefaultLocaleConfig().getLocale()
                                                  : LocaleContextInfoUtils.getSiteDefaultLocale(site, siteLocales);
     return StringUtils.equals(defaultLocale.toString(), lang);
+  }
+
+  private PortalConfig getSite(String pageReference) {
+    PageKey pageKey = StringUtils.isBlank(pageReference) ? null : PageKey.create(pageReference);
+    return pageKey == null ? null : getLayoutService().getPortalConfig(pageKey.getType(), pageKey.getId());
   }
 
   /**

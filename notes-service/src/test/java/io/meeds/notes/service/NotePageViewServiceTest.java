@@ -854,6 +854,29 @@ public class NotePageViewServiceTest extends BaseTest { // NOSONAR
   }
 
   /**
+   * A save under the site's default language writes that language's version
+   * when the note holds one, and leaves the default content. The test
+   * platform supports no region-qualified language, so a site cannot take one
+   * as its default here: the stored form of a region-qualified language is
+   * pinned by {@link #testSaveNotePageUnderARegionQualifiedSiteLanguage}. The
+   * mutant that writes the default content for the site's default language
+   * fails on the version's content.
+   */
+  public void testSaveNotePageUnderTheSiteDefaultLanguageWritesItsVersion() throws Exception {
+    String pageNoteName = createSiteNoteSetting("fr", "fr,en");
+    org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+
+    long pageId = Long.parseLong(notePageViewService.saveNotePage(pageNoteName, "bonjour", "fr", administrator).getId());
+    assertEquals(List.of(), noteService.getPageAvailableTranslationLanguages(pageId, false));
+    notePageViewService.createNoteTranslation(pageNoteName, "bonjour version", "fr", administrator);
+
+    notePageViewService.saveNotePage(pageNoteName, "bonjour version 2", "fr", administrator);
+    assertEquals("bonjour version 2", notePageViewService.getNotePage(pageNoteName, "fr").getContent());
+    assertEquals("bonjour", noteService.getNoteByIdAndLang(pageId, null).getContent());
+    assertEquals(List.of("fr"), noteService.getPageAvailableTranslationLanguages(pageId, false));
+  }
+
+  /**
    * On a site with no languages, a save under a language that has no version
    * writes the default content, as before.
    */

@@ -388,6 +388,26 @@ class NotePageViewApplicationSettingsPluginTest {
   }
 
   /**
+   * On a site with languages, a window with no note takes a text written in
+   * a language other than the site's default one, as the drawer does: it
+   * becomes the default content and that language's version, in that order
+   */
+  @Test
+  void testFirstWriteInAnotherSiteLanguageIsTheDefaultContentAndThatVersion() throws Exception {
+    ApplicationSettingsContext context = context(Map.of(), true);
+    when(notePageViewService.hasSiteLanguages(PAGE_REFERENCE)).thenReturn(true);
+    assertDoesNotThrow(() -> plugin.validate(context, Map.of("content", "<p>Bonjour</p>", "lang", "fr")));
+
+    when(cmsService.isSettingNameExists(eq(CONTENT_TYPE), anyString())).thenReturn(false);
+    plugin.apply(context, Map.of("content", "<p>Bonjour</p>", "lang", "fr"));
+    ArgumentCaptor<String> name = ArgumentCaptor.forClass(String.class);
+    verify(cmsService).saveSettingName(eq(CONTENT_TYPE), name.capture(), eq(PAGE_REFERENCE), eq(0L), eq(42L));
+    InOrder inOrder = inOrder(notePageViewService);
+    inOrder.verify(notePageViewService).saveNotePage(name.getValue(), "<p>Bonjour</p>", null, identity);
+    inOrder.verify(notePageViewService).createNoteTranslation(name.getValue(), "<p>Bonjour</p>", "fr", identity);
+  }
+
+  /**
    * The platform's default language, in its stored form, is the default
    * content while the note holds no version in it: two writes in it leave no
    * translation, with a bare code as with a region-qualified one

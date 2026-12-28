@@ -175,7 +175,11 @@ public class NotePageViewApplicationSettingsPlugin implements ApplicationSetting
       toText(settings.get(CONTENT), CONTENT);
     }
     String lang = toLang(settings);
-    if (lang != null && page == null && !isDefaultLanguage(context, lang) && !hasInitialDefaultContent(context)) {
+    if (lang != null
+        && page == null
+        && !isDefaultLanguage(context, lang)
+        && !hasInitialDefaultContent(context)
+        && !notePageViewService.hasSiteLanguages(context.getPageReference())) {
       throw notAccepted(LANG);
     }
   }
@@ -198,7 +202,7 @@ public class NotePageViewApplicationSettingsPlugin implements ApplicationSetting
       return;
     }
     if (isOwned(context, name)) {
-      write(name, content, lang, defaultLanguage, identity);
+      write(name, content, lang, defaultLanguage, page == null && initialPages == null, identity);
     } else {
       String newName = createSetting(context);
       Map<String, String> keys = new LinkedHashMap<>();
@@ -209,7 +213,7 @@ public class NotePageViewApplicationSettingsPlugin implements ApplicationSetting
         notePageViewService.importNotePageData(newName, new NotePageData(initialPages), identity);
         keys.put(DATA_INIT_PREFERENCE, null);
       }
-      write(newName, content, lang, defaultLanguage, identity);
+      write(newName, content, lang, defaultLanguage, page == null && initialPages == null, identity);
       applicationSettingsService.markOwner(context, keys);
     }
   }
@@ -332,15 +336,21 @@ public class NotePageViewApplicationSettingsPlugin implements ApplicationSetting
    * A language the note holds no version in is written as the default
    * content when it is the default language of the page's site (the
    * platform's on a site with no languages); every other language is written
-   * as that language's version
+   * as that language's version. A note with no content yet takes a text
+   * written in another language as its default content and as that
+   * language's version, as the drawer's save does.
    */
   private void write(String name,
                      String content,
                      String lang,
                      boolean defaultLanguage,
+                     boolean noContent,
                      Identity identity) throws IllegalAccessException, ObjectNotFoundException {
-    if (lang == null || (defaultLanguage && getVersion(name, lang, identity) == null)) {
+    if (lang == null || (defaultLanguage && (noContent || getVersion(name, lang, identity) == null))) {
       notePageViewService.saveNotePage(name, content, null, identity);
+    } else if (noContent) {
+      notePageViewService.saveNotePage(name, content, null, identity);
+      notePageViewService.createNoteTranslation(name, content, lang, identity);
     } else {
       notePageViewService.createNoteTranslation(name, content, lang, identity);
     }
