@@ -578,6 +578,28 @@ public class NotePageViewServiceTest extends BaseTest { // NOSONAR
     assertEquals(pageContentEn, notePage.getContent());
   }
 
+  /**
+   * A Block of content of a site page belongs to no space: a text holding an
+   * email address, which matches the mention pattern, saves as plain text and
+   * as a mail link. The first save creates the note without an author, so only
+   * the next one, an update by its writer, reaches the mention notification.
+   */
+  @SneakyThrows
+  public void testSaveNotePageWithAnEmailAddress() {
+    createUser(USERNAME);
+    String pageReference = createPage(PAGE_NAME_PREFIX + RANDOM.nextLong(), USERS_GROUP, ADMINISTRATORS_GROUP);
+    String pageNoteName = PAGE_NOTE_NAME_PREFIX + RANDOM.nextLong();
+    cmsService.saveSettingName(NotePageViewService.CMS_CONTENT_TYPE, pageNoteName, pageReference, 0l, USER_IDENTITY_ID);
+
+    String plainEmail = "<p>Write to john.doe@example.com</p>";
+    notePageViewService.saveNotePage(pageNoteName, plainEmail, null, registerAdministratorUser(USERNAME));
+    assertEquals(plainEmail, notePageViewService.getNotePage(pageNoteName, null, registerInternalUser(USERNAME)).getContent());
+
+    String mailLink = "<p>Write to <a href=\"mailto:jane.doe@example.com\">jane.doe@example.com</a></p>";
+    notePageViewService.saveNotePage(pageNoteName, mailLink, null, registerAdministratorUser(USERNAME));
+    assertEquals(mailLink, notePageViewService.getNotePage(pageNoteName, null, registerInternalUser(USERNAME)).getContent());
+  }
+
   @SneakyThrows
   public void testGetNotePageNoLang() {
     String pageReference = createPage(PAGE_NAME_PREFIX + RANDOM.nextLong(), USERS_GROUP, ADMINISTRATORS_GROUP);
