@@ -1613,8 +1613,13 @@ public class NotesRestServiceTest extends AbstractKernelTest {
     assertEquals(Response.Status.OK.getStatusCode(), notesRestService.importNote("13", "own", "overwrite").getStatus());
     verify(noteService).importNotes("own.zip", parent, "overwrite", identity);
 
+    // The caller sees the note: the refused import answers 403
     doThrow(new IllegalAccessException()).when(noteService).importNotes("own.zip", parent, "update", identity);
-    assertEquals(Response.Status.UNAUTHORIZED.getStatusCode(),
+    assertEquals(Response.Status.FORBIDDEN.getStatusCode(),
                  notesRestService.importNote("13", "own", "update").getStatus());
+    // A note the caller can't read keeps its answer
+    when(noteService.getNoteById("14", identity)).thenThrow(new IllegalAccessException());
+    assertEquals(Response.Status.UNAUTHORIZED.getStatusCode(),
+                 notesRestService.importNote("14", "own", "update").getStatus());
   }
 }

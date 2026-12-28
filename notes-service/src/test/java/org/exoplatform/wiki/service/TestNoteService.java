@@ -28,7 +28,9 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
@@ -1435,6 +1437,76 @@ public class TestNoteService extends BaseTest {
     }
   }
 
+  public void testImportGoesOnWhenACreationListenerFails() throws Exception {
+    Space space = createMarySpace("importFailingCreation97346", false);
+    Wiki wiki = getOrCreateWiki(wikiService, PortalConfig.GROUP_TYPE, space.getGroupId());
+    List<String> heard = new ArrayList<>();
+    PageWikiListener failing = new PageWikiListener() {
+      @Override
+      public void postAddPage(String wikiType, String wikiOwner, String pageId, Page page) {
+        throw new IllegalStateException("A listener that fails");
+      }
+    };
+    // Registered after the failing one: still called
+    PageWikiListener following = new PageWikiListener() {
+      @Override
+      public void postAddPage(String wikiType, String wikiOwner, String pageId, Page page) {
+        heard.add(page.getName());
+      }
+    };
+    File notesFile = File.createTempFile("notesExport_creation97346", ".json");
+    Files.writeString(notesFile.toPath(),
+                      "{\"notes\":[{\"name\":\"first97346\",\"title\":\"first97346\",\"content\":\"first\"},"
+                          + "{\"name\":\"second97346\",\"title\":\"second97346\",\"content\":\"second\"}]}");
+    wikiService.addComponentPlugin(failing);
+    wikiService.addComponentPlugin(following);
+    try {
+      noteService.importNotes(List.of(notesFile.getPath()), wiki.getWikiHome(), "update", ROOT_IDENTITY);
+      assertNotNull(spaceNote(space, "first97346"));
+      assertNotNull(spaceNote(space, "second97346"));
+      assertEquals(List.of("first97346", "second97346"), heard);
+    } finally {
+      removePageListeners(failing, following);
+      Files.deleteIfExists(notesFile.toPath());
+    }
+  }
+
+  public void testImportGoesOnWhenAnUpdateListenerFails() throws Exception {
+    Space space = createMarySpace("importFailingUpdate97346", false);
+    Wiki wiki = getOrCreateWiki(wikiService, PortalConfig.GROUP_TYPE, space.getGroupId());
+    String first = noteService.createNote(wiki, "Home", new Page("first97346", "first97346"), ROOT_IDENTITY).getName();
+    String second = noteService.createNote(wiki, "Home", new Page("second97346", "second97346"), ROOT_IDENTITY).getName();
+    List<String> heard = new ArrayList<>();
+    PageWikiListener failing = new PageWikiListener() {
+      @Override
+      public void postUpdatePage(String wikiType, String wikiOwner, String pageId, Page page, PageUpdateType wikiUpdateType) {
+        throw new IllegalStateException("A listener that fails");
+      }
+    };
+    // Registered after the failing one: still called
+    PageWikiListener following = new PageWikiListener() {
+      @Override
+      public void postUpdatePage(String wikiType, String wikiOwner, String pageId, Page page, PageUpdateType wikiUpdateType) {
+        heard.add(page.getName());
+      }
+    };
+    File notesFile = File.createTempFile("notesExport_update97346", ".json");
+    Files.writeString(notesFile.toPath(),
+                      "{\"notes\":[{\"name\":" + jsonString(first) + ",\"title\":\"first renamed\",\"content\":\"\"},"
+                          + "{\"name\":" + jsonString(second) + ",\"title\":\"second renamed\",\"content\":\"\"}]}");
+    wikiService.addComponentPlugin(failing);
+    wikiService.addComponentPlugin(following);
+    try {
+      noteService.importNotes(List.of(notesFile.getPath()), wiki.getWikiHome(), "update", ROOT_IDENTITY);
+      assertEquals("first renamed", spaceNote(space, first).getTitle());
+      assertEquals("second renamed", spaceNote(space, second).getTitle());
+      assertTrue(heard.containsAll(List.of(first, second)));
+    } finally {
+      removePageListeners(failing, following);
+      Files.deleteIfExists(notesFile.toPath());
+    }
+  }
+
   // The publisher of the space activities, as the product registers it
   private PageWikiListener addActivityPublisher() {
     PageWikiListener publisher =
@@ -1507,9 +1579,30 @@ public class TestNoteService extends BaseTest {
     }
   }
 
+  /**
+   * An archive with an entry leading outside the folder of the import is refused.
+   */
+  public void testImportRefusesAnEntryLeadingOutsideItsFolder() throws Exception {
+    String initialTempFolder = System.getProperty("java.io.tmpdir");
+    File tempFolder = Files.createTempDirectory("notesImportRefused97346").toFile();
+    File zip = createNotesImportZip("imported_refused97346", "content", Map.of("../outside97346.txt", new byte[] { 1 }));
+    System.setProperty("java.io.tmpdir", tempFolder.getPath());
+    try {
+      Page home = getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "root").getWikiHome();
+      assertThrows(IOException.class, () -> noteService.importNotes(zip.getPath(), home, "update", ROOT_IDENTITY));
+      // Nothing is written beside the folder of the import, and the folder is removed
+      assertArrayEquals(new String[0], tempFolder.list());
+      assertNull(noteService.getNoteOfNoteBookByName(PortalConfig.USER_TYPE, "root", "imported_refused97346"));
+    } finally {
+      System.setProperty("java.io.tmpdir", initialTempFolder);
+      assertTrue(zip.delete());
+      FileUtils.deleteDirectory(tempFolder);
+    }
+  }
+
   public void testImportSavesTheFeaturedImageOfItsArchive() throws Exception {
     String json = "{\"exportDate\":1,\"notes\":[{\"name\":\"featured97346\",\"title\":\"featured97346\",\"content\":\"featured\","
-        + "\"properties\":{\"featuredImage\":{\"id\":97346}}}]}";
+        + "\"properties\":{\"featuredImage\":{\"id\":97346,\"uploadId\":\"upload97346\"}}}]}";
     // The last export file of the archive is the one read
     File zip = createNotesImportZip("unread97346",
                                     "unread",
@@ -1517,6 +1610,9 @@ public class TestNoteService extends BaseTest {
                                            json.getBytes(StandardCharsets.UTF_8),
                                            "featuredImages/97346.png",
                                            new byte[] { 1, 2, 3 }));
+    UploadService uploadService = mock(UploadService.class);
+    Object realUploadService = ReflectionTestUtils.getField(noteService, "uploadService");
+    ReflectionTestUtils.setField(noteService, "uploadService", uploadService);
     try {
       Page home = getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "root").getWikiHome();
       noteService.importNotes(zip.getPath(), home, "update", ROOT_IDENTITY);
@@ -1525,7 +1621,10 @@ public class TestNoteService extends BaseTest {
       Page read = noteService.getNoteByIdAndLang(Long.parseLong(imported.getId()), ROOT_IDENTITY, null, null);
       Long imageId = read.getProperties().getFeaturedImage().getId();
       assertEquals(3, fileService.getFile(imageId).getFileInfo().getSize());
+      // The upload the note of the archive names is not read
+      verify(uploadService, never()).getUploadResource(anyString());
     } finally {
+      ReflectionTestUtils.setField(noteService, "uploadService", realUploadService);
       assertTrue(zip.delete());
     }
   }

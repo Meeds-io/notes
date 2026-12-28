@@ -1540,7 +1540,7 @@ public class NoteServiceImpl implements NoteService {
       File notesFile = new File(notesFilePath);
       ImportList notes = mapper.readValue(notesFile, new TypeReference<ImportList>() {
       });
-      clearActivityAndAttachmentType(notes.getNotes());
+      clearActivityAttachmentTypeAndCoverUpload(notes.getNotes());
       Wiki wiki = wikiService.getWikiByTypeAndOwner(parent.getWikiType(), parent.getWikiOwner());
       if (StringUtils.isNotEmpty(conflict) && (conflict.equals("replaceAll"))) {
         List<Page> notesTodelete = getAllNotes(parent);
@@ -2146,10 +2146,9 @@ public class NoteServiceImpl implements NoteService {
     for (PageWikiListener l : listeners) {
       try {
         l.postUpdatePage(wikiType, wikiOwner, pageId, page, wikiUpdateType);
-      } catch (WikiException e) {
-        if (log.isWarnEnabled()) {
-          log.warn(String.format("Executing listener [%s] on [%s] failed", l, page.getName()), e);
-        }
+      } catch (Exception e) {
+        // The note is already stored: a failing listener doesn't stop the others
+        log.warn("Executing listener [{}] on [{}] failed", l, page.getName(), e);
       }
     }
   }
@@ -2159,10 +2158,9 @@ public class NoteServiceImpl implements NoteService {
     for (PageWikiListener l : listeners) {
       try {
         l.postAddPage(wikiType, wikiOwner, pageId, page);
-      } catch (WikiException e) {
-        if (log.isWarnEnabled()) {
-          log.warn(String.format("Executing listener [%s] on [%s] failed", l, page.getName()), e);
-        }
+      } catch (Exception e) {
+        // The note is already stored: a failing listener doesn't stop the others
+        log.warn("Executing listener [{}] on [{}] failed", l, page.getName(), e);
       }
     }
   }
@@ -2404,14 +2402,19 @@ public class NoteServiceImpl implements NoteService {
   }
 
   // A note created by the import has no activity and isn't published by it.
-  // Its images are attached to it as a note's.
-  private void clearActivityAndAttachmentType(List<Page> notes) {
+  // Its images are attached to it as a note's, and its cover is the image file
+  // the archive carries, never an upload.
+  private void clearActivityAttachmentTypeAndCoverUpload(List<Page> notes) {
     if (notes != null) {
       for (Page note : notes) {
         note.setActivityId(null);
         note.setToBePublished(false);
         note.setAttachmentObjectType(null);
-        clearActivityAndAttachmentType(note.getChildren());
+        NotePageProperties properties = note.getProperties();
+        if (properties != null && properties.getFeaturedImage() != null) {
+          properties.getFeaturedImage().setUploadId(null);
+        }
+        clearActivityAttachmentTypeAndCoverUpload(note.getChildren());
       }
     }
   }
