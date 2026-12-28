@@ -35,22 +35,22 @@ public enum NotePassageRefusal {
   /** The passage, or the new text, spans more than one paragraph, item, title or cell. */
   SEVERAL_BLOCKS,
 
-  /** The passage shares words with the passage of an earlier change. */
+  /** The passage shares words with the one of an earlier change, or touches it. */
   OVERLAP,
 
   /** The new text reads as the passage does. */
   NO_CHANGE,
 
-  /** The new text formats words it leaves unchanged. */
+  /** The note can't show the new text with its formatting or its line breaks. */
   FORMATTING,
 
   /** The new text brings an image, or a tag no change may add. */
   UNSUPPORTED_MARKUP,
 
-  /** A link would end up on other words than the new text says. */
+  /** A link would be lost, or change its words without the new text saying so. */
   LINK_MOVED,
 
-  /** No paragraph can be added after the passage: a cell, a caption or code holds it. */
+  /** No paragraph can be added after the passage: a cell, a caption or code holds it, or other blocks follow it in the same one. */
   NO_PLACE_FOR_PARAGRAPH
 
 }

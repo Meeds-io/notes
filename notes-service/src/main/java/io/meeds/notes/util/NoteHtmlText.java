@@ -21,11 +21,15 @@ package io.meeds.notes.util;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -46,7 +50,7 @@ import io.meeds.notes.model.NoteHtmlTag;
  */
 public final class NoteHtmlText {
 
-  /** Stands in the text for each tag that starts or ends a block. */
+  /** Stands in the text for each tag that starts or ends a block, or hides what it holds. */
   public static final char         BLOCK_END   = '\u0000';
 
   private static final Set<String> BLOCK_NAMES = Set.of("address", "article", "aside", "blockquote", "caption", "center",
@@ -55,10 +59,16 @@ public final class NoteHtmlText {
                                                         "ol", "p", "pre", "section", "summary", "table", "tbody", "td", "tfoot",
                                                         "th", "thead", "tr", "ul");
 
+  /** The elements a reader sees nothing of: a content link holds its target. */
+  private static final Set<String> HIDDEN_NAMES = Set.of("content-link", "script", "style");
+
+  /** A name written after « @ », a full stop or a hyphen within it included. */
+  private static final Pattern     MENTION     = Pattern.compile("@[\\w:]+(?:[.-][\\w:]+)*");
+
   /** A comment, a tag, a character reference or one character. */
   private static final Pattern     TOKEN       =
-                                         Pattern.compile("<!--[\\s\\S]*?-->"
-                                             + "|</?([a-zA-Z][a-zA-Z0-9:-]*)(?:\"[^\"]*+\"|'[^']*+'|[^'\">]++)*+>"
+                                         Pattern.compile("<!--[\\s\\S]*?(?:-->|\\z)"
+                                             + "|</?([a-zA-Z][a-zA-Z0-9:-]*)(?:\"[^\"]*+\"|'[^']*+'|[^'\"<>]++)*+>"
                                              + "|&(?:#\\d+|#[xX][0-9a-fA-F]+|\\w+);"
                                              + "|[\\s\\S]");
 
@@ -74,6 +84,9 @@ public final class NoteHtmlText {
 
   private int[]                    ends;
 
+  /** How many line breaks each space stands for, for those that hold one. */
+  private final Map<Integer, Integer> breaks   = new HashMap<>();
+
   /**
    * @param html a note's HTML, or a passage of it
    */
@@ -82,9 +95,19 @@ public final class NoteHtmlText {
     this.starts = new int[this.html.length() + 1];
     this.ends = new int[this.html.length() + 1];
     Matcher token = TOKEN.matcher(this.html);
+    String hidden = null;
     while (token.find()) {
-      if (token.group(1) != null) {
-        readTag(token);
+      String name = StringUtils.lowerCase(token.group(1), Locale.ROOT);
+      if (hidden != null) {
+        // nothing in it is read, up to its closing tag
+        if (hidden.equals(name) && token.group().startsWith("</")) {
+          hidden = null;
+        }
+      } else if (HIDDEN_NAMES.contains(StringUtils.defaultString(name))) {
+        hidden = token.group().startsWith("</") ? null : name;
+        append(String.valueOf(BLOCK_END), token.start(), token.end());
+      } else if (name != null) {
+        readTag(token, name);
       } else if (!token.group().startsWith("<!--")) {
         readCharacter(token);
       }
@@ -172,7 +195,8 @@ public final class NoteHtmlText {
 
   /**
    * Finds a text within the blocks of this one. A part of a word doesn't
-   * count: « 10 January » isn't found in « 110 January ».
+   * count: « 10 January » isn't found in « 110 January », nor « @john » in
+   * « @john.doe ».
    *
    * @param words the text, as {@link #getWords()} gives it
    * @return where each occurrence starts in the visible text
@@ -185,12 +209,102 @@ public final class NoteHtmlText {
     String visible = getText();
     int place = visible.indexOf(words);
     while (place >= 0) {
-      if (!isInsideWord(visible, place) && !isInsideWord(visible, place + words.length())) {
+      if (!isInsideWord(visible, place) && !isInsideWord(visible, place + words.length())
+          && !isInsideMention(visible, place) && !isInsideMention(visible, place + words.length())) {
         places.add(place);
       }
       place = visible.indexOf(words, place + 1);
     }
     return places;
+  }
+
+  /**
+   * @return the elements that start or end no block, in the order they open
+   */
+  public List<NoteHtmlElement> getInlineElements() {
+    return elements.stream()
+                   .filter(element -> !isBlock(element.name()))
+                   .sorted(Comparator.comparingInt(element -> element.open().start()))
+                   .toList();
+  }
+
+  /**
+   * @param from the first character of a part of the visible text
+   * @param to its end, exclusive
+   * @return the inline elements that hold some of it, in the order they open
+   */
+  public List<NoteHtmlElement> getInlineElements(int from, int to) {
+    return getInlineElements().stream()
+                              .filter(element -> element.open().textIndex() < to && element.close().textIndex() > from)
+                              .toList();
+  }
+
+  /**
+   * @param index a character of the visible text
+   * @return the inline elements that hold it, in the order they open
+   */
+  public List<NoteHtmlElement> getInlineElementsAt(int index) {
+    return getInlineElements(index, index + 1);
+  }
+
+  /**
+   * @param index a character of the visible text
+   * @return whether it is a space, or a line break
+   */
+  public boolean isSpace(int index) {
+    return text.charAt(index) == ' ';
+  }
+
+  /**
+   * @param from the first character of a part of the visible text
+   * @param to its end, exclusive
+   * @return how many line breaks it holds
+   */
+  public int countBreaks(int from, int to) {
+    return breaks.entrySet()
+                 .stream()
+                 .filter(entry -> entry.getKey() >= from && entry.getKey() < to)
+                 .mapToInt(Map.Entry::getValue)
+                 .sum();
+  }
+
+  /**
+   * Writes a part of the text as HTML: its characters as they were written, a
+   * lone « &lt; » or « &amp; » escaped, each in the inline elements asked for
+   * that hold it. Every element it opens, it closes.
+   *
+   * @param from where the part starts in the visible text
+   * @param to where it ends, exclusive
+   * @param kept tells the elements to write
+   * @return the HTML
+   */
+  public String write(int from, int to, Predicate<NoteHtmlElement> kept) {
+    List<NoteHtmlElement> around = getInlineElements(from, to).stream().filter(kept).toList();
+    List<NoteHtmlElement> opened = new ArrayList<>();
+    StringBuilder written = new StringBuilder();
+    for (int i = from; i < to; i++) {
+      int index = i;
+      List<NoteHtmlElement> wanted = around.stream().filter(element -> element.holds(index, index + 1)).toList();
+      int same = 0;
+      while (same < Math.min(opened.size(), wanted.size()) && opened.get(same).equals(wanted.get(same))) {
+        same++;
+      }
+      while (opened.size() > same) {
+        written.append(opened.removeLast().close().source());
+      }
+      for (NoteHtmlElement element : wanted.subList(same, wanted.size())) {
+        written.append(element.open().source());
+        opened.add(element);
+      }
+      // a character written as a reference may stand for two of the text
+      if (i == from || starts[i] != starts[i - 1]) {
+        written.append(writeCharacter(i));
+      }
+    }
+    while (!opened.isEmpty()) {
+      written.append(opened.removeLast().close().source());
+    }
+    return written.toString();
   }
 
   /**
@@ -206,11 +320,14 @@ public final class NoteHtmlText {
    * space, any other leaves the text as it is.
    *
    * @param token the tag found
+   * @param name its name, in lower case
    */
-  private void readTag(Matcher token) {
-    String name = token.group(1).toLowerCase(Locale.ROOT);
+  private void readTag(Matcher token, String name) {
     if ("br".equals(name)) {
       append(" ", token.start(), token.end());
+      if (!text.isEmpty() && isSpace(text.length() - 1)) {
+        breaks.merge(text.length() - 1, 1, Integer::sum);
+      }
       return;
     }
     boolean closing = token.group().startsWith("</");
@@ -239,7 +356,7 @@ public final class NoteHtmlText {
   private void readCharacter(Matcher token) {
     String value = token.group();
     String shown = value.length() > 1 && value.charAt(0) == '&' ? Parser.unescapeEntities(value, false) : value;
-    append(StringUtils.isBlank(shown) || "\u00a0".equals(shown) ? " " : shown, token.start(), token.end());
+    append(shown.codePoints().allMatch(NoteHtmlText::isSpaceCharacter) ? " " : shown, token.start(), token.end());
   }
 
   /**
@@ -294,6 +411,48 @@ public final class NoteHtmlText {
         }
       }
     }
+  }
+
+  /**
+   * @param index a character of the visible text
+   * @return its HTML
+   */
+  private String writeCharacter(int index) {
+    if (breaks.containsKey(index)) {
+      return "<br />".repeat(breaks.get(index));
+    }
+    String source = html.substring(starts[index], ends[index]);
+    if ("<".equals(source)) {
+      return "&lt;";
+    }
+    return "&".equals(source) ? "&amp;" : source;
+  }
+
+  /**
+   * @param character a character
+   * @return whether it shows as a space, one that doesn't break included
+   */
+  private static boolean isSpaceCharacter(int character) {
+    return Character.isWhitespace(character) || Character.isSpaceChar(character);
+  }
+
+  /**
+   * @param text a text
+   * @param index a place between two of its characters
+   * @return whether it is within the name of a mention
+   */
+  private static boolean isInsideMention(String text, int index) {
+    int start = index;
+    while (start > 0 && text.charAt(start - 1) != ' ' && text.charAt(start - 1) != BLOCK_END) {
+      start--;
+    }
+    Matcher mention = MENTION.matcher(text).region(start, text.length());
+    while (mention.find() && mention.start() < index) {
+      if (mention.end() > index) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static boolean isSeparator(char character) {

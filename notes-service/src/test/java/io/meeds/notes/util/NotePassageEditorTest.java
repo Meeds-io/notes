@@ -18,12 +18,14 @@
  */
 package io.meeds.notes.util;
 
-import static org.junit.Assert.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
 import io.meeds.notes.constant.NotePassageRefusal;
 import io.meeds.notes.model.NotePassageChange;
@@ -33,12 +35,12 @@ import io.meeds.notes.model.NotePassageChanges;
  * Pins what a change of a passage writes in a note's stored HTML, and what is
  * refused (EXO-98465).
  */
-public class NotePassageEditorTest {
+class NotePassageEditorTest {
 
   private static final String LINK = "<p>Read the <a href=\"https://example.org/plan?year=2027&amp;view=full\">full plan</a> first.</p>";
 
   @Test
-  public void onlyTheWordsThatDifferAreRewritten() {
+  void onlyTheWordsThatDifferAreRewritten() {
     assertChanged("<p>The launch is planned for <strong>17 January</strong>, not before.</p>",
                   "<p>The launch is planned for <strong>10 January</strong>, not before.</p>",
                   "The launch is planned for 10 January, not before.",
@@ -46,7 +48,7 @@ public class NotePassageEditorTest {
   }
 
   @Test
-  public void thePassageMayBeQuotedWithItsTagsAndItsBlock() {
+  void thePassageMayBeQuotedWithItsTagsAndItsBlock() {
     assertChanged("<p>The launch is planned for <strong>17 January</strong>, not before.</p>",
                   "<p>The launch is planned for <strong>10 January</strong>, not before.</p>",
                   "<p>planned for <strong>10 January</strong></p>",
@@ -54,7 +56,7 @@ public class NotePassageEditorTest {
   }
 
   @Test
-  public void charactersStoredAsReferencesAreFoundAndTheOthersStay() {
+  void charactersStoredAsReferencesAreFoundAndTheOthersStay() {
     assertChanged("<p>L&#39;&eacute;quipe se r&eacute;unit chaque mardi &agrave; 10 h.</p>",
                   "<p>L&#39;&eacute;quipe se r&eacute;unit chaque lundi &agrave; 10 h.</p>",
                   "L&#39;équipe se réunit chaque lundi à 10 h.",
@@ -62,7 +64,7 @@ public class NotePassageEditorTest {
   }
 
   @Test
-  public void nonBreakingSpacesReadAsSpacesAndStay() {
+  void nonBreakingSpacesReadAsSpacesAndStay() {
     assertChanged("<p>Prix&nbsp;: 45&nbsp;500&nbsp;euros.</p>",
                   "<p>Prix&nbsp;: 42&nbsp;500&nbsp;euros.</p>",
                   "Prix : 42 500 euros.",
@@ -70,12 +72,12 @@ public class NotePassageEditorTest {
   }
 
   @Test
-  public void aLoneAngleBracketOrAmpersandIsEscaped() {
+  void aLoneAngleBracketOrAmpersandIsEscaped() {
     assertChanged("<p>The rule is a &lt; b &amp; c.</p>", "<p>The rule is simple.</p>", "is simple.", "is a < b & c.");
   }
 
   @Test
-  public void formattingAddedOnNewWordsIsWritten() {
+  void formattingAddedOnNewWordsIsWritten() {
     assertChanged("<p>The review is in <strong>March</strong>.</p>",
                   "<p>The review is late.</p>",
                   "The review is late.",
@@ -83,22 +85,25 @@ public class NotePassageEditorTest {
   }
 
   @Test
-  public void aBoldPassageReplacedWholeStaysBold() {
+  void aBoldPassageReplacedWholeStaysBold() {
     assertChanged("<p>Now: <strong>done</strong>!</p>", "<p>Now: <strong>late</strong>!</p>", "late", "done");
   }
 
   @Test
-  public void anElementLeftWithNoWordGoes() {
-    assertChanged("<p>The step is next.</p>", "<p>The <em>big</em> step is next.</p>", "The big step is next.", "The step is next.");
+  void anElementLeftWithNoWordGoes() {
+    assertChanged("<p>The step is next.</p>",
+                  "<p>The <em>big</em> step is next.</p>",
+                  "The big step is next.",
+                  "The step is next.");
   }
 
   @Test
-  public void anEmptyAnchorTheNoteHeldStays() {
+  void anEmptyAnchorTheNoteHeldStays() {
     assertChanged("<p><a id=\"top\"></a>New title</p>", "<p><a id=\"top\"></a>Old title</p>", "Old title", "New title");
   }
 
   @Test
-  public void anImageStaysWhenTheWordsAroundItChange() {
+  void anImageStaysWhenTheWordsAroundItChange() {
     assertChanged("<p>Our old logo: <img src=\"/a.png\" /> was final.</p>",
                   "<p>The new logo: <img src=\"/a.png\" /> is final.</p>",
                   "The new logo: is final.",
@@ -106,12 +111,12 @@ public class NotePassageEditorTest {
   }
 
   @Test
-  public void aLinkKeepsItsPlaceWhenItsWordsStay() {
+  void aLinkKeepsItsPlaceWhenItsWordsStay() {
     assertChanged(LINK.replace("first", "today"), LINK, "Read the full plan first.", "Read the full plan today.");
   }
 
   @Test
-  public void aLinkQuotedTakesItsNewWords() {
+  void aLinkQuotedTakesItsNewWords() {
     assertChanged(LINK.replace("full plan", "complete plan"),
                   LINK,
                   "the <a href=\"https://example.org/plan?year&#61;2027&amp;view&#61;full\" rel=\"nofollow\">full plan</a> first",
@@ -119,12 +124,12 @@ public class NotePassageEditorTest {
   }
 
   @Test
-  public void aLinkThatWouldChangeItsWordsUnsaidIsRefused() {
+  void aLinkThatWouldChangeItsWordsUnsaidIsRefused() {
     assertRefused(NotePassageRefusal.LINK_MOVED, LINK, "Read the full plan first.", "Read the short summary first.");
   }
 
   @Test
-  public void aLinkRemovedIsRefused() {
+  void aLinkRemovedIsRefused() {
     assertRefused(NotePassageRefusal.LINK_MOVED,
                   LINK,
                   "Read the <a href=\"https://example.org/plan?year=2027&amp;view=full\">full plan</a> first.",
@@ -132,7 +137,7 @@ public class NotePassageEditorTest {
   }
 
   @Test
-  public void aPassageOfTwoBlocksIsRefused() {
+  void aPassageOfTwoBlocksIsRefused() {
     String stored = "<p>One two.</p>\n<p>Three four.</p>";
     assertRefused(NotePassageRefusal.SEVERAL_BLOCKS, stored, "<p>One two.</p><p>Three four.</p>", "Five.");
     assertRefused(NotePassageRefusal.SEVERAL_BLOCKS, stored, "One two.", "<p>Five.</p><p>Six.</p>");
@@ -140,7 +145,7 @@ public class NotePassageEditorTest {
   }
 
   @Test
-  public void aPassageNotFoundOnceIsRefused() {
+  void aPassageNotFoundOnceIsRefused() {
     String stored = "<table><tr><td>10 January</td><td>10 January</td><td>110 March</td></tr></table>";
     assertRefused(NotePassageRefusal.FOUND_SEVERAL_TIMES, stored, "10 January", "17 January");
     assertRefused(NotePassageRefusal.NOT_FOUND, stored, "12 January", "17 January");
@@ -148,16 +153,15 @@ public class NotePassageEditorTest {
   }
 
   @Test
-  public void aChangeThatSaysNothingNewIsRefused() {
+  void aChangeThatSaysNothingNewIsRefused() {
     String stored = "<p>One <b>two</b>.</p>";
     assertRefused(NotePassageRefusal.NO_CHANGE, stored, "One two.", "One two.");
-    assertRefused(NotePassageRefusal.FORMATTING, stored, "One two.", "<em>One</em> two.");
     assertRefused(NotePassageRefusal.EMPTY, stored, "One two.", "<p>&nbsp;</p>");
     assertRefused(NotePassageRefusal.EMPTY, stored, " ", "One");
   }
 
   @Test
-  public void anImageOrAScriptIsNeverAdded() {
+  void anImageOrAScriptIsNeverAdded() {
     String stored = "<p>One two.</p>";
     assertRefused(NotePassageRefusal.UNSUPPORTED_MARKUP, stored, "One two.", "One <img src=\"/b.png\"> three.");
     assertRefused(NotePassageRefusal.UNSUPPORTED_MARKUP, stored, "One two.", "One <script>x</script> three.");
@@ -167,13 +171,13 @@ public class NotePassageEditorTest {
   }
 
   @Test
-  public void aParagraphIsAddedAfterTheBlockOfThePassage() {
+  void aParagraphIsAddedAfterTheBlockOfThePassage() {
     assertAdded("<h2>Plan</h2>\n<p>New <em>line</em>.</p><p>One.</p>", "<h2>Plan</h2><p>One.</p>", "Plan", "<p>New <em>line</em>.</p>");
     assertAdded("<ul><li>One<ul><li>In</li></ul></li>\n<li>Two</li></ul>", "<ul><li>One<ul><li>In</li></ul></li></ul>", "One", "Two");
   }
 
   @Test
-  public void noParagraphIsAddedAfterACellOrCode() {
+  void noParagraphIsAddedAfterACellOrCode() {
     for (String stored : List.of("<table><tr><td>One</td></tr></table>", "<pre><code>One</code></pre>", "One")) {
       assertEquals(Map.of(0, NotePassageRefusal.NO_PLACE_FOR_PARAGRAPH),
                    NotePassageEditor.apply(stored, List.of(new NotePassageChange("One", "Two", true))).refusals());
@@ -181,7 +185,7 @@ public class NotePassageEditorTest {
   }
 
   @Test
-  public void theChangesAreMadeTogetherAndARefusedOneAlone() {
+  void theChangesAreMadeTogetherAndARefusedOneAlone() {
     NotePassageChanges changes = NotePassageEditor.apply("<p>Date: 10 January.</p><p>Budget: 40 euros. Place: Paris.</p>",
                                                          List.of(new NotePassageChange("Place: Paris.", "Place: Nice.", false),
                                                                  new NotePassageChange("Team: five.", "Team: six.", false),
@@ -194,9 +198,176 @@ public class NotePassageEditorTest {
   }
 
   @Test
-  public void aVeryLongAttributeIsRead() {
-    String image = "<img src=\"data:image/png;base64," + "A".repeat(200_000) + "\" />";
-    assertChanged("<p>" + image + " Done.</p>", "<p>" + image + " Late.</p>", "Late.", "Done.");
+  void changesThatTouchAreNotMadeTogether() {
+    for (boolean reversed : List.of(true, false)) {
+      List<NotePassageChange> changes = List.of(new NotePassageChange(", world", "; world", false),
+                                                new NotePassageChange("Hello", "Hello dear", false));
+      NotePassageChanges result = NotePassageEditor.apply("<p>Hello, world</p>", reversed ? changes.reversed() : changes);
+      assertEquals(reversed ? "<p>Hello dear, world</p>" : "<p>Hello; world</p>", result.content());
+      assertEquals(Map.of(1, NotePassageRefusal.OVERLAP), result.refusals());
+    }
+  }
+
+  @Test
+  void aParagraphAddedWhereAChangedTextStartsComesBeforeIt() {
+    List<NotePassageChange> changes = List.of(new NotePassageChange("Two.", "Three.", false),
+                                              new NotePassageChange("One.", "New.", true));
+    for (List<NotePassageChange> ordered : List.of(changes, changes.reversed())) {
+      NotePassageChanges result = NotePassageEditor.apply("<ul><li><p>One.</p>Two.</li></ul>", ordered);
+      assertEquals("<ul><li><p>One.</p>\n<p>New.</p>Three.</li></ul>", result.content());
+      assertEquals(Map.of(), result.refusals());
+    }
+  }
+
+  @Test
+  void newWordsAreBoldOnlyWhereTheNewTextSaysSo() {
+    String march = "<p>The review is in <strong>March</strong>.</p>";
+    String quoted = "The review is in <strong>March</strong>.";
+    assertChanged("<p>The review is postponed again.</p>", march, quoted, "The review is postponed again.");
+    assertChanged("<p>The review is postponed again.</p>", march, "The review is in March.", "The review is postponed again.");
+    assertChanged("<p>The review is in <strong>early March</strong>.</p>",
+                  march,
+                  quoted,
+                  "The review is in <strong>early March</strong>.");
+    assertChanged("<p>The review is in <strong>March</strong> at noon.</p>",
+                  march,
+                  quoted,
+                  "The review is in <strong>March</strong> at noon.");
+    assertChanged("<p>The review is in <strong>March</strong> at noon.</p>",
+                  march,
+                  "The review is in March.",
+                  "The review is in March at noon.");
+    assertChanged("<p>Done</p>", "<p><strong>Warning</strong> text</p>", "<strong>Warning</strong> text", "Done");
+  }
+
+  @Test
+  void boldIsAddedMovedOrRemovedAsTheNewTextSays() {
+    String stored = "<p>The <strong>budget</strong> is 30 euros.</p>";
+    String quoted = "The <strong>budget</strong> is 30 euros.";
+    assertChanged("<p>The <strong>budget</strong> is <strong>40</strong> euros.</p>",
+                  stored,
+                  quoted,
+                  "The <strong>budget</strong> is <strong>40</strong> euros.");
+    assertChanged("<p>The budget is <strong>final</strong>.</p>", stored, quoted, "The budget is <strong>final</strong>.");
+    assertChanged("<p>The budget is 30 euros.</p>", stored, quoted, "The budget is 30 euros.");
+    assertChanged("<p><em>One</em> <b>two</b>.</p>", "<p>One <b>two</b>.</p>", "One two.", "<em>One</em> two.");
+  }
+
+  @Test
+  void aPartOfABoldPassageIsNotMadePlain() {
+    assertRefused(NotePassageRefusal.FORMATTING,
+                  "<p><strong>10 January 2027</strong></p>",
+                  "<strong>10 January</strong>",
+                  "17 March");
+  }
+
+  @Test
+  void aStyleTheQuoteDoesNotShowIsKept() {
+    assertChanged("<p>Now: <span style=\"color:#e74c3c;\"><strong>very late</strong></span>!</p>",
+                  "<p>Now: <span style=\"color:#e74c3c;\"><strong>done</strong></span>!</p>",
+                  "Now: <strong>done</strong>!",
+                  "Now: <strong>very late</strong>!");
+  }
+
+  @Test
+  void aSentenceGoesOnAfterItsLink() {
+    String stored = "<p>See <a href=\"/n/1\">the note</a>.</p>";
+    String expected = "<p>See <a href=\"/n/1\">the note</a> and the plan.</p>";
+    assertChanged(expected, stored, "See the note.", "See the note and the plan.");
+    assertChanged(expected, stored, "See <a href=\"/n/1\">the note</a>.", "See <a href=\"/n/1\">the note</a> and the plan.");
+  }
+
+  @Test
+  void anAnchorOrALinkedImageAmongTheReplacedWordsStays() {
+    assertChanged("<p>Title<a id=\"top\"></a></p>", "<p>Old <a id=\"top\"></a>big page</p>", "Old big page", "Title");
+    assertChanged("<p>Brand<a href=\"/x\"><img src=\"/a.png\" /></a></p>",
+                  "<p>Our <a href=\"/x\"><img src=\"/a.png\" /></a> old logo</p>",
+                  "Our old logo",
+                  "Brand");
+  }
+
+  @Test
+  void aLineBreakIsAddedKeptOrRefusedButNeverLost() {
+    assertChanged("<p>One.<br />Two was here.</p>", "<p>One. Two is here.</p>", "One. Two is here.", "One.<br>Two was here.");
+    assertChanged("<p>One.<br />Two.</p>", "<p>One. Two.</p>", "One. Two.", "One.<br>Two.");
+    assertChanged("<p>One.<br>Three.</p>", "<p>One.<br>Two.</p>", "One. Two.", "One. Three.");
+    assertChanged("<p>Four.</p>", "<p>One.<br>Two.</p>", "One.<br>Two.", "Four.");
+    assertRefused(NotePassageRefusal.FORMATTING, "<p>One.<br>Two.</p>", "One. Two.", "Four.");
+  }
+
+  @Test
+  void noParagraphIsAddedFarFromItsPassage() {
+    String stored = "<div>Intro.<p>A</p><p>B</p></div>";
+    assertEquals(Map.of(0, NotePassageRefusal.NO_PLACE_FOR_PARAGRAPH),
+                 NotePassageEditor.apply(stored, List.of(new NotePassageChange("Intro.", "New.", true))).refusals());
+    assertAdded("<div>Intro.<p>A</p><p>B</p>\n<p>New.</p></div>", stored, "B", "New.");
+  }
+
+  @Test
+  void aTitleIsNotAddedAsAParagraphNorAParagraphMadeATitle() {
+    assertEquals(Map.of(0, NotePassageRefusal.UNSUPPORTED_MARKUP),
+                 NotePassageEditor.apply("<p>One.</p>", List.of(new NotePassageChange("One.", "<h2>Two</h2>", true))).refusals());
+    assertRefused(NotePassageRefusal.UNSUPPORTED_MARKUP, "<p>One.</p>", "One.", "<h2>Two</h2>");
+    assertChanged("<h2>Two</h2>", "<h2>One</h2>", "One", "<h2>Two</h2>");
+  }
+
+  @Test
+  void everyKindOfSpaceReadsAsASpace() {
+    assertChanged("<p>43&#8239;500 euros</p>", "<p>42&#8239;500 euros</p>", "42 500 euros", "43 500 euros");
+  }
+
+  @Test
+  void whatTheReaderDoesNotSeeIsNeverFound() {
+    assertRefused(NotePassageRefusal.NOT_FOUND,
+                  "<p>See <content-link style=\"display: none;\">/notes:12</content-link></p>",
+                  "notes",
+                  "news");
+    assertRefused(NotePassageRefusal.NOT_FOUND, "<style>p { color:red }</style><p>One</p>", "red", "blue");
+    assertRefused(NotePassageRefusal.NOT_FOUND, "<p>One</p><!-- secret", "secret", "blue");
+  }
+
+  @Test
+  void aPartOfAMentionIsNotFound() {
+    String stored = "<p>Ask @john.doe.</p>";
+    assertRefused(NotePassageRefusal.NOT_FOUND, stored, "@john", "@mary");
+    assertRefused(NotePassageRefusal.NOT_FOUND, stored, "doe", "smith");
+    assertChanged("<p>Ask @mary.</p>", stored, "Ask @john.doe.", "Ask @mary.");
+  }
+
+  @Test
+  void upperCaseTagsCommentsEmojiAndCodeAreRead() {
+    assertChanged("<P>A <B>new</B><!-- x --> day \uD83D\uDE80</P>",
+                  "<P>A <B>good</B><!-- x --> day \uD83D\uDE00</P>",
+                  "good day \uD83D\uDE00",
+                  "new day \uD83D\uDE80");
+    assertChanged("<pre><code>a = 2;\nb = 1;</code></pre>", "<pre><code>a = 1;\nb = 1;</code></pre>", "a = 1;", "a = 2;");
+  }
+
+  @Test
+  void crossedTagsAreWrittenClosed() {
+    assertChanged("<p>One <b>x<i>y</i></b><i>z</i></p>", "<p>One two</p>", "One two", "One <b>x<i>y</b>z</i>");
+  }
+
+  @Test
+  void aVeryLongPassageIsReplacedInOnePart() {
+    String oldWords = "a b ".repeat(1500).trim();
+    String newWords = "c d ".repeat(1500).trim();
+    assertChanged("<p>One " + newWords + " end</p>",
+                  "<p>One " + oldWords + " end</p>",
+                  "One " + oldWords + " end",
+                  "One " + newWords + " end");
+  }
+
+  @Test
+  void aHeavyNoteIsReadInAReasonableTime() {
+    String image = "<img src=\"data:image/png;base64," + "A".repeat(5_000_000) + "\" />";
+    String crowded = "<span " + "data-a=\"1\" ".repeat(20_000) + ">x</span>";
+    String blocks = "<p>Some <b>text</b></p>".repeat(3_000);
+    String unclosed = "a <b ".repeat(20_000);
+    String start = "<p>" + image + " ";
+    String end = "</p>" + blocks + "<p>" + crowded + "</p><p>" + unclosed + "</p>";
+    assertTimeoutPreemptively(Duration.ofSeconds(20),
+                              () -> assertChanged(start + "Done." + end, start + "Late." + end, "Late.", "Done."));
   }
 
   private static void assertChanged(String expected, String stored, String passage, String newText) {

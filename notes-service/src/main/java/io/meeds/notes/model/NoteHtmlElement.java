@@ -44,12 +44,18 @@ public record NoteHtmlElement(NoteHtmlTag open, NoteHtmlTag close) {
   }
 
   /**
-   * @param from the first character of a part of the visible text
-   * @param to its end, exclusive
-   * @return whether that part holds the whole element
+   * @return whether it shows some text of its own; an anchor doesn't
    */
-  public boolean isWithin(int from, int to) {
-    return open.textIndex() >= from && close.textIndex() <= to;
+  public boolean hasText() {
+    return open.textIndex() < close.textIndex();
+  }
+
+  /**
+   * @param place a place in the HTML
+   * @return whether what is written there is in the element
+   */
+  public boolean isAround(int place) {
+    return open.end() <= place && place <= close.start();
   }
 
 }
