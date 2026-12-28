@@ -164,7 +164,8 @@ class NotePassageEditorTest {
   void anImageOrAScriptIsNeverAdded() {
     String stored = "<p>One two.</p>";
     assertRefused(NotePassageRefusal.UNSUPPORTED_MARKUP, stored, "One two.", "One <img src=\"/b.png\"> three.");
-    assertRefused(NotePassageRefusal.UNSUPPORTED_MARKUP, stored, "One two.", "One <script>x</script> three.");
+    assertRefused(NotePassageRefusal.SEVERAL_BLOCKS, stored, "One two.", "One <script>x</script> three.");
+    assertChanged("<p>Three.</p>", stored, "One two.", "<script>x</script>Three.");
     assertEquals(Map.of(0, NotePassageRefusal.UNSUPPORTED_MARKUP),
                  NotePassageEditor.apply(stored, List.of(new NotePassageChange("One two.", "<img src=\"/b.png\"> three", true)))
                                   .refusals());
@@ -254,9 +255,13 @@ class NotePassageEditorTest {
   }
 
   @Test
-  void aPartOfABoldPassageIsNotMadePlain() {
-    assertRefused(NotePassageRefusal.FORMATTING,
+  void aPartOfABoldTextIsMadePlainOnlyAtItsEdge() {
+    assertChanged("<p>17 March<strong> 2027</strong></p>",
                   "<p><strong>10 January 2027</strong></p>",
+                  "<strong>10 January</strong>",
+                  "17 March");
+    assertRefused(NotePassageRefusal.FORMATTING,
+                  "<p><strong>On 10 January 2027</strong></p>",
                   "<strong>10 January</strong>",
                   "17 March");
   }

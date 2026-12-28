@@ -38,6 +38,7 @@ import org.jsoup.parser.Parser;
 
 import io.meeds.notes.model.NoteHtmlElement;
 import io.meeds.notes.model.NoteHtmlTag;
+import io.meeds.notes.model.NoteSourceEdit;
 
 /**
  * The text a reader sees in a note's HTML, each of its characters tied to the
@@ -83,6 +84,9 @@ public final class NoteHtmlText {
   private int[]                    starts;
 
   private int[]                    ends;
+
+  /** The spaces that aren't shown as they follow another one, past a tag. */
+  private final Map<Integer, List<NoteSourceEdit>> repeats = new HashMap<>();
 
   /** How many line breaks each space stands for, for those that hold one. */
   private final Map<Integer, Integer> breaks   = new HashMap<>();
@@ -158,6 +162,16 @@ public final class NoteHtmlText {
    */
   public int getEnd(int index) {
     return ends[index];
+  }
+
+  /**
+   * @param index a character of the visible text
+   * @return the edits that delete it, with the spaces it shows for
+   */
+  public List<NoteSourceEdit> delete(int index) {
+    List<NoteSourceEdit> edits = new ArrayList<>(repeats.getOrDefault(index, List.of()));
+    edits.add(new NoteSourceEdit(starts[index], ends[index], ""));
+    return edits;
   }
 
   /**
@@ -361,8 +375,8 @@ public final class NoteHtmlText {
 
   /**
    * Adds what a part of the HTML shows. A space after a space, or at the start
-   * of a block, isn't shown: the one before it takes its HTML in, when nothing
-   * stands between them.
+   * of a block, isn't shown: the one before it takes its HTML in, or keeps its
+   * place when a tag stands between them.
    *
    * @param shown what is shown
    * @param start where its HTML starts
@@ -376,6 +390,8 @@ public final class NoteHtmlText {
       } else if (text.charAt(last) == ' ') {
         if (ends[last] == start) {
           ends[last] = end;
+        } else {
+          repeats.computeIfAbsent(last, index -> new ArrayList<>()).add(new NoteSourceEdit(start, end, ""));
         }
         return;
       }

@@ -136,7 +136,7 @@ public final class NotePassageReplacement {
     if (inlines.stream().anyMatch(this::isHiddenLinkChanged)) {
       return NotePassageRefusal.LINK_MOVED;
     }
-    deleted.stream().forEach(index -> edits.add(new NoteSourceEdit(stored.getStart(index), stored.getEnd(index), "")));
+    deleted.stream().forEach(index -> edits.addAll(stored.delete(index)));
     inlines.stream().filter(this::isEmptied).forEach(element -> {
       edits.add(new NoteSourceEdit(element.open().start(), element.open().end(), ""));
       edits.add(new NoteSourceEdit(element.close().start(), element.close().end(), ""));
