@@ -48,6 +48,7 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -105,6 +106,9 @@ import io.meeds.mcp.server.tool.util.ActivityToolUtils;
 import io.meeds.mcp.server.tool.util.UploadToolUtils;
 import io.meeds.mcp.server.tool.util.UserToolUtils;
 import io.meeds.mcp.server.util.McpToolUtils;
+import io.meeds.notes.mcp.model.NoteChangeModel;
+import io.meeds.notes.mcp.model.NoteChangeNotMadeModel;
+import io.meeds.notes.mcp.model.NoteChangesResultModel;
 import io.meeds.notes.mcp.model.NoteModel;
 import io.meeds.notes.mcp.model.NoteRecentCollectionModel;
 import io.meeds.notes.mcp.model.NoteRecentModel;
@@ -965,6 +969,87 @@ public class NoteMcpToolTest {
     verify(note, atLeastOnce()).setContent("<p>Content</p>");
     verify(noteService).createVersionOfNote(note, USER, true);
     verify(noteService).removeDraftOfNote(any(WikiPageParams.class), eq(null));
+  }
+
+  @Test
+  public void noteChangesShouldWriteTheAcceptedOnesInOneVersion() throws Exception { // NOSONAR
+    Page note = mockEditableNote("<p>Date: 10 January.</p><p>Budget: 40 euros.</p><p>Place: Paris.</p>");
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("Date: 10 January.", "Date: 17 January.", null),
+                                            new NoteChangeModel("Budget: 40 euros.", "Budget: 50 euros.", false),
+                                            new NoteChangeModel("Place: Rome.", "Place: Nice.", false),
+                                            new NoteChangeModel("Place: Paris.", "<b>Bring</b> your laptop.", true));
+
+    NoteChangesResultModel result = runWithStaticMocks(() -> tool.writeNoteChanges(NOTE_ID, changes, null, Set.of(4, 1, 3)));
+
+    verify(note).setContent("<p>Date: 17 January.</p><p>Budget: 40 euros.</p><p>Place: Paris.</p>\n<p><b>Bring</b> your laptop.</p>");
+    verify(note, never()).setTitle(any());
+    verify(noteService).createVersionOfNote(note, USER, true);
+    verify(noteService).removeDraftOfNote(any(WikiPageParams.class), eq(null));
+    assertEquals(2, result.written());
+    assertEquals(1, result.rejected());
+    assertEquals(List.of(3), result.notMade().stream().map(NoteChangeNotMadeModel::number).toList());
+  }
+
+  @Test
+  public void noteChangesShouldWriteNothingWithoutAChoice() throws Exception { // NOSONAR
+    mockEditableNote("<p>One.</p>");
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "Two.", false));
+    for (Set<Integer> accepted : Arrays.asList(null, Set.<Integer> of(), Set.of(0), Set.of(1, 2))) {
+      assertThrows(IllegalArgumentException.class, () -> tool.writeNoteChanges(NOTE_ID, changes, null, accepted));
+    }
+    assertThrows(IllegalArgumentException.class,
+                 () -> tool.writeNoteChanges(NOTE_ID, Collections.nCopies(11, changes.get(0)), null, Set.of(1)));
+    verify(noteService, never()).createVersionOfNote(any(), any(), anyBoolean());
+  }
+
+  @Test
+  public void noteChangesShouldWriteNoVersionWhenNoneCanBeMade() throws Exception { // NOSONAR
+    mockEditableNote("<p>One.</p>");
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("Two.", "Three.", false));
+    assertThrows(IllegalStateException.class,
+                 () -> runWithStaticMocks(() -> tool.writeNoteChanges(NOTE_ID, changes, null, Set.of(1))));
+    verify(noteService, never()).updateNote(any(Page.class), any(PageUpdateType.class), any());
+    verify(noteService, never()).createVersionOfNote(any(), any(), anyBoolean());
+  }
+
+  @Test
+  public void noteChangesShouldBeRefusedToAUserWhoCannotEdit() throws Exception { // NOSONAR
+    Page note = mockEditableNote("<p>One.</p>");
+    when(noteService.canEditNote(note, USER)).thenReturn(false);
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "Two.", false));
+    assertThrows(IllegalAccessException.class, () -> tool.writeNoteChanges(NOTE_ID, changes, null, Set.of(1)));
+    verify(noteService, never()).createVersionOfNote(any(), any(), anyBoolean());
+  }
+
+  @Test
+  public void noteChangesShouldSanitizeTheNewTextAndKeepItsMentions() throws Exception { // NOSONAR
+    Page note = mockEditableNote("<p>Owner: @member:9 today.</p><p>Read it.</p>");
+    String role = "<a class=\"user-suggester group-role-mention\" data-identity-id=\"9\" data-role=\"member\">Members</a>";
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("Owner: " + role + " today.", "Owner: " + role + " and @john today.", false),
+                                            new NoteChangeModel("Read it.",
+                                                                "Read <a href=\"javascript:alert(1)\" onclick=\"x()\">this</a>.",
+                                                                false));
+
+    runWithStaticMocks(() -> tool.writeNoteChanges(NOTE_ID, changes, null, Set.of(1, 2)));
+
+    ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
+    verify(note).setContent(content.capture());
+    assertTrue(content.getValue(), content.getValue().startsWith("<p>Owner: @member:9 and @john today.</p><p>Read "));
+    assertFalse(content.getValue(), content.getValue().contains("javascript") || content.getValue().contains("onclick"));
+  }
+
+  /**
+   * @param content the note's stored content
+   * @return a note the current user can edit
+   */
+  private Page mockEditableNote(String content) throws Exception { // NOSONAR
+    Page note = mockPage(String.valueOf(NOTE_ID), "Note");
+    lenient().when(note.getContent()).thenReturn(content);
+    lenient().when(noteService.getNoteByIdAndLang(eq(NOTE_ID), eq(currentIdentity), eq(null), eq(null))).thenReturn(note);
+    lenient().when(noteService.canViewNote(note, USER)).thenReturn(true);
+    lenient().when(noteService.canEditNote(note, USER)).thenReturn(true);
+    lenient().when(noteService.updateNote(note, PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE, currentIdentity)).thenReturn(note);
+    return note;
   }
 
   @Test

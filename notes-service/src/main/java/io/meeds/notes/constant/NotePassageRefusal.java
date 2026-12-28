@@ -24,33 +24,50 @@ package io.meeds.notes.constant;
 public enum NotePassageRefusal {
 
   /** The passage, or the new text, holds no word. */
-  EMPTY,
+  EMPTY("The passage or the new text is empty."),
 
   /** No block of the note holds the passage. */
-  NOT_FOUND,
+  NOT_FOUND("The note no longer holds this passage as quoted: read the note again."),
 
   /** The note holds the passage more than once. */
-  FOUND_SEVERAL_TIMES,
+  FOUND_SEVERAL_TIMES("The note holds this passage more than once: quote more words around it."),
 
   /** The passage, or the new text, spans more than one paragraph, item, title or cell. */
-  SEVERAL_BLOCKS,
+  SEVERAL_BLOCKS("A change stays within one paragraph, item, title or cell."),
 
   /** The passage shares words with the one of an earlier change, or touches it. */
-  OVERLAP,
+  OVERLAP("This passage touches the one of another change: make them one change."),
 
   /** The new text reads as the passage does. */
-  NO_CHANGE,
+  NO_CHANGE("The new text reads as the passage does."),
 
   /** The note can't show the new text with its formatting or its line breaks. */
-  FORMATTING,
+  FORMATTING("The new text can't be written here with its formatting: quote the passage with its tags and line breaks, "
+      + "or change whole formatted words."),
 
   /** The new text adds, drops, changes or moves an image, or brings a tag no change may add. */
-  UNSUPPORTED_MARKUP,
+  UNSUPPORTED_MARKUP("A change can't add, drop, change or move an image, nor add a title, a table or another block."),
 
   /** A link would be lost, change its words unsaid or hold another one, or isn't the one quoted. */
-  LINK_MOVED,
+  LINK_MOVED("A link would be lost or moved: quote the passage and the new text with their links."),
 
-  /** No paragraph can be added after the passage: a cell, a caption or code holds it, or other blocks follow it in the same one. */
-  NO_PLACE_FOR_PARAGRAPH
+  /** No paragraph can be added after the passage: a cell, a caption or code holds it, or other blocks follow in it. */
+  NO_PLACE_FOR_PARAGRAPH("No paragraph can be added after this passage.");
+
+  private final String reason;
+
+  /**
+   * @param reason what to tell the model
+   */
+  NotePassageRefusal(String reason) {
+    this.reason = reason;
+  }
+
+  /**
+   * @return why, as told to the model
+   */
+  public String getReason() {
+    return reason;
+  }
 
 }
