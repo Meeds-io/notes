@@ -18,6 +18,8 @@
  */
 package io.meeds.notes.util;
 
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.Collection;
@@ -97,6 +99,9 @@ public final class NotePassageReplacement {
   /** The links that no longer lead where the quote says. */
   private final List<NoteHtmlElement>        otherLinks         = new ArrayList<>();
 
+  /** The names of the elements quoted on words that don't have them. */
+  private final Set<String>                  misquoted          = new HashSet<>();
+
   private final BitSet                       deleted            = new BitSet();
 
   private final List<Integer>                insertions         = new ArrayList<>();
@@ -131,7 +136,8 @@ public final class NotePassageReplacement {
   public NotePassageRefusal prepare() {
     if (countLinks(newText) < countLinks(passage) || !otherLinks.isEmpty()) {
       return NotePassageRefusal.LINK_MOVED;
-    } else if (!describeImages(newText).equals(describeImages(passage))) {
+    } else if (!describeImages(newText).equals(describeImages(passage))
+               || !countImagesAround(newText).equals(countImagesAround(passage))) {
       return NotePassageRefusal.UNSUPPORTED_MARKUP;
     }
     List<NoteTextDifference> differences = NoteTextComparison.compare(readTokens(passage),
@@ -139,6 +145,8 @@ public final class NotePassageReplacement {
                                                                       index -> isLoneSpace(from + index));
     if (differences.isEmpty()) {
       return NotePassageRefusal.NO_CHANGE;
+    } else if (differences.stream().anyMatch(this::isUnsureOfItsSide)) {
+      return NotePassageRefusal.FORMATTING;
     }
     differences.forEach(difference -> deleted.set(from + difference.oldFrom(), from + difference.oldTo()));
     for (NoteTextDifference difference : differences) {
@@ -192,10 +200,23 @@ public final class NotePassageReplacement {
       if (!IGNORED_ATTRIBUTES.contains(name)) {
         String value = ObjectUtils.firstNonNull(attribute.group(2), attribute.group(3), attribute.group(4));
         value = StringUtils.deleteWhitespace(Parser.unescapeEntities(value, true));
-        attributes.put(name, StringUtils.removeEnd(value, ";"));
+        attributes.put(name, LINK_TARGET.equals(name) ? decode(value) : StringUtils.removeEnd(value, ";"));
       }
     }
     return attributes;
+  }
+
+  /**
+   * @param target where a link leads
+   * @return the same with no character escaped: the sanitizer escapes some, a
+   *         parenthesis for instance
+   */
+  private static String decode(String target) {
+    try {
+      return URLDecoder.decode(target.replace("+", "%2B"), StandardCharsets.UTF_8);
+    } catch (IllegalArgumentException e) {
+      return target;
+    }
   }
 
   /**
@@ -221,6 +242,9 @@ public final class NotePassageReplacement {
               quoted.remove(quote);
             });
     }
+    quoted.stream()
+          .filter(quote -> !getWordRange(passage, quote, start, end).isEmpty())
+          .forEach(quote -> misquoted.add(quote.name()));
   }
 
   /**
@@ -248,10 +272,45 @@ public final class NotePassageReplacement {
    * @return whether no image nor line break stands with it
    */
   private boolean isLoneSpace(int index) {
-    return stored.countBreaks(index, index + 1) == 0
-           && stored.getTags()
-                    .stream()
-                    .noneMatch(tag -> IMAGE.equals(tag.name()) && tag.textIndex() >= index && tag.textIndex() <= index + 1);
+    return stored.countBreaks(index, index + 1) == 0 && !isBesideImage(index);
+  }
+
+  /**
+   * @param index a space of the note's visible text
+   * @return whether an image stands with it
+   */
+  private boolean isBesideImage(int index) {
+    return stored.getTags()
+                 .stream()
+                 .anyMatch(tag -> IMAGE.equals(tag.name()) && tag.textIndex() >= index && tag.textIndex() <= index + 1);
+  }
+
+  /**
+   * Tells whether new words could belong on either side of a line break or an
+   * image the quote doesn't show: they are next to it, and aren't as many as
+   * the words they replace.
+   *
+   * @param difference a difference
+   * @return whether nobody can tell their side
+   */
+  private boolean isUnsureOfItsSide(NoteTextDifference difference) {
+    String oldWords = stored.getText().substring(from + difference.oldFrom(), from + difference.oldTo());
+    String newWords = newText.getText().substring(newFrom + difference.newFrom(), newFrom + difference.newTo());
+    return StringUtils.split(oldWords).length != StringUtils.split(newWords).length
+           && IntStream.of(from + difference.oldFrom() - 1, from + difference.oldTo())
+                       .filter(index -> index > from && index < to && stored.isSpace(index))
+                       .anyMatch(this::isHiddenMark);
+  }
+
+  /**
+   * @param index a space of the passage, in the note's visible text
+   * @return whether a line break or an image the quote doesn't show stands with
+   *         it
+   */
+  private boolean isHiddenMark(int index) {
+    int quoted = index - from + passage.getFirstWord();
+    return stored.countBreaks(index, index + 1) > passage.countBreaks(quoted, quoted + 1)
+           || isBesideImage(index) && describeImages(passage).isEmpty();
   }
 
   /**
@@ -270,12 +329,19 @@ public final class NotePassageReplacement {
                                   .mapToObj(index -> describe(newText.getInlineElementsAt(index)))
                                   .reduce((all, others) -> all.stream().filter(others::contains).collect(Collectors.toSet()))
                                   .orElseGet(Set::of);
+    boolean imagesShown = !describeImages(passage).isEmpty();
+    long imagesBefore = newText.getTags()
+                               .stream()
+                               .filter(tag -> IMAGE.equals(tag.name()) && tag.textIndex() > newFrom
+                                              && tag.textIndex() <= newFrom + difference.newFrom())
+                               .count();
     int place = -1;
     List<NoteHtmlElement> context = List.of();
     for (int candidate : getPlaces(start, end)) {
       List<NoteHtmlElement> around = inlines.stream().filter(element -> element.isAround(candidate)).toList();
       boolean fits = around.stream().filter(element -> !shown.containsKey(element)).collect(Collectors.toSet()).equals(hidden)
-                     && around.stream().filter(shown::containsKey).allMatch(element -> wanted.contains(shown.get(element)));
+                     && around.stream().filter(shown::containsKey).allMatch(element -> wanted.contains(shown.get(element)))
+                     && (!imagesShown || countImagesBefore(candidate) == imagesBefore);
       if (fits && (place < 0 || around.size() > context.size())) {
         place = candidate;
         context = around;
@@ -404,7 +470,7 @@ public final class NotePassageReplacement {
     Map<String, String> quoted = new HashMap<>();
     shown.forEach((element, description) -> quoted.put(describe(element.open()), description));
     Set<String> hidden = inlines.stream()
-                                .filter(element -> !shown.containsKey(element))
+                                .filter(element -> !shown.containsKey(element) && !misquoted.contains(element.name()))
                                 .map(element -> describe(element.open()))
                                 .collect(Collectors.toSet());
     List<NoteHtmlElement> changedElements = changed.getInlineElements(from, from + words.length());
@@ -442,6 +508,33 @@ public final class NotePassageReplacement {
       tokens.add(new NoteTextToken(word.group(), format, text.countBreaks(index, start + word.end())));
     }
     return tokens;
+  }
+
+  /**
+   * @param place a place of the note's HTML, in the passage
+   * @return how many images among the words of the passage come before it
+   */
+  private long countImagesBefore(int place) {
+    return stored.getTags()
+                 .stream()
+                 .filter(tag -> IMAGE.equals(tag.name()) && tag.textIndex() > from && tag.start() < place)
+                 .count();
+  }
+
+  /**
+   * @param text a text
+   * @return how many images it has before its first word, then after its last
+   *         one
+   */
+  private static List<Long> countImagesAround(NoteHtmlText text) {
+    return List.of(text.getTags()
+                       .stream()
+                       .filter(tag -> IMAGE.equals(tag.name()) && tag.textIndex() <= text.getFirstWord())
+                       .count(),
+                   text.getTags()
+                       .stream()
+                       .filter(tag -> IMAGE.equals(tag.name()) && tag.textIndex() >= text.getLastWordEnd())
+                       .count());
   }
 
   /**

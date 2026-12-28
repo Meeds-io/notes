@@ -27,6 +27,8 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
+import org.exoplatform.commons.utils.HTMLSanitizer;
+
 import io.meeds.notes.constant.NotePassageRefusal;
 import io.meeds.notes.model.NotePassageChange;
 import io.meeds.notes.model.NotePassageChanges;
@@ -306,6 +308,49 @@ class NotePassageEditorTest {
                   "<p>See <a href=\"/1\">" + image + "</a> here.</p>",
                   "See <a href=\"/1\">" + image + "</a> here.",
                   "See <a href=\"/2\">" + image + "</a> there.");
+  }
+
+  @Test
+  void anImageDoesNotGoFromOneEndToTheOther() {
+    String image = "<img src=\"/a.png\" />";
+    String stored = "<p>" + image + " Old logo</p>";
+    assertRefused(NotePassageRefusal.UNSUPPORTED_MARKUP, stored, image + " Old logo", "New logo " + image);
+    assertChanged("<p>" + image + " New logo</p>", stored, image + " Old logo", image + " New logo");
+  }
+
+  @Test
+  void wordsAreAddedRightAfterAnImage() {
+    String image = "<img src=\"/a.png\" />";
+    String stored = "<p>Click " + image + " now.</p>";
+    assertChanged("<p>Click " + image + " right now.</p>", stored, "Click " + image + " now.", "Click " + image + " right now.");
+    assertChanged("<p>Click here " + image + " now.</p>", stored, "Click " + image + " now.", "Click here " + image + " now.");
+  }
+
+  @Test
+  void wordsThatCouldGoOnEitherSideOfAHiddenLineBreakAreRefused() {
+    String stored = "<p>12 Main St<br>Paris France</p>";
+    assertRefused(NotePassageRefusal.FORMATTING, stored, "12 Main St Paris France", "12 Main Road North London France");
+    assertRefused(NotePassageRefusal.FORMATTING, stored, "12 Main St Paris France", "12 Main St North Paris France");
+    assertRefused(NotePassageRefusal.FORMATTING, "<p>Click <img src=\"/a.png\" /> now.</p>", "Click now.", "Click right now.");
+    assertChanged("<p>12 Main Road<br>North London France</p>",
+                  stored,
+                  "12 Main St<br>Paris France",
+                  "12 Main Road<br>North London France");
+  }
+
+  @Test
+  void aLinkWhoseAddressTheSanitizerRewritesIsRecognized() throws Exception {
+    String link = "<a href=\"https://example.org/Page_(x)?a=1&amp;b=%C3%A9+c\">the page</a>";
+    String quoted = HTMLSanitizer.sanitize("See " + link + " first.");
+    assertChanged("<p>See " + link + " today.</p>", "<p>See " + link + " first.</p>", quoted, quoted.replace("first", "today"));
+  }
+
+  @Test
+  void boldQuotedOnFewerWordsThanTheNoteHasIsRefused() {
+    assertRefused(NotePassageRefusal.FORMATTING,
+                  "<p><strong>10 January</strong></p>",
+                  "<strong>10</strong> January",
+                  "10 February");
   }
 
   @Test

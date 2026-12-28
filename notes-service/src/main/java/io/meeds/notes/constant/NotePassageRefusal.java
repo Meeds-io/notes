@@ -44,7 +44,7 @@ public enum NotePassageRefusal {
   /** The note can't show the new text with its formatting or its line breaks. */
   FORMATTING,
 
-  /** The new text adds, drops or changes an image, or brings a tag no change may add. */
+  /** The new text adds, drops, changes or moves an image, or brings a tag no change may add. */
   UNSUPPORTED_MARKUP,
 
   /** A link would be lost, change its words unsaid or hold another one, or isn't the one quoted. */
