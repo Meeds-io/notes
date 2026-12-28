@@ -92,7 +92,7 @@ public final class NotePassageEditor {
         if (change.newParagraph()) {
           // its passage isn't changed: it may be another change's
           refusal = addParagraph(stored, from, to, newText, paragraphs);
-        } else if (taken.stream().anyMatch(range -> range[0] <= to && from <= range[1])) {
+        } else if (taken.stream().anyMatch(range -> isTouching(stored, range, from, to))) {
           refusal = NotePassageRefusal.OVERLAP;
         } else {
           refusal = replace(stored, from, to, passage, newText, replacements);
@@ -108,6 +108,22 @@ public final class NotePassageEditor {
     // a paragraph added where a changed text starts comes before that text
     paragraphs.addAll(replacements);
     return new NotePassageChanges(paragraphs.isEmpty() ? content : write(stored.getHtml(), paragraphs), refusals);
+  }
+
+  /**
+   * @param stored the note
+   * @param range where the passage of an earlier change starts and ends
+   * @param from where another passage starts
+   * @param to where it ends, exclusive
+   * @return whether both share words, or touch with no image to keep their new
+   *         words apart
+   */
+  private static boolean isTouching(NoteHtmlText stored, int[] range, int from, int to) {
+    if (range[0] < to && from < range[1]) {
+      return true;
+    }
+    return (range[0] == to || from == range[1])
+           && stored.getMarks().stream().noneMatch(mark -> mark.textIndex() == Math.max(range[0], from));
   }
 
   /**

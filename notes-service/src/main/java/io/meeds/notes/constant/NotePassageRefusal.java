@@ -35,7 +35,7 @@ public enum NotePassageRefusal {
   /** The passage, or the new text, spans more than one paragraph, item, title or cell. */
   SEVERAL_BLOCKS("A change stays within one paragraph, item, title or cell."),
 
-  /** The passage shares words with the one of an earlier change, or touches it. */
+  /** The passage shares words with the one of an earlier change, or touches it with no image between them. */
   OVERLAP("This passage touches the one of another change: make them one change."),
 
   /** The new text reads as the passage does. */
@@ -43,7 +43,7 @@ public enum NotePassageRefusal {
 
   /** The note can't show the new text with its formatting or its line breaks. */
   FORMATTING("The new text can't be written here with its formatting: quote the passage with its tags and line breaks, "
-      + "or change whole formatted words."),
+      + "or change whole formatted words. A line break is added or removed only between two quoted words."),
 
   /** An image stands between the words of the passage: nothing says for sure where it goes among the new ones. */
   IMAGE_WITHIN("An image stands between the words of this passage. The change is still possible: propose it again with only the "

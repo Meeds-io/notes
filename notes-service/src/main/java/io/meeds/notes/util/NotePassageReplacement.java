@@ -146,6 +146,8 @@ public final class NotePassageReplacement {
       return NotePassageRefusal.LINK_MOVED;
     } else if (!describeImages(newText).equals(describeImages(passage))) {
       return NotePassageRefusal.UNSUPPORTED_MARKUP;
+    } else if (!getMarksBesideWords(newText).equals(getMarksBesideWords(passage))) {
+      return NotePassageRefusal.FORMATTING;
     }
     differences = NoteTextComparison.compare(readTokens(passage),
                                              readTokens(newText),
@@ -583,6 +585,20 @@ public final class NotePassageReplacement {
                          .filter(element -> LINK.equals(element.name()) && element.isAround(tag.start()))
                          .map(element -> describe(element.open()))
                          .toList())
+               .toList();
+  }
+
+  /**
+   * @param text a text
+   * @return the images and line breaks before its first word, then those after
+   *         its last one, in order: only the note says which it holds there, so
+   *         a change can't add nor remove one
+   */
+  private static List<String> getMarksBesideWords(NoteHtmlText text) {
+    return text.getMarks()
+               .stream()
+               .filter(mark -> mark.textIndex() <= text.getFirstWord() || mark.textIndex() >= text.getLastWordEnd())
+               .map(mark -> mark.name() + (mark.textIndex() <= text.getFirstWord()))
                .toList();
   }
 

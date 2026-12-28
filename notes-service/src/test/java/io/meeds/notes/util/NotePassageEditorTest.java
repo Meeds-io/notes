@@ -308,6 +308,36 @@ class NotePassageEditorTest {
   }
 
   @Test
+  void newWordsNeverGoAfterTheImageThatFollowsThePassage() {
+    assertChanged("<p>One <b>two</b> now<img src=\"/a.png\"></p>",
+                  "<p>One <b>two</b><img src=\"/a.png\"></p>",
+                  "One <b>two</b>",
+                  "One <b>two</b> now");
+  }
+
+  @Test
+  void twoPassagesThatOnlyAnImagePartsAreBothChanged() {
+    List<NotePassageChange> changes = List.of(new NotePassageChange("Click", "Press here", false),
+                                              new NotePassageChange(", then save.", "; then wait.", false));
+    for (List<NotePassageChange> ordered : List.of(changes, changes.reversed())) {
+      NotePassageChanges result = NotePassageEditor.apply("<p>Click<img src=\"/a.png\">, then save.</p>", ordered);
+      assertEquals(Map.of(), result.refusals());
+      assertEquals("<p>Press here<img src=\"/a.png\">; then wait.</p>", result.content());
+    }
+  }
+
+  @Test
+  void aLineBreakIsNotAddedNorRemovedBesideThePassage() {
+    assertRefused(NotePassageRefusal.FORMATTING, "<p>Address: Paris</p>", "Address:", "New address:<br>");
+    assertRefused(NotePassageRefusal.FORMATTING, "<p>Address:<br>Paris</p>", "Address:<br>", "New address:");
+    assertRefused(NotePassageRefusal.FORMATTING,
+                  "<p><img src=\"/a.png\"> Old</p>",
+                  "<img src=\"/a.png\"> Old",
+                  "<img src=\"/a.png\"><br>New");
+    assertChanged("<p>New address:<br>Paris</p>", "<p>Address:<br>Paris</p>", "Address:<br>", "New address:<br>");
+  }
+
+  @Test
   void anAnchorAmongTheReplacedWordsOrALinkedImageBesideThemStays() {
     assertChanged("<p>Title<a id=\"top\"></a></p>", "<p>Old <a id=\"top\"></a>big page</p>", "Old big page", "Title");
     assertChanged("<p><a href=\"/x\"><img src=\"/a.png\" /></a> Brand</p>",
@@ -322,6 +352,7 @@ class NotePassageEditorTest {
     String stored = "<p>" + image + " to save.</p>";
     assertRefused(NotePassageRefusal.UNSUPPORTED_MARKUP, stored, image + " to save.", "and wait.");
     assertRefused(NotePassageRefusal.UNSUPPORTED_MARKUP, stored, "to save.", image + " and wait.");
+    assertRefused(NotePassageRefusal.UNSUPPORTED_MARKUP, stored, image + " to save.", image + image + " and wait.");
     assertRefused(NotePassageRefusal.UNSUPPORTED_MARKUP,
                   "<p><a href=\"/1\">" + image + "</a> here.</p>",
                   "<a href=\"/1\">" + image + "</a> here.",

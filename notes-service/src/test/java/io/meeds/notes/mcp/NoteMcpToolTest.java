@@ -36,6 +36,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -59,6 +60,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.MockitoJUnitRunner;
@@ -1036,6 +1038,44 @@ public class NoteMcpToolTest {
     verify(note).setContent(content.capture());
     assertTrue(content.getValue(), content.getValue().startsWith("<p>Owner: @member:9 and @john today.</p><p>Read "));
     assertFalse(content.getValue(), content.getValue().contains("javascript") || content.getValue().contains("onclick"));
+  }
+
+  @Test
+  public void noteChangesShouldBeWrittenInTheTranslationTheyQuote() throws Exception { // NOSONAR
+    Page note = mockEditableNote("<p>One.</p>");
+    Page frNote = mockPage(String.valueOf(NOTE_ID), "Note FR");
+    when(frNote.getLang()).thenReturn("fr");
+    when(frNote.getContent()).thenReturn("<p>Un.</p>");
+    when(noteService.getNoteByIdAndLang(eq(NOTE_ID), eq(currentIdentity), eq(null), eq("fr"))).thenReturn(frNote);
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("Un.", "Deux.", false));
+
+    NoteChangesResultModel result = runWithStaticMocks(() -> tool.writeNoteChanges(NOTE_ID, changes, "fr", Set.of(1)));
+
+    assertEquals(1, result.written());
+    // the default text is saved as it is, before the translation is written
+    InOrder order = inOrder(note, noteService);
+    order.verify(noteService).updateNote(note, PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE, currentIdentity);
+    order.verify(note).setTitle("Note FR");
+    order.verify(note).setContent("<p>Un.</p>");
+    order.verify(note).setLang("fr");
+    order.verify(note).setContent("<p>Deux.</p>");
+    order.verify(noteService).createVersionOfNote(note, USER, true);
+    order.verify(noteService).removeDraftOfNote(any(WikiPageParams.class), eq("fr"));
+    verify(note, times(2)).setContent(any());
+  }
+
+  @Test
+  public void noteChangesShouldNotBeWrittenInATranslationTheNoteDoesNotHave() throws Exception { // NOSONAR
+    Page note = mockEditableNote("<p>One.</p>");
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "Two.", false));
+    // the note service may answer with the default text, or nothing
+    for (Page answer : Arrays.asList(note, null)) {
+      when(noteService.getNoteByIdAndLang(eq(NOTE_ID), eq(currentIdentity), eq(null), eq("de"))).thenReturn(answer);
+      assertThrows(ObjectNotFoundException.class,
+                   () -> runWithStaticMocks(() -> tool.writeNoteChanges(NOTE_ID, changes, "de", Set.of(1))));
+    }
+    verify(noteService, never()).updateNote(any(Page.class), any(PageUpdateType.class), any());
+    verify(noteService, never()).createVersionOfNote(any(), any(), anyBoolean());
   }
 
   /**
