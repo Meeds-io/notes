@@ -1,0 +1,313 @@
+/**
+ * This file is part of the Meeds project (https://meeds.io/).
+ *
+ * Copyright (C) 2026 Meeds Association contact@meeds.io
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 3 of the License, or (at your option) any later version.
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
+ */
+package io.meeds.notes.util;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Deque;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.apache.commons.lang3.StringUtils;
+import org.jsoup.parser.Parser;
+
+import io.meeds.notes.model.NoteHtmlElement;
+import io.meeds.notes.model.NoteHtmlTag;
+
+/**
+ * The text a reader sees in a note's HTML, each of its characters tied to the
+ * part of the HTML that writes it (EXO-98465). A character reference counts as
+ * the character it stands for; a run of spaces, non-breaking ones and line
+ * breaks included, counts as one space. The blocks (paragraphs, items, titles,
+ * cells...) are kept apart by {@link #BLOCK_END}, so that no passage is found
+ * across two of them. The HTML itself is never parsed into a tree nor written
+ * back from one: what isn't changed stays as stored, byte for byte.
+ */
+public final class NoteHtmlText {
+
+  /** Stands in the text for each tag that starts or ends a block. */
+  public static final char         BLOCK_END   = '\u0000';
+
+  private static final Set<String> BLOCK_NAMES = Set.of("address", "article", "aside", "blockquote", "caption", "center",
+                                                        "dd", "details", "div", "dl", "dt", "figcaption", "figure", "footer",
+                                                        "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav",
+                                                        "ol", "p", "pre", "section", "summary", "table", "tbody", "td", "tfoot",
+                                                        "th", "thead", "tr", "ul");
+
+  /** A comment, a tag, a character reference or one character. */
+  private static final Pattern     TOKEN       =
+                                         Pattern.compile("<!--[\\s\\S]*?-->"
+                                             + "|</?([a-zA-Z][a-zA-Z0-9:-]*)(?:\"[^\"]*+\"|'[^']*+'|[^'\">]++)*+>"
+                                             + "|&(?:#\\d+|#[xX][0-9a-fA-F]+|\\w+);"
+                                             + "|[\\s\\S]");
+
+  private final String             html;
+
+  private final StringBuilder      text        = new StringBuilder();
+
+  private final List<NoteHtmlTag>  tags        = new ArrayList<>();
+
+  private final List<NoteHtmlElement> elements = new ArrayList<>();
+
+  private int[]                    starts;
+
+  private int[]                    ends;
+
+  /**
+   * @param html a note's HTML, or a passage of it
+   */
+  public NoteHtmlText(String html) {
+    this.html = StringUtils.defaultString(html);
+    this.starts = new int[this.html.length() + 1];
+    this.ends = new int[this.html.length() + 1];
+    Matcher token = TOKEN.matcher(this.html);
+    while (token.find()) {
+      if (token.group(1) != null) {
+        readTag(token);
+      } else if (!token.group().startsWith("<!--")) {
+        readCharacter(token);
+      }
+    }
+    pairTags();
+  }
+
+  /**
+   * @return the visible text
+   */
+  public String getText() {
+    return text.toString();
+  }
+
+  /**
+   * @return the HTML it was read from
+   */
+  public String getHtml() {
+    return html;
+  }
+
+  /**
+   * @return the tags, in order
+   */
+  public List<NoteHtmlTag> getTags() {
+    return tags;
+  }
+
+  /**
+   * @return the elements whose opening and closing tags are both there, in the
+   *         order they close
+   */
+  public List<NoteHtmlElement> getElements() {
+    return elements;
+  }
+
+  /**
+   * @param index a character of the visible text
+   * @return where its HTML starts
+   */
+  public int getStart(int index) {
+    return starts[index];
+  }
+
+  /**
+   * @param index a character of the visible text
+   * @return where its HTML ends, exclusive
+   */
+  public int getEnd(int index) {
+    return ends[index];
+  }
+
+  /**
+   * @return the first character of the text that is neither a space nor the
+   *         end of a block, the text's length when it holds no word
+   */
+  public int getFirstWord() {
+    int index = 0;
+    while (index < text.length() && isSeparator(text.charAt(index))) {
+      index++;
+    }
+    return index;
+  }
+
+  /**
+   * @return the end, exclusive, of the last character that is neither a space
+   *         nor the end of a block, 0 when the text holds no word
+   */
+  public int getLastWordEnd() {
+    int index = text.length();
+    while (index > 0 && isSeparator(text.charAt(index - 1))) {
+      index--;
+    }
+    return index;
+  }
+
+  /**
+   * @return the text without the spaces and the ends of blocks around it,
+   *         empty when it holds no word
+   */
+  public String getWords() {
+    int first = getFirstWord();
+    return first == text.length() ? "" : text.substring(first, getLastWordEnd());
+  }
+
+  /**
+   * Finds a text within the blocks of this one. A part of a word doesn't
+   * count: « 10 January » isn't found in « 110 January ».
+   *
+   * @param words the text, as {@link #getWords()} gives it
+   * @return where each occurrence starts in the visible text
+   */
+  public List<Integer> find(String words) {
+    List<Integer> places = new ArrayList<>();
+    if (StringUtils.isEmpty(words)) {
+      return places;
+    }
+    String visible = getText();
+    int place = visible.indexOf(words);
+    while (place >= 0) {
+      if (!isInsideWord(visible, place) && !isInsideWord(visible, place + words.length())) {
+        places.add(place);
+      }
+      place = visible.indexOf(words, place + 1);
+    }
+    return places;
+  }
+
+  /**
+   * @param name a tag's name, in lower case
+   * @return whether that tag starts or ends a block
+   */
+  public static boolean isBlock(String name) {
+    return BLOCK_NAMES.contains(name);
+  }
+
+  /**
+   * Reads one tag: a block's ends the text before it, a line break reads as a
+   * space, any other leaves the text as it is.
+   *
+   * @param token the tag found
+   */
+  private void readTag(Matcher token) {
+    String name = token.group(1).toLowerCase(Locale.ROOT);
+    if ("br".equals(name)) {
+      append(" ", token.start(), token.end());
+      return;
+    }
+    boolean closing = token.group().startsWith("</");
+    boolean block = isBlock(name);
+    if (block && closing) {
+      append(String.valueOf(BLOCK_END), token.start(), token.end());
+    }
+    // the text of a block starts after its opening tag's mark and ends before
+    // its closing tag's
+    tags.add(new NoteHtmlTag(name,
+                             token.group(),
+                             token.start(),
+                             token.end(),
+                             block && closing ? text.length() - 1 : text.length() + (block ? 1 : 0),
+                             closing));
+    if (block && !closing) {
+      append(String.valueOf(BLOCK_END), token.start(), token.end());
+    }
+  }
+
+  /**
+   * Reads one character, written as such or as a character reference.
+   *
+   * @param token the character found
+   */
+  private void readCharacter(Matcher token) {
+    String value = token.group();
+    String shown = value.length() > 1 && value.charAt(0) == '&' ? Parser.unescapeEntities(value, false) : value;
+    append(StringUtils.isBlank(shown) || "\u00a0".equals(shown) ? " " : shown, token.start(), token.end());
+  }
+
+  /**
+   * Adds what a part of the HTML shows. A space after a space, or at the start
+   * of a block, isn't shown: the one before it takes its HTML in, when nothing
+   * stands between them.
+   *
+   * @param shown what is shown
+   * @param start where its HTML starts
+   * @param end where its HTML ends, exclusive
+   */
+  private void append(String shown, int start, int end) {
+    int last = text.length() - 1;
+    if (" ".equals(shown)) {
+      if (last < 0 || text.charAt(last) == BLOCK_END) {
+        return;
+      } else if (text.charAt(last) == ' ') {
+        if (ends[last] == start) {
+          ends[last] = end;
+        }
+        return;
+      }
+    }
+    int length = text.length() + shown.length();
+    if (length > starts.length) {
+      starts = Arrays.copyOf(starts, length * 2);
+      ends = Arrays.copyOf(ends, length * 2);
+    }
+    Arrays.fill(starts, text.length(), length, start);
+    Arrays.fill(ends, text.length(), length, end);
+    text.append(shown);
+  }
+
+  /**
+   * Pairs each closing tag with the last opening one of its name still open. A
+   * tag with no pair (an image, a tag the HTML never closes) makes no element.
+   */
+  private void pairTags() {
+    Deque<NoteHtmlTag> opened = new ArrayDeque<>();
+    for (NoteHtmlTag tag : tags) {
+      if (!tag.closing()) {
+        opened.push(tag);
+        continue;
+      }
+      Iterator<NoteHtmlTag> candidates = opened.iterator();
+      while (candidates.hasNext()) {
+        NoteHtmlTag candidate = candidates.next();
+        if (candidate.name().equals(tag.name())) {
+          candidates.remove();
+          elements.add(new NoteHtmlElement(candidate, tag));
+          break;
+        }
+      }
+    }
+  }
+
+  private static boolean isSeparator(char character) {
+    return character == ' ' || character == BLOCK_END;
+  }
+
+  /**
+   * @param text a text
+   * @param index a place between two of its characters
+   * @return whether a letter or a digit stands on both sides of it
+   */
+  private static boolean isInsideWord(String text, int index) {
+    return index > 0 && index < text.length() && Character.isLetterOrDigit(text.codePointBefore(index))
+           && Character.isLetterOrDigit(text.codePointAt(index));
+  }
+
+}

@@ -117,6 +117,7 @@ import io.meeds.notes.mcp.model.NoteVersionModel;
 import io.meeds.notes.model.NoteFeaturedImage;
 import io.meeds.notes.model.NotePageProperties;
 import io.meeds.notes.plugin.NotePublicationPlugin;
+import io.meeds.notes.util.NoteHtmlText;
 import io.meeds.portal.permlink.service.PermanentLinkService;
 import io.meeds.social.translation.service.TranslationService;
 
@@ -563,6 +564,8 @@ public class NoteMcpToolTest {
     int wordForWord = 0;
     int decoded = 0;
     List<String> missing = new ArrayList<>();
+    List<String> repeated = new ArrayList<>();
+    int found = 0;
     StringBuilder report = new StringBuilder();
     for (JsonNode stored : notes) {
       String text = stored.get("stored").asString();
@@ -576,11 +579,19 @@ public class NoteMcpToolTest {
         if (visible == 0) {
           missing.add(passage);
         }
+        // the reader the write uses, which leaves out a part of a word
+        int places = new NoteHtmlText(text).find(new NoteHtmlText(passage).getWords()).size();
+        found += places == 1 ? 1 : 0;
+        if (places > 1) {
+          repeated.add(passage);
+        }
         report.append("%n%s: %d/%d/%d %s".formatted(stored.get("name").asString(), exact, unescaped, visible, passage));
       }
     }
     assertEquals(report.toString(), List.of("Owner: <a data-role=\"member\">Members</a> of the space."), missing);
     assertEquals(report.toString(), "41 and 66 of 72", "%d and %d of %d".formatted(wordForWord, decoded, passages));
+    assertEquals(report.toString(), List.of("10 January"), repeated);
+    assertEquals(report.toString(), 70, found);
   }
 
   /**

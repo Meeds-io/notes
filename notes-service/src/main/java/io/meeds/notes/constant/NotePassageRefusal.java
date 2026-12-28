@@ -1,0 +1,56 @@
+/**
+ * This file is part of the Meeds project (https://meeds.io/).
+ *
+ * Copyright (C) 2026 Meeds Association contact@meeds.io
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 3 of the License, or (at your option) any later version.
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
+ */
+package io.meeds.notes.constant;
+
+/**
+ * Why one change of a passage of a note is not made (EXO-98465).
+ */
+public enum NotePassageRefusal {
+
+  /** The passage, or the new text, holds no word. */
+  EMPTY,
+
+  /** No block of the note holds the passage. */
+  NOT_FOUND,
+
+  /** The note holds the passage more than once. */
+  FOUND_SEVERAL_TIMES,
+
+  /** The passage, or the new text, spans more than one paragraph, item, title or cell. */
+  SEVERAL_BLOCKS,
+
+  /** The passage shares words with the passage of an earlier change. */
+  OVERLAP,
+
+  /** The new text reads as the passage does. */
+  NO_CHANGE,
+
+  /** The new text formats words it leaves unchanged. */
+  FORMATTING,
+
+  /** The new text brings an image, or a tag no change may add. */
+  UNSUPPORTED_MARKUP,
+
+  /** A link would end up on other words than the new text says. */
+  LINK_MOVED,
+
+  /** No paragraph can be added after the passage: a cell, a caption or code holds it. */
+  NO_PLACE_FOR_PARAGRAPH
+
+}
