@@ -199,6 +199,17 @@ public class NotePageViewRestTest extends AbstractResourceTest { // NOSONAR
     }
   }
 
+  public void testGetNotePageReturnsEscapedContentWhenTheSanitizerAsserts() throws Exception {
+    String pageNoteName = saveNotePageBody("<p>Body</p>");
+
+    registerInternalUser(USERNAME);
+    try (MockedStatic<HTMLSanitizer> sanitizer = mockStatic(HTMLSanitizer.class)) {
+      sanitizer.when(() -> HTMLSanitizer.sanitize(anyString())).thenThrow(new AssertionError("bizarre input"));
+
+      assertEquals(HTMLEntityEncoder.getInstance().encodeHTML("<p>Body</p>"), getNotePage(pageNoteName, "en").getContent());
+    }
+  }
+
   public void testGetNotePageAnswersBadRequestToAnUnreadableLang() throws Exception {
     String pageNoteName = saveNotePageBody("<p>Body</p>");
 

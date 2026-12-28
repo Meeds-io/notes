@@ -22,6 +22,7 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
@@ -34,10 +35,14 @@ import org.apache.commons.lang3.StringUtils;
 import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.container.ExoContainerContext;
 import org.exoplatform.portal.config.UserACL;
+import org.exoplatform.portal.config.model.PortalConfig;
+import org.exoplatform.portal.localization.LocaleContextInfoUtils;
+import org.exoplatform.portal.mop.service.LayoutService;
 import org.exoplatform.portal.pom.data.PageKey;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 import org.exoplatform.services.resources.LocaleConfigService;
+import org.exoplatform.services.resources.LocaleContextInfo;
 import org.exoplatform.services.security.Identity;
 import org.exoplatform.services.security.IdentityConstants;
 import org.exoplatform.social.attachment.AttachmentService;
@@ -84,6 +89,8 @@ public class NotePageViewService {
   private UserACL              userACL;
 
   private LocaleConfigService  localeConfigService;
+
+  private LayoutService        layoutService;
 
   public NotePageViewService(NoteService noteService,
                              WikiService noteBookService,
@@ -443,6 +450,16 @@ public class NotePageViewService {
     noteService.createNote(noteBook, noteBook.getWikiHome(), page);
   }
 
+  /**
+   * Writes the content of the page note as edited under a language. On a site
+   * with languages, a language other than the site's default language writes
+   * that language's version, created when missing, and leaves the default
+   * content as stored; the site's default language and a blank language write
+   * the default content. A note with no content yet takes the content as its
+   * default content, and also as that language's version when the language
+   * isn't the site's default one. On a site with no languages, the default
+   * content is written unless the language already has a version.
+   */
   private Page persistNotePage(String name,
                             String content,
                             String lang,
@@ -453,31 +470,74 @@ public class NotePageViewService {
     try {
       Wiki noteBook = getNote(pageKey);
       Page page = getNotePage(pageKey, name, null);
+      String translationLang = getTranslationLang(pageKey, name, lang, page == null);
       if (page == null) {
         createSystemNote(noteBook, name, content);
-      } else {
-        String defaultLang = getDefaultLanguage();
-        Page pageWithLang = getNotePage(pageKey, name, lang);
-        if (pageWithLang == null
-            || StringUtils.isBlank(pageWithLang.getLang())
-            || StringUtils.equals(defaultLang, pageWithLang.getLang())) {
-          page.setLang(null);
-          page.setContent(content);
-          page.setUpdatedDate(new Date());
-          page = noteService.updateNote(page, PageUpdateType.EDIT_PAGE_CONTENT, userIdentity);
-          noteService.createVersionOfNote(page, userIdentity.getUserId());
-          noteService.removeDraftOfNote(page);
-        } else {
-          persistNoteTranslation(page, content, pageWithLang.getLang(), userIdentity);
+        if (translationLang != null) {
+          persistNoteTranslation(getNotePage(pageKey, name, null), content, translationLang, userIdentity);
         }
+      } else if (translationLang == null) {
+        page.setLang(null);
+        page.setContent(content);
+        page.setUpdatedDate(new Date());
+        page = noteService.updateNote(page, PageUpdateType.EDIT_PAGE_CONTENT, userIdentity);
+        noteService.createVersionOfNote(page, userIdentity.getUserId());
+        noteService.removeDraftOfNote(page);
+      } else {
+        persistNoteTranslation(page, content, translationLang, userIdentity);
       }
-      return getNotePage(pageKey, name, lang);
+      return getNotePage(pageKey, name, translationLang == null ? lang : translationLang);
     } catch (Exception e) {
       throw new IllegalStateException(String.format("Error retrieving note with name %s referenced in page %s",
                                                     name,
                                                     pageKey),
                                       e);
     }
+  }
+
+  /**
+   * @param  lang      the language the content is edited under, as the page
+   *                     sends it ({@code pt-BR}) or in its stored form
+   *                     ({@code pt_BR})
+   * @param  noContent whether the note holds no content yet
+   * @return           the stored form of the language whose version the
+   *                   content is written to, null when it is written to the
+   *                   default content only
+   */
+  private String getTranslationLang(PageKey pageKey, String name, String lang, boolean noContent) {
+    if (StringUtils.isBlank(lang)) {
+      return null;
+    }
+    PortalConfig site = getLayoutService().getPortalConfig(pageKey.getType(), pageKey.getId());
+    List<Locale> siteLocales = LocaleContextInfoUtils.getSiteLocales(site);
+    if (siteLocales.isEmpty()) {
+      if (noContent) {
+        return null;
+      }
+      Page pageWithLang = getNotePage(pageKey, name, lang);
+      return pageWithLang == null
+             || StringUtils.isBlank(pageWithLang.getLang())
+             || StringUtils.equals(getDefaultLanguage(), pageWithLang.getLang()) ? null : pageWithLang.getLang();
+    }
+    Locale locale = LocaleContextInfo.getLocale(lang.trim().replace('-', '_'));
+    return locale.equals(LocaleContextInfoUtils.getSiteDefaultLocale(site, siteLocales)) ? null : locale.toString();
+  }
+
+  /**
+   * @param  pageReference the reference of the window's page
+   *                         ({@code portal::classic::home})
+   * @param  lang          a language in its stored form ({@code pt_BR})
+   * @return               whether the language is the default language of
+   *                       the page's site: the site's when it has languages,
+   *                       else the platform's
+   */
+  public boolean isSiteDefaultLanguage(String pageReference, String lang) {
+    PageKey pageKey = StringUtils.isBlank(pageReference) ? null : PageKey.create(pageReference);
+    PortalConfig site = pageKey == null ? null : getLayoutService().getPortalConfig(pageKey.getType(), pageKey.getId());
+    List<Locale> siteLocales = LocaleContextInfoUtils.getSiteLocales(site);
+    Locale defaultLocale = siteLocales.isEmpty() ? localeConfigService.getDefaultLocaleConfig().getLocale()
+                                                 : LocaleContextInfoUtils.getSiteDefaultLocale(site, siteLocales);
+    return StringUtils.equals(defaultLocale.toString(), lang);
   }
 
   /**
@@ -650,6 +710,13 @@ public class NotePageViewService {
                                          creatorIdentityId,
                                          Collections.emptyMap());
     }
+  }
+
+  protected LayoutService getLayoutService() {
+    if (layoutService == null) {
+      layoutService = ExoContainerContext.getService(LayoutService.class);
+    }
+    return layoutService;
   }
 
   protected HiddenApplicationService getHiddenApplicationService() {

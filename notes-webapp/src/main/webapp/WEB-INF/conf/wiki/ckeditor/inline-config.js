@@ -25,7 +25,7 @@ CKEDITOR.editorConfig = function (config) {
   let configOptions = {};
 
   config.toolbar = [
-    ['formatOption', 'Bold', 'Italic', 'BulletedList', 'NumberedList', 'Blockquote', 'emoji', 'InsertContentLink'],
+    ['formatOption', 'Format', 'Bold', 'Italic', 'BulletedList', 'NumberedList', 'Blockquote', 'emoji', 'InsertContentLink'],
   ];
 
   require(['SHARED/extensionRegistry'], function(extensionRegistry) {
@@ -59,7 +59,11 @@ CKEDITOR.editorConfig = function (config) {
   config.autoGrow_maxHeight =  800;
 
   config.height = 165;
-  config.format_tags = 'p;h1;h2;h3';
+  // the paragraph styles follow the paragraph and the headings in the style list
+  config.format_tags = 'p;h1;h2;h3;eyebrow;eyebrowDot;badge';
+  config.format_eyebrow = { element: 'p', attributes: { 'class': 'text-eyebrow' } };
+  config.format_eyebrowDot = { element: 'p', attributes: { 'class': 'text-eyebrow-dot' } };
+  config.format_badge = { element: 'p', attributes: { 'class': 'text-badge' } };
 
   Object.keys(configOptions).forEach(k => config[k] = configOptions[k]);
 };

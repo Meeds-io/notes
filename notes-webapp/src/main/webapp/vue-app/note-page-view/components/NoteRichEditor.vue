@@ -127,12 +127,16 @@ export default {
             offset: 40,
             unit: 'px'
           },
-          format_tags: 'p;h1;h2;h3',
+          format_tags: 'p;h1;h2;h3;eyebrow;eyebrowDot;badge',
           bodyClass: 'notesContent notesRichEditorContent',
           dialog_noConfirmCancel: true,
           pasteFilter: 'p; a[!href]; strong; i', 
           on: {
             instanceReady: function (evt) {
+              // labels of the paragraph styles in the style list, read when it opens
+              evt.editor.lang.format.tag_eyebrow = self.$t('notePageView.format.eyebrow');
+              evt.editor.lang.format.tag_eyebrowDot = self.$t('notePageView.format.eyebrowDot');
+              evt.editor.lang.format.tag_badge = self.$t('notePageView.format.badge');
               self.editor = evt.editor;
               self.instanceReady = true;
             },

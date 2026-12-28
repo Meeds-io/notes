@@ -176,8 +176,9 @@ public class NotePageViewRest implements ResourceContainer {
       String transformedContent = HtmlUtils.transform(content,
                                                       new HtmlTransformerContext(conversationState.getIdentity(), locale));
       return HTMLSanitizer.sanitize(transformedContent);
-    } catch (Exception e) {
-      // Fails closed on a sanitizer failure: the stored body is returned as escaped text, never as markup
+    } catch (Exception | AssertionError e) {
+      // Fails closed on a sanitizer failure, which the sanitizer reports as an AssertionError: the stored
+      // body is returned as escaped text, never as markup
       LOG.warn("Error sanitizing note page content, its escaped text is returned", e);
       return content == null ? null : HTMLEntityEncoder.getInstance().encodeHTML(content);
     }

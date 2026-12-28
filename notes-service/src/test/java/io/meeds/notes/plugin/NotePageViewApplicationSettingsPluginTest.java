@@ -408,6 +408,25 @@ class NotePageViewApplicationSettingsPluginTest {
     verify(notePageViewService, never()).createNoteTranslation(anyString(), anyString(), anyString(), any());
   }
 
+  /**
+   * The default language is the one of the window's site, asked by the page's
+   * reference, not the platform's: on a site whose default language is French,
+   * a French write is the default content and an English one its version
+   */
+  @Test
+  void testSiteDefaultLanguageWritesTheDefaultContent() throws Exception {
+    ApplicationSettingsContext context = context(Map.of("name", SETTING_NAME), true);
+    storedNote("<p>Bonjour</p>");
+    storedSetting(SETTING_NAME, PAGE_REFERENCE);
+    when(notePageViewService.isSiteDefaultLanguage(any(), any())).thenReturn(false);
+    when(notePageViewService.isSiteDefaultLanguage(PAGE_REFERENCE, "fr")).thenReturn(true);
+    plugin.apply(context, Map.of("content", "<p>Salut</p>", "lang", "fr"));
+    plugin.apply(context, Map.of("content", "<p>Hi</p>", "lang", "en"));
+    verify(notePageViewService).saveNotePage(SETTING_NAME, "<p>Salut</p>", null, identity);
+    verify(notePageViewService).createNoteTranslation(SETTING_NAME, "<p>Hi</p>", "en", identity);
+    verify(notePageViewService, never()).createNoteTranslation(anyString(), anyString(), eq("fr"), any());
+  }
+
   @Test
   void testDefaultLanguageWithAVersionWritesThatVersion() throws Exception {
     ApplicationSettingsContext context = context(Map.of("name", SETTING_NAME), true);
@@ -595,6 +614,8 @@ class NotePageViewApplicationSettingsPluginTest {
                                                localeConfig(Locale.forLanguageTag("es-ES")));
     lenient().when(localeConfigService.getLocalConfigs()).thenReturn(configs);
     lenient().when(localeConfigService.getDefaultLocaleConfig()).thenReturn(defaultConfig);
+    lenient().when(notePageViewService.isSiteDefaultLanguage(any(), any()))
+             .thenAnswer(invocation -> locale.toString().equals(invocation.getArgument(1)));
   }
 
   private LocaleConfig localeConfig(Locale locale) {
