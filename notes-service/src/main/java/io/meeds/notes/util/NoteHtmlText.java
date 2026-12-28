@@ -81,6 +81,9 @@ public final class NoteHtmlText {
 
   private final List<NoteHtmlElement> elements = new ArrayList<>();
 
+  /** The images and the line breaks, in order. */
+  private final List<NoteHtmlTag>  marks       = new ArrayList<>();
+
   private List<NoteHtmlElement>     inlineElements;
 
   private int[]                    starts;
@@ -144,6 +147,14 @@ public final class NoteHtmlText {
    */
   public List<NoteHtmlTag> getTags() {
     return tags;
+  }
+
+  /**
+   * @return the images and the line breaks, in order, each with the first
+   *         character of the visible text after it
+   */
+  public List<NoteHtmlTag> getMarks() {
+    return marks;
   }
 
   /**
@@ -345,6 +356,7 @@ public final class NoteHtmlText {
       if (!text.isEmpty() && isSpace(text.length() - 1)) {
         breaks.merge(text.length() - 1, 1, Integer::sum);
       }
+      marks.add(new NoteHtmlTag(name, token.group(), token.start(), token.end(), text.length(), false));
       return;
     }
     boolean closing = token.group().startsWith("</");
@@ -360,6 +372,9 @@ public final class NoteHtmlText {
                              token.end(),
                              block && closing ? text.length() - 1 : text.length() + (block ? 1 : 0),
                              closing));
+    if ("img".equals(name)) {
+      marks.add(tags.getLast());
+    }
     if (block && !closing) {
       append(String.valueOf(BLOCK_END), token.start(), token.end());
     }
@@ -474,6 +489,10 @@ public final class NoteHtmlText {
     return false;
   }
 
+  /**
+   * @param character a character of the visible text
+   * @return whether it is a space or the end of a block
+   */
   private static boolean isSeparator(char character) {
     return character == ' ' || character == BLOCK_END;
   }

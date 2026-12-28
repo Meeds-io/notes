@@ -33,6 +33,9 @@ public final class NoteTextComparison {
   /** The most pairs of words compared one by one; past it, one part is replaced. */
   private static final long MAX_COMPARED = 4_000_000;
 
+  /**
+   * Holds static methods only.
+   */
   private NoteTextComparison() {
   }
 
@@ -43,8 +46,7 @@ public final class NoteTextComparison {
    * @param oldTokens the first text
    * @param newTokens the second one
    * @param loneSpace tells, by its place in the first text, whether a space
-   *          stands alone, with no image nor line break the words must stay
-   *          around
+   *          stands alone, with no line break the words must stay around
    * @return the differences, in order
    */
   public static List<NoteTextDifference> compare(List<NoteTextToken> oldTokens,
@@ -150,6 +152,10 @@ public final class NoteTextComparison {
     return merged;
   }
 
+  /**
+   * @param tokens words
+   * @return how many characters they have
+   */
   private static int lengthOf(List<NoteTextToken> tokens) {
     return tokens.stream().mapToInt(token -> token.text().length()).sum();
   }

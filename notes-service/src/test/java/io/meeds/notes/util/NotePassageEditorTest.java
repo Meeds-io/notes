@@ -20,6 +20,7 @@ package io.meeds.notes.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
 import java.util.List;
@@ -105,11 +106,33 @@ class NotePassageEditorTest {
   }
 
   @Test
-  void anImageStaysWhenTheWordsAroundItChange() {
-    assertChanged("<p>Our old logo: <img src=\"/a.png\" /> was final.</p>",
-                  "<p>The new logo: <img src=\"/a.png\" /> is final.</p>",
-                  "The new logo: is final.",
-                  "Our old logo: was final.");
+  void aPassageWithAnImageBetweenItsWordsIsRefusedAndEachSideCanBeChanged() {
+    String image = "<img src=\"/a.png\" />";
+    String stored = "<p>Click " + image + " to save.</p>";
+    String quoted = "Click " + image + " to save.";
+    assertRefused(NotePassageRefusal.IMAGE_WITHIN, stored, quoted, "Press " + image + " and wait.");
+    assertRefused(NotePassageRefusal.IMAGE_WITHIN, stored, quoted, "Press and wait.");
+    assertRefused(NotePassageRefusal.IMAGE_WITHIN, stored, "Click to save.", "Press and wait.");
+    assertRefused(NotePassageRefusal.IMAGE_WITHIN, "<p>One two.</p>", "One " + image + " two.", "One " + image + " three.");
+    assertTrue(NotePassageRefusal.IMAGE_WITHIN.getReason().contains("only the words on one side of the image"));
+    NotePassageChanges changes = NotePassageEditor.apply(stored,
+                                                         List.of(new NotePassageChange("Click", "Press", false),
+                                                                 new NotePassageChange("to save.", "and wait.", false)));
+    assertEquals(Map.of(), changes.refusals());
+    assertEquals("<p>Press " + image + " and wait.</p>", changes.content());
+  }
+
+  @Test
+  void newWordsNeverGoBeforeAnImageOrALineBreakThatComesBeforeThem() {
+    assertChanged("<p><img src=\"/a.png\" /> Note: do not restart.</p>",
+                  "<p><img src=\"/a.png\" /> <strong>Warning:</strong> do not restart.</p>",
+                  "<strong>Warning:</strong> do not restart.",
+                  "Note: do not restart.");
+    assertChanged("<p><b>Contact: </b><br>Call <a href=\"/1\">Ann</a> or Bob</p>",
+                  "<p><b>Contact: </b><br><a href=\"/1\">Ann</a> or Bob</p>",
+                  "<b>Contact:</b><br><a href=\"/1\">Ann</a> or Bob",
+                  "<b>Contact:</b><br>Call <a href=\"/1\">Ann</a> or Bob");
+    assertChanged("<p><br>New text</p>", "<p><br><b>Old</b> text</p>", "<b>Old</b> text", "New text");
   }
 
   @Test
@@ -285,29 +308,24 @@ class NotePassageEditorTest {
   }
 
   @Test
-  void anAnchorOrALinkedImageAmongTheReplacedWordsStays() {
+  void anAnchorAmongTheReplacedWordsOrALinkedImageBesideThemStays() {
     assertChanged("<p>Title<a id=\"top\"></a></p>", "<p>Old <a id=\"top\"></a>big page</p>", "Old big page", "Title");
-    assertChanged("<p>Brand<a href=\"/x\"><img src=\"/a.png\" /></a></p>",
-                  "<p>Our <a href=\"/x\"><img src=\"/a.png\" /></a> old logo</p>",
-                  "Our old logo",
+    assertChanged("<p><a href=\"/x\"><img src=\"/a.png\" /></a> Brand</p>",
+                  "<p><a href=\"/x\"><img src=\"/a.png\" /></a> old logo</p>",
+                  "old logo",
                   "Brand");
   }
 
   @Test
-  void anImageKeepsItsPlaceAmongTheWords() {
+  void anImageQuotedBesideTheWordsIsNeitherDroppedAddedNorLinkedElsewhere() {
     String image = "<img src=\"/a.png\" />";
-    String stored = "<p>Click " + image + " to save.</p>";
-    String quoted = "Click " + image + " to save.";
-    String expected = "<p>Press " + image + " and wait.</p>";
-    assertChanged(expected, stored, quoted, "Press " + image + " and wait.");
-    assertChanged(expected, stored, "Click to save.", "Press and wait.");
-    assertRefused(NotePassageRefusal.FORMATTING, stored, quoted, "Press and wait " + image + " now.");
-    assertRefused(NotePassageRefusal.UNSUPPORTED_MARKUP, stored, quoted, "Press and wait.");
-    assertRefused(NotePassageRefusal.UNSUPPORTED_MARKUP, stored, "Click to save.", "Press " + image + " and wait.");
+    String stored = "<p>" + image + " to save.</p>";
+    assertRefused(NotePassageRefusal.UNSUPPORTED_MARKUP, stored, image + " to save.", "and wait.");
+    assertRefused(NotePassageRefusal.UNSUPPORTED_MARKUP, stored, "to save.", image + " and wait.");
     assertRefused(NotePassageRefusal.UNSUPPORTED_MARKUP,
-                  "<p>See <a href=\"/1\">" + image + "</a> here.</p>",
-                  "See <a href=\"/1\">" + image + "</a> here.",
-                  "See <a href=\"/2\">" + image + "</a> there.");
+                  "<p><a href=\"/1\">" + image + "</a> here.</p>",
+                  "<a href=\"/1\">" + image + "</a> here.",
+                  "<a href=\"/2\">" + image + "</a> there.");
   }
 
   @Test
@@ -319,11 +337,12 @@ class NotePassageEditorTest {
   }
 
   @Test
-  void wordsAreAddedRightAfterAnImage() {
+  void wordsAreAddedOnTheirSideOfAnImage() {
     String image = "<img src=\"/a.png\" />";
     String stored = "<p>Click " + image + " now.</p>";
-    assertChanged("<p>Click " + image + " right now.</p>", stored, "Click " + image + " now.", "Click " + image + " right now.");
-    assertChanged("<p>Click here " + image + " now.</p>", stored, "Click " + image + " now.", "Click here " + image + " now.");
+    assertChanged("<p>Click " + image + " right now.</p>", stored, image + " now.", image + " right now.");
+    assertChanged("<p>Click " + image + " right now.</p>", stored, "now.", "right now.");
+    assertChanged("<p>Click here " + image + " now.</p>", stored, "Click", "Click here");
   }
 
   @Test
@@ -331,7 +350,6 @@ class NotePassageEditorTest {
     String stored = "<p>12 Main St<br>Paris France</p>";
     assertRefused(NotePassageRefusal.FORMATTING, stored, "12 Main St Paris France", "12 Main Road North London France");
     assertRefused(NotePassageRefusal.FORMATTING, stored, "12 Main St Paris France", "12 Main St North Paris France");
-    assertRefused(NotePassageRefusal.FORMATTING, "<p>Click <img src=\"/a.png\" /> now.</p>", "Click now.", "Click right now.");
     assertChanged("<p>12 Main Road<br>North London France</p>",
                   stored,
                   "12 Main St<br>Paris France",

@@ -45,6 +45,10 @@ public enum NotePassageRefusal {
   FORMATTING("The new text can't be written here with its formatting: quote the passage with its tags and line breaks, "
       + "or change whole formatted words."),
 
+  /** An image stands between the words of the passage: nothing says for sure where it goes among the new ones. */
+  IMAGE_WITHIN("An image stands between the words of this passage. The change is still possible: propose it again with only the "
+      + "words on one side of the image, in the passage and in the new text. For words on both sides, make two changes."),
+
   /** The new text adds, drops, changes or moves an image, or brings a tag no change may add. */
   UNSUPPORTED_MARKUP("A change can't add, drop, change or move an image, nor add a title, a table or another block."),
 

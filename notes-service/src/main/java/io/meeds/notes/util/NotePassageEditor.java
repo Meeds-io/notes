@@ -61,6 +61,9 @@ public final class NotePassageEditor {
   /** The blocks a paragraph can be added after. */
   private static final Set<String> FOLLOWED_NAMES  = Set.of("blockquote", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "p");
 
+  /**
+   * Holds static methods only.
+   */
   private NotePassageEditor() {
   }
 
@@ -141,7 +144,8 @@ public final class NotePassageEditor {
   private static NotePassageRefusal checkTexts(NoteHtmlText passage, NoteHtmlText newText, List<Integer> places) {
     if (passage.getWords().isEmpty() || newText.getWords().isEmpty()) {
       return NotePassageRefusal.EMPTY;
-    } else if (passage.getWords().indexOf(NoteHtmlText.BLOCK_END) >= 0 || newText.getWords().indexOf(NoteHtmlText.BLOCK_END) >= 0) {
+    } else if (passage.getWords().indexOf(NoteHtmlText.BLOCK_END) >= 0
+               || newText.getWords().indexOf(NoteHtmlText.BLOCK_END) >= 0) {
       return NotePassageRefusal.SEVERAL_BLOCKS;
     } else if (places.isEmpty()) {
       return NotePassageRefusal.NOT_FOUND;
@@ -170,7 +174,8 @@ public final class NotePassageEditor {
                                   .filter(element -> NoteHtmlText.isBlock(element.name()) && element.holds(from, to))
                                   .max(Comparator.comparingInt(element -> element.open().start()))
                                   .orElse(null);
-    if (block == null || !FOLLOWED_NAMES.contains(block.name()) || !ITEM.equals(block.name()) && isFollowedWithin(stored, to, block)) {
+    if (block == null || !FOLLOWED_NAMES.contains(block.name())
+        || !ITEM.equals(block.name()) && isFollowedWithin(stored, to, block)) {
       return NotePassageRefusal.NO_PLACE_FOR_PARAGRAPH;
     } else if (newText.getTags()
                       .stream()
