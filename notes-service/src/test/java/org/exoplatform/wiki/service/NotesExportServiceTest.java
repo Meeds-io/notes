@@ -128,6 +128,7 @@ public class NotesExportServiceTest {
     ExportResource export = register(ExportStatus.ZIP_CREATED, "cancelled.zip");
 
     assertFalse(notesExportService.cancelExportNotes(export.getExportId(), "mary"));
+    assertNull(notesExportService.getStatus(export.getExportId(), "mary"));
     assertTrue(export.getZipFile().exists());
     assertTrue(notesExportService.cancelExportNotes(export.getExportId(), OWNER));
 
