@@ -179,7 +179,7 @@ public class NotePageViewApplicationSettingsPlugin implements ApplicationSetting
         && page == null
         && !isDefaultLanguage(context, lang)
         && !hasInitialDefaultContent(context)
-        && !notePageViewService.hasSiteLanguages(context.getPageReference())) {
+        && !(isEmptyOrMissing(getInitialPages(context)) && notePageViewService.hasSiteLanguages(context.getPageReference()))) {
       throw notAccepted(LANG);
     }
   }
@@ -197,12 +197,15 @@ public class NotePageViewApplicationSettingsPlugin implements ApplicationSetting
     Page page = getReadableSource(context, identity);
     Map<String, String> initialPages = page == null ? getInitialPages(context) : null;
     boolean defaultLanguage = lang == null || isDefaultLanguage(context, lang);
+    boolean siteLanguage = lang != null
+                           && (page != null || isEmptyOrMissing(initialPages))
+                           && notePageViewService.hasSiteLanguages(context.getPageReference());
     if (page != null ? isStored(name, page, content, lang, defaultLanguage, identity)
                      : isInitial(initialPages, content, lang, defaultLanguage)) {
       return;
     }
     if (isOwned(context, name)) {
-      write(name, content, lang, defaultLanguage, page == null && initialPages == null, identity);
+      write(name, content, lang, defaultLanguage, siteLanguage, identity);
     } else {
       String newName = createSetting(context);
       Map<String, String> keys = new LinkedHashMap<>();
@@ -213,7 +216,7 @@ public class NotePageViewApplicationSettingsPlugin implements ApplicationSetting
         notePageViewService.importNotePageData(newName, new NotePageData(initialPages), identity);
         keys.put(DATA_INIT_PREFERENCE, null);
       }
-      write(newName, content, lang, defaultLanguage, page == null && initialPages == null, identity);
+      write(newName, content, lang, defaultLanguage, siteLanguage, identity);
       applicationSettingsService.markOwner(context, keys);
     }
   }
@@ -307,6 +310,14 @@ public class NotePageViewApplicationSettingsPlugin implements ApplicationSetting
     return defaultLanguage && isSame(initialPages.get(DEFAULT_LANGUAGE_KEY), content);
   }
 
+  /**
+   * @return whether the initial data holds no text in any language, as a
+   *         block opened in the editor and never filled exports it
+   */
+  private static boolean isEmptyOrMissing(Map<String, String> initialPages) {
+    return initialPages == null || initialPages.values().stream().allMatch(StringUtils::isBlank);
+  }
+
   private static boolean isSame(String stored, String content) {
     return StringUtils.equals(StringUtils.defaultString(stored), content);
   }
@@ -336,21 +347,21 @@ public class NotePageViewApplicationSettingsPlugin implements ApplicationSetting
    * A language the note holds no version in is written as the default
    * content when it is the default language of the page's site (the
    * platform's on a site with no languages); every other language is written
-   * as that language's version. A note with no content yet takes a text
-   * written in another language as its default content and as that
-   * language's version, as the drawer's save does.
+   * as that language's version. On a site with languages, a language is
+   * written through the drawer's save, which also makes it the default
+   * content of a note holding no text, unless the window's initial data,
+   * which then holds a text, was just imported.
    */
   private void write(String name,
                      String content,
                      String lang,
                      boolean defaultLanguage,
-                     boolean noContent,
+                     boolean siteLanguage,
                      Identity identity) throws IllegalAccessException, ObjectNotFoundException {
-    if (lang == null || (defaultLanguage && (noContent || getVersion(name, lang, identity) == null))) {
+    if (lang == null || (defaultLanguage && getVersion(name, lang, identity) == null)) {
       notePageViewService.saveNotePage(name, content, null, identity);
-    } else if (noContent) {
-      notePageViewService.saveNotePage(name, content, null, identity);
-      notePageViewService.createNoteTranslation(name, content, lang, identity);
+    } else if (siteLanguage) {
+      notePageViewService.saveNotePage(name, content, lang, identity);
     } else {
       notePageViewService.createNoteTranslation(name, content, lang, identity);
     }

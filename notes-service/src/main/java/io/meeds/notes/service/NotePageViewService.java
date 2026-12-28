@@ -455,11 +455,13 @@ public class NotePageViewService {
    * with languages, a language other than the site's default language writes
    * that language's version, created when missing, and leaves the default
    * content as stored; the site's default language and a blank language write
-   * the default content. A note with no content yet takes the content as its
-   * default content, and also as that language's version when the language
-   * isn't the site's default one. The site's default language writes its own
-   * version when the note holds one. On a site with no languages, the default
-   * content is written unless the language already has a version.
+   * the default content. On a site with languages, an empty note, one
+   * missing or holding no text in any language, also takes the content as
+   * its default content; a blank content is never written as a version of an
+   * empty note, so the editor's empty save when it opens on a block leaves it
+   * empty. The site's default language writes its own version when the note
+   * holds one. On a site with no languages, the default content is written
+   * unless the language already has a version.
    */
   private Page persistNotePage(String name,
                             String content,
@@ -471,20 +473,22 @@ public class NotePageViewService {
     try {
       Wiki noteBook = getNote(pageKey);
       Page page = getNotePage(pageKey, name, null);
-      String translationLang = getTranslationLang(pageKey, name, lang, page == null);
+      boolean noContent = isEmpty(page);
+      boolean firstText = noContent && hasSiteLanguages(pageReference);
+      String translationLang = getTranslationLang(pageKey, name, lang);
+      boolean writeVersion = translationLang != null && !(firstText && StringUtils.isBlank(content));
       if (page == null) {
         createSystemNote(noteBook, name, content);
-        if (translationLang != null) {
-          persistNoteTranslation(getNotePage(pageKey, name, null), content, translationLang, userIdentity);
-        }
-      } else if (translationLang == null) {
+        page = getNotePage(pageKey, name, null);
+      } else if (translationLang == null || firstText) {
         page.setLang(null);
         page.setContent(content);
         page.setUpdatedDate(new Date());
         page = noteService.updateNote(page, PageUpdateType.EDIT_PAGE_CONTENT, userIdentity);
         noteService.createVersionOfNote(page, userIdentity.getUserId());
         noteService.removeDraftOfNote(page);
-      } else {
+      }
+      if (writeVersion) {
         persistNoteTranslation(page, content, translationLang, userIdentity);
       }
       return getNotePage(pageKey, name, translationLang == null ? lang : translationLang);
@@ -500,21 +504,17 @@ public class NotePageViewService {
    * @param  lang      the language the content is edited under, as the page
    *                     sends it ({@code pt-BR}) or in its stored form
    *                     ({@code pt_BR})
-   * @param  noContent whether the note holds no content yet
    * @return           the stored form of the language whose version the
    *                   content is written to, null when it is written to the
    *                   default content only
    */
-  private String getTranslationLang(PageKey pageKey, String name, String lang, boolean noContent) {
+  private String getTranslationLang(PageKey pageKey, String name, String lang) {
     if (StringUtils.isBlank(lang)) {
       return null;
     }
     PortalConfig site = getLayoutService().getPortalConfig(pageKey.getType(), pageKey.getId());
     List<Locale> siteLocales = LocaleContextInfoUtils.getSiteLocales(site);
     if (siteLocales.isEmpty()) {
-      if (noContent) {
-        return null;
-      }
       Page pageWithLang = getNotePage(pageKey, name, lang);
       return pageWithLang == null
              || StringUtils.isBlank(pageWithLang.getLang())
@@ -523,8 +523,6 @@ public class NotePageViewService {
     String storedLang = LocaleContextInfo.getLocale(lang.trim().replace('-', '_')).toString();
     if (!isSiteDefaultLanguage(site, siteLocales, storedLang)) {
       return storedLang;
-    } else if (noContent) {
-      return null;
     }
     Page pageWithLang = getNotePage(pageKey, name, storedLang);
     return pageWithLang != null && StringUtils.equals(storedLang, pageWithLang.getLang()) ? storedLang : null;
@@ -733,6 +731,25 @@ public class NotePageViewService {
                                          creatorIdentityId,
                                          Collections.emptyMap());
     }
+  }
+
+  /**
+   * @return whether the note is missing, or holds no text: a blank default
+   *         content and a blank version in every language, as the editor's
+   *         empty saves and the import of a block exported blank leave it
+   */
+  private boolean isEmpty(Page page) throws WikiException {
+    if (page == null) {
+      return true;
+    } else if (StringUtils.isNotBlank(page.getContent())) {
+      return false;
+    }
+    long pageId = Long.parseLong(page.getId());
+    return noteService.getPageAvailableTranslationLanguages(pageId, false)
+                      .stream()
+                      .filter(StringUtils::isNotBlank)
+                      .map(lang -> noteService.getNoteByIdAndLang(pageId, lang))
+                      .allMatch(version -> version == null || StringUtils.isBlank(version.getContent()));
   }
 
   protected LayoutService getLayoutService() {

@@ -819,6 +819,119 @@ public class NotePageViewServiceTest extends BaseTest { // NOSONAR
   }
 
   /**
+   * The editor saves an empty text when it opens on a block with no note: a
+   * blank default content is no content yet, so the first text written under
+   * another site language is still the default content and that language's
+   * version. The mutant that counts only a missing note as empty fails on the
+   * default content.
+   */
+  public void testFirstTextAfterTheEditorEmptySaveIsAlsoTheDefaultContent() throws Exception {
+    String pageNoteName = createSiteNoteSetting("en", "en,fr");
+    org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+
+    long pageId = Long.parseLong(notePageViewService.saveNotePage(pageNoteName, "", "fr", administrator).getId());
+    notePageViewService.saveNotePage(pageNoteName, "premier", "fr", administrator);
+    assertEquals("premier", noteService.getNoteByIdAndLang(pageId, null).getContent());
+    assertEquals("premier", notePageViewService.getNotePage(pageNoteName, "fr").getContent());
+
+    notePageViewService.saveNotePage(pageNoteName, "second", "fr", administrator);
+    assertEquals("premier", noteService.getNoteByIdAndLang(pageId, null).getContent());
+    assertEquals("second", notePageViewService.getNotePage(pageNoteName, "fr").getContent());
+  }
+
+  /**
+   * A block opened in the editor and never filled, or whose texts were all
+   * removed, is exported with blank texts, which the first render imports as
+   * a blank default content, its own version stored under a blank language,
+   * and blank versions: the block holds no text, so its first text under
+   * another site language is its default content and that language's
+   * version.
+   */
+  public void testImportedBlankBlockIsStillAnEmptyBlock() throws Exception {
+    String pageNoteName = createSiteNoteSetting("en", "en,fr");
+    org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+    Map<String, String> pages = new HashMap<>();
+    pages.put("", "");
+    pages.put("de", "");
+    long pageId = Long.parseLong(notePageViewService.savePageData(pageNoteName, new NotePageData(pages)).getId());
+
+    notePageViewService.saveNotePage(pageNoteName, "premier", "fr", administrator);
+    assertEquals("premier", noteService.getNoteByIdAndLang(pageId, null).getContent());
+    assertEquals("premier", notePageViewService.getNotePage(pageNoteName, "fr").getContent());
+  }
+
+  /**
+   * A block whose texts are all blank, one of them a version of the language
+   * being edited, as removing a text then undoing it leaves it, writes that
+   * language's version, which the language then reads back: on a site
+   * without languages the default content stays as stored and a blank save
+   * still writes the blank version, as before; on a site with languages the
+   * default content takes the text too. The mutant that skips the version
+   * lookup of an empty block fails on the version's content, the one that
+   * skips a blank save on a site without languages on the version count.
+   */
+  public void testEmptyBlockWithABlankVersionWritesThatVersion() throws Exception {
+    org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+    String withoutLanguages = createSiteNoteSetting("en", null);
+    Map<String, String> pages = new HashMap<>();
+    pages.put("", "");
+    pages.put("fr", "");
+    Page withoutLanguagesPage = notePageViewService.savePageData(withoutLanguages, new NotePageData(pages));
+    long pageId = Long.parseLong(withoutLanguagesPage.getId());
+    int frVersions = noteService.getVersionsHistoryOfNoteByLang(withoutLanguagesPage, USERNAME, "fr").size();
+    notePageViewService.saveNotePage(withoutLanguages, "", "fr", administrator);
+    assertEquals(frVersions + 1, noteService.getVersionsHistoryOfNoteByLang(withoutLanguagesPage, USERNAME, "fr").size());
+    notePageViewService.saveNotePage(withoutLanguages, "texte", "fr", administrator);
+    assertEquals("texte", notePageViewService.getNotePage(withoutLanguages, "fr").getContent());
+    assertEquals("", noteService.getNoteByIdAndLang(pageId, null).getContent());
+
+    String withLanguages = createSiteNoteSetting("en", "en,fr");
+    pages = new HashMap<>();
+    pages.put("", "");
+    pages.put("en", "");
+    pageId = Long.parseLong(notePageViewService.savePageData(withLanguages, new NotePageData(pages)).getId());
+    notePageViewService.saveNotePage(withLanguages, "text", "en", administrator);
+    assertEquals("text", notePageViewService.getNotePage(withLanguages, "en").getContent());
+    assertEquals("text", noteService.getNoteByIdAndLang(pageId, null).getContent());
+  }
+
+  /**
+   * The editor's empty save writes no version: a first text written under the
+   * site's default language after it is the content every language reads.
+   */
+  public void testEditorEmptySaveWritesNoVersion() throws Exception {
+    String pageNoteName = createSiteNoteSetting("en", "en,fr");
+    org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+
+    long pageId = Long.parseLong(notePageViewService.saveNotePage(pageNoteName, "", "fr", administrator).getId());
+    assertEquals(List.of(), noteService.getPageAvailableTranslationLanguages(pageId, false));
+    notePageViewService.saveNotePage(pageNoteName, "hello", "en", administrator);
+    assertEquals("hello", notePageViewService.getNotePage(pageNoteName, "fr").getContent());
+    assertEquals(List.of(), noteService.getPageAvailableTranslationLanguages(pageId, false));
+  }
+
+  /**
+   * A blank default content beside a version is not an empty block: once the
+   * default text is removed, a save under a language with a version writes
+   * that version only, on a site with languages as on a site without. The
+   * mutant that counts any blank default content as empty fails on the
+   * default content.
+   */
+  public void testBlankDefaultContentBesideAVersionIsNotAnEmptyBlock() throws Exception {
+    org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+    for (String siteLanguages : Arrays.asList("en,fr", null)) {
+      String pageNoteName = createSiteNoteSetting("en", siteLanguages);
+      long pageId = Long.parseLong(notePageViewService.saveNotePage(pageNoteName, "hello", "en", administrator).getId());
+      notePageViewService.createNoteTranslation(pageNoteName, "bonjour", "fr", administrator);
+      notePageViewService.saveNotePage(pageNoteName, "", null, administrator);
+
+      notePageViewService.saveNotePage(pageNoteName, "salut", "fr", administrator);
+      assertEquals(siteLanguages, "", noteService.getNoteByIdAndLang(pageId, null).getContent());
+      assertEquals(siteLanguages, "salut", notePageViewService.getNotePage(pageNoteName, "fr").getContent());
+    }
+  }
+
+  /**
    * The site's default language is the site's own, not the platform's: on a
    * site whose default language is French, a save under English writes the
    * English version, and a save under French the default content.
