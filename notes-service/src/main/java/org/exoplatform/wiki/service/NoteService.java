@@ -330,10 +330,14 @@ public interface NoteService {
   /**
    * Checks the view right on several notes at once, with the rule of
    * {@link #canViewNote(Page, String)}. The notes are read without their content.
+   * <p>
+   * A note whose view right check fails is left out, without an exception. The
+   * identifiers are those of published pages, not of drafts, which are numbered
+   * apart: a draft identifier can match an unrelated page.
    *
-   * @param noteIds note identifiers
+   * @param noteIds published page identifiers
    * @param username the user whose view right is checked
-   * @return the identifiers of the notes that exist, are not deleted and that the
+   * @return the identifiers of the pages that exist, are not deleted and that the
    *         user may view
    */
   default Set<Long> getViewableNoteIds(Collection<Long> noteIds, String username) {

@@ -62,12 +62,17 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.meeds.notes.rest.model.NoteReorder;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.junit.FixMethodOrder;
 import org.junit.runners.MethodSorters;
+import org.slf4j.LoggerFactory;
 
 import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.commons.file.model.FileItem;
@@ -519,6 +524,49 @@ public class TestNoteService extends BaseTest {
                  failingNoteService.getViewableNoteIds(Arrays.asList(Long.parseLong(brokenNote.getId()),
                                                                      Long.parseLong(viewableNote.getId())),
                                                        "john"));
+  }
+
+  /**
+   * The notes whose view right check fails make one warning per call, with their
+   * number and the first failure. The failures are injected.
+   */
+  public void testGetViewableNoteIdsWarnsOnceForTheNotesItCannotCheck() throws Exception {
+    Wiki userWiki = getOrCreateWiki(wikiService, PortalConfig.USER_TYPE, "john");
+    Page viewableNote = createViewableTestNote(userWiki, "viewableNextToTwoBroken", new Identity("john"));
+    Page firstBrokenNote = createViewableTestNote(userWiki, "viewableBrokenOne", new Identity("john"));
+    Page secondBrokenNote = createViewableTestNote(userWiki, "viewableBrokenTwo", new Identity("john"));
+    Set<String> brokenNoteIds = Set.of(firstBrokenNote.getId(), secondBrokenNote.getId());
+    AtomicInteger failures = new AtomicInteger();
+    NoteServiceImpl failingNoteService = spy((NoteServiceImpl) noteService);
+    doAnswer(invocation -> {
+      Page page = invocation.getArgument(0);
+      if (brokenNoteIds.contains(page.getId())) {
+        throw new IllegalStateException("Failure " + failures.incrementAndGet());
+      }
+      return invocation.callRealMethod();
+    }).when(failingNoteService).canViewNote(nullable(Page.class), anyString());
+    Set<Long> expectedIds = Collections.singleton(Long.parseLong(viewableNote.getId()));
+
+    Logger logger = (Logger) LoggerFactory.getLogger(NoteServiceImpl.class);
+    ListAppender<ILoggingEvent> logs = new ListAppender<>();
+    logs.start();
+    logger.addAppender(logs);
+    try {
+      assertEquals(expectedIds, failingNoteService.getViewableNoteIds(expectedIds, "john"));
+      assertTrue(logs.list.stream().noneMatch(event -> event.getLevel() == Level.WARN));
+
+      assertEquals(expectedIds,
+                   failingNoteService.getViewableNoteIds(Arrays.asList(Long.parseLong(firstBrokenNote.getId()),
+                                                                       Long.parseLong(viewableNote.getId()),
+                                                                       Long.parseLong(secondBrokenNote.getId())),
+                                                         "john"));
+    } finally {
+      logger.detachAppender(logs);
+    }
+    List<ILoggingEvent> warnings = logs.list.stream().filter(event -> event.getLevel() == Level.WARN).toList();
+    assertEquals(1, warnings.size());
+    assertTrue(warnings.get(0).getFormattedMessage(), warnings.get(0).getFormattedMessage().contains("on 2 note(s)"));
+    assertEquals("Failure 1", warnings.get(0).getThrowableProxy().getMessage());
   }
 
   private boolean canViewStoredNote(Page note, String username) {

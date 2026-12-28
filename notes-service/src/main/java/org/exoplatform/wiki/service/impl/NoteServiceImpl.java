@@ -716,11 +716,19 @@ public class NoteServiceImpl implements NoteService {
     if (noteIds == null || noteIds.isEmpty()) {
       return Collections.emptySet();
     }
-    return dataStorage.getPagesForViewRights(noteIds)
-                      .stream()
-                      .filter(page -> canViewNoteSafely(page, username))
-                      .map(page -> Long.parseLong(page.getId()))
-                      .collect(Collectors.toSet());
+    List<RuntimeException> failures = new ArrayList<>();
+    Set<Long> viewableIds = dataStorage.getPagesForViewRights(noteIds)
+                                       .stream()
+                                       .filter(page -> canViewNoteSafely(page, username, failures))
+                                       .map(page -> Long.parseLong(page.getId()))
+                                       .collect(Collectors.toSet());
+    if (!failures.isEmpty()) {
+      log.warn("Unable to check the view right of user '{}' on {} note(s), left out of the answer",
+               username,
+               failures.size(),
+               failures.get(0));
+    }
+    return viewableIds;
   }
 
   @Override
@@ -3279,12 +3287,13 @@ public class NoteServiceImpl implements NoteService {
                                                getLocale(lang)));
   }
 
-  private boolean canViewNoteSafely(Page page, String username) {
+  private boolean canViewNoteSafely(Page page, String username, List<RuntimeException> failures) {
     try {
       return canViewNote(page, username);
     } catch (RuntimeException e) {
       // One note whose rights cannot be resolved must not hide the other ones
       log.debug("Unable to check the view right of user '{}' on note {}", username, page.getId(), e);
+      failures.add(e);
       return false;
     }
   }
