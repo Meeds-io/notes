@@ -44,10 +44,10 @@ public enum NotePassageRefusal {
   /** The note can't show the new text with its formatting or its line breaks. */
   FORMATTING,
 
-  /** The new text brings an image, or a tag no change may add. */
+  /** The new text adds, drops or changes an image, or brings a tag no change may add. */
   UNSUPPORTED_MARKUP,
 
-  /** A link would be lost, or change its words without the new text saying so. */
+  /** A link would be lost, change its words unsaid or hold another one, or isn't the one quoted. */
   LINK_MOVED,
 
   /** No paragraph can be added after the passage: a cell, a caption or code holds it, or other blocks follow it in the same one. */

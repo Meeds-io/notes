@@ -27,7 +27,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -52,13 +54,17 @@ import io.meeds.notes.model.NoteTextToken;
  * The formatting the passage was quoted with follows the new text. The one the
  * quote doesn't show is <i>hidden</i>: new words take it when all the words
  * they replace, or both words they come between, have it. An image, an anchor
- * or any other tag that shows no word stays. The result is read again before
+ * or any other tag that shows no word stays, where it was among the words. The result is read again before
  * it is accepted: it must say the new text, with its formatting, and leave the
  * rest of the note as it was.
  */
 public final class NotePassageReplacement {
 
+  private static final String                IMAGE              = "img";
+
   private static final String                LINK               = "a";
+
+  private static final String                LINK_TARGET        = "href";
 
   /** The attributes the sanitizer adds or that say nothing of what a tag shows. */
   private static final Set<String>           IGNORED_ATTRIBUTES = Set.of("class", "rel", "target");
@@ -87,6 +93,9 @@ public final class NotePassageReplacement {
 
   /** How the quoted passage describes each of them; the others are hidden. */
   private final Map<NoteHtmlElement, String> shown              = new HashMap<>();
+
+  /** The links that no longer lead where the quote says. */
+  private final List<NoteHtmlElement>        otherLinks         = new ArrayList<>();
 
   private final BitSet                       deleted            = new BitSet();
 
@@ -120,17 +129,22 @@ public final class NotePassageReplacement {
    * @return why it can't be made, null when {@link #getEdits()} makes it
    */
   public NotePassageRefusal prepare() {
-    if (countLinks(newText) < countLinks(passage)) {
+    if (countLinks(newText) < countLinks(passage) || !otherLinks.isEmpty()) {
       return NotePassageRefusal.LINK_MOVED;
+    } else if (!describeImages(newText).equals(describeImages(passage))) {
+      return NotePassageRefusal.UNSUPPORTED_MARKUP;
     }
-    List<NoteTextDifference> differences = NoteTextComparison.compare(readTokens(passage), readTokens(newText));
+    List<NoteTextDifference> differences = NoteTextComparison.compare(readTokens(passage),
+                                                                      readTokens(newText),
+                                                                      index -> isLoneSpace(from + index));
     if (differences.isEmpty()) {
       return NotePassageRefusal.NO_CHANGE;
     }
     differences.forEach(difference -> deleted.set(from + difference.oldFrom(), from + difference.oldTo()));
     for (NoteTextDifference difference : differences) {
-      if (difference.newTo() > difference.newFrom() && !insert(difference)) {
-        return NotePassageRefusal.FORMATTING;
+      NotePassageRefusal refusal = difference.newTo() > difference.newFrom() ? insert(difference) : null;
+      if (refusal != null) {
+        return refusal;
       }
     }
     if (inlines.stream().anyMatch(this::isHiddenLinkChanged)) {
@@ -141,7 +155,11 @@ public final class NotePassageReplacement {
       edits.add(new NoteSourceEdit(element.open().start(), element.open().end(), ""));
       edits.add(new NoteSourceEdit(element.close().start(), element.close().end(), ""));
     });
-    return isAsProposed() ? null : NotePassageRefusal.FORMATTING;
+    String changed = NotePassageEditor.write(stored.getHtml(), edits);
+    if (changed.equals(stored.getHtml())) {
+      return NotePassageRefusal.NO_CHANGE;
+    }
+    return isAsProposed(new NoteHtmlText(changed)) ? null : NotePassageRefusal.FORMATTING;
   }
 
   /**
@@ -159,17 +177,25 @@ public final class NotePassageReplacement {
    * @return its name and what its attributes say, in the order of their names
    */
   public static String describe(NoteHtmlTag tag) {
-    Set<String> attributes = new TreeSet<>();
+    return tag.name() + readAttributes(tag);
+  }
+
+  /**
+   * @param tag a tag
+   * @return what its attributes say, by their names
+   */
+  private static Map<String, String> readAttributes(NoteHtmlTag tag) {
+    Map<String, String> attributes = new TreeMap<>();
     Matcher attribute = ATTRIBUTE.matcher(tag.source());
     while (attribute.find()) {
       String name = attribute.group(1).toLowerCase(Locale.ROOT);
       if (!IGNORED_ATTRIBUTES.contains(name)) {
         String value = ObjectUtils.firstNonNull(attribute.group(2), attribute.group(3), attribute.group(4));
         value = StringUtils.deleteWhitespace(Parser.unescapeEntities(value, true));
-        attributes.add(name + "=" + StringUtils.removeEnd(value, ";"));
+        attributes.put(name, StringUtils.removeEnd(value, ";"));
       }
     }
-    return tag.name() + attributes;
+    return attributes;
   }
 
   /**
@@ -177,21 +203,55 @@ public final class NotePassageReplacement {
    * on the same words.
    */
   private void readShownElements() {
-    int shift = from - passage.getFirstWord();
+    int start = passage.getFirstWord();
+    int end = passage.getLastWordEnd();
     List<NoteHtmlElement> quoted = new ArrayList<>(passage.getInlineElements());
     for (NoteHtmlElement element : inlines) {
-      if (element.hasText()) {
-        quoted.stream()
-              .filter(quote -> quote.hasText() && quote.name().equals(element.name())
-                               && Math.max(quote.open().textIndex() + shift, from) == Math.max(element.open().textIndex(), from)
-                               && Math.min(quote.close().textIndex() + shift, to) == Math.min(element.close().textIndex(), to))
-              .findFirst()
-              .ifPresent(quote -> {
-                shown.put(element, describe(quote.open()));
-                quoted.remove(quote);
-              });
-      }
+      List<Integer> words = getWordRange(stored, element, from, to);
+      quoted.stream()
+            .filter(quote -> !words.isEmpty() && quote.name().equals(element.name())
+                             && getWordRange(passage, quote, start, end).equals(words))
+            .findFirst()
+            .ifPresent(quote -> {
+              shown.put(element, describe(quote.open()));
+              if (LINK.equals(element.name())
+                  && !Objects.equals(readAttributes(quote.open()).get(LINK_TARGET), readAttributes(element.open()).get(LINK_TARGET))) {
+                otherLinks.add(element);
+              }
+              quoted.remove(quote);
+            });
     }
+  }
+
+  /**
+   * @param text a text
+   * @param element one of its elements
+   * @param start where a passage starts in the text
+   * @param end where it ends, exclusive
+   * @return where the words of the passage the element holds start and end,
+   *         from the start of the passage; empty when it holds none
+   */
+  private static List<Integer> getWordRange(NoteHtmlText text, NoteHtmlElement element, int start, int end) {
+    int first = Math.max(element.open().textIndex(), start);
+    int last = Math.min(element.close().textIndex(), end);
+    while (first < last && text.isSpace(first)) {
+      first++;
+    }
+    while (first < last && text.isSpace(last - 1)) {
+      last--;
+    }
+    return first < last ? List.of(first - start, last - start) : List.of();
+  }
+
+  /**
+   * @param index a space of the note's visible text
+   * @return whether no image nor line break stands with it
+   */
+  private boolean isLoneSpace(int index) {
+    return stored.countBreaks(index, index + 1) == 0
+           && stored.getTags()
+                    .stream()
+                    .noneMatch(tag -> IMAGE.equals(tag.name()) && tag.textIndex() >= index && tag.textIndex() <= index + 1);
   }
 
   /**
@@ -199,9 +259,9 @@ public final class NotePassageReplacement {
    * place that already has the most of their formatting, and no other.
    *
    * @param difference the difference
-   * @return whether there is such a place
+   * @return why they can't be written, null once they are
    */
-  private boolean insert(NoteTextDifference difference) {
+  private NotePassageRefusal insert(NoteTextDifference difference) {
     int start = from + difference.oldFrom();
     int end = from + difference.oldTo();
     Set<NoteHtmlElement> hidden = getHiddenElements(start, end);
@@ -222,24 +282,31 @@ public final class NotePassageReplacement {
       }
     }
     if (place < 0) {
-      return false;
+      return NotePassageRefusal.FORMATTING;
     }
     Set<String> present = context.stream()
                                  .map(element -> shown.getOrDefault(element, describe(element.open())))
                                  .collect(Collectors.toSet());
+    boolean addsLink = newText.getInlineElements(newFrom + difference.newFrom(), newFrom + difference.newTo())
+                              .stream()
+                              .anyMatch(element -> LINK.equals(element.name()) && !present.contains(describe(element.open())));
+    if (addsLink && context.stream().anyMatch(element -> LINK.equals(element.name()))) {
+      return NotePassageRefusal.LINK_MOVED;
+    }
     String html = newText.write(newFrom + difference.newFrom(),
                                 newFrom + difference.newTo(),
                                 element -> !present.contains(describe(element.open())));
     insertions.add(place);
     edits.add(new NoteSourceEdit(place, place, html));
-    return true;
+    return null;
   }
 
   /**
    * @param start where a difference starts in the note's visible text
    * @param end where it ends, exclusive
    * @return the hidden elements its new words take: those around all the words
-   *         they replace, or around both words they come between
+   *         they replace, or around both words they come between; words added
+   *         at an end of the passage don't go on with a link that is there
    */
   private Set<NoteHtmlElement> getHiddenElements(int start, int end) {
     List<Integer> words = IntStream.range(start, end).filter(index -> !stored.isSpace(index)).boxed().toList();
@@ -247,8 +314,10 @@ public final class NotePassageReplacement {
       words = IntStream.of(start - 1, end).filter(index -> index >= from && index < to).boxed().toList();
     }
     List<Integer> references = words;
+    boolean atEnd = start == end && references.size() < 2;
     return inlines.stream()
                   .filter(element -> !shown.containsKey(element)
+                                     && !(atEnd && LINK.equals(element.name()) && !element.holds(from, to))
                                      && references.stream().allMatch(index -> element.holds(index, index + 1)))
                   .collect(Collectors.toSet());
   }
@@ -295,12 +364,14 @@ public final class NotePassageReplacement {
   /**
    * @param element an element of the note
    * @return whether the replacement takes everything it shows: all its words,
-   *         with no image nor anchor among them
+   *         if not the spaces around them, with no image nor anchor among them
    */
   private boolean isEmptied(NoteHtmlElement element) {
     int start = element.open().textIndex();
     int end = element.close().textIndex();
-    return element.hasText() && deleted.nextClearBit(start) >= end && insertions.stream().noneMatch(element::isAround)
+    return !deleted.get(start, end).isEmpty()
+           && IntStream.range(start, end).allMatch(index -> deleted.get(index) || stored.isSpace(index))
+           && insertions.stream().noneMatch(element::isAround)
            && stored.getTags()
                     .stream()
                     .filter(tag -> tag.start() > element.open().start() && tag.start() < element.close().start())
@@ -311,11 +382,11 @@ public final class NotePassageReplacement {
   /**
    * Reads the changed note again.
    *
-   * @return whether the passage says the new text, with its formatting and line
-   *         breaks, and the rest of the note reads as before
+   * @param changed the changed note
+   * @return whether the passage says the new text, with its formatting, line
+   *         breaks and images, and the rest of the note reads as before
    */
-  private boolean isAsProposed() {
-    NoteHtmlText changed = new NoteHtmlText(NotePassageEditor.write(stored.getHtml(), edits));
+  private boolean isAsProposed(NoteHtmlText changed) {
     String words = newText.getWords();
     if (!changed.getText().equals(stored.getText().substring(0, from) + words + stored.getText().substring(to))) {
       return false;
@@ -323,6 +394,11 @@ public final class NotePassageReplacement {
     int hiddenBreaks = stored.countBreaks(from, to)
                        - passage.countBreaks(passage.getFirstWord(), passage.getLastWordEnd());
     if (changed.countBreaks(from, from + words.length()) != newText.countBreaks(newFrom, newText.getLastWordEnd()) + hiddenBreaks) {
+      return false;
+    }
+    if (!describeImages(passage).isEmpty()
+        && !(getImagePlaces(stored, from, to).size() == getImagePlaces(passage, passage.getFirstWord(), passage.getLastWordEnd()).size()
+             && getImagePlaces(changed, from, from + words.length()).equals(getImagePlaces(newText, newFrom, newText.getLastWordEnd())))) {
       return false;
     }
     Map<String, String> quoted = new HashMap<>();
@@ -366,6 +442,37 @@ public final class NotePassageReplacement {
       tokens.add(new NoteTextToken(word.group(), format, text.countBreaks(index, start + word.end())));
     }
     return tokens;
+  }
+
+  /**
+   * @param text a text
+   * @return its images, each with the link it is in, in order
+   */
+  private static List<String> describeImages(NoteHtmlText text) {
+    return text.getTags()
+               .stream()
+               .filter(tag -> IMAGE.equals(tag.name()))
+               .map(tag -> describe(tag) + text.getInlineElements()
+                                               .stream()
+                                               .filter(element -> LINK.equals(element.name()) && element.isAround(tag.start()))
+                                               .map(element -> describe(element.open()))
+                                               .toList())
+               .toList();
+  }
+
+  /**
+   * @param text a text
+   * @param start where a passage starts in it
+   * @param end where it ends, exclusive
+   * @return for each image among the words of the passage, how many characters
+   *         of these come before it, the spaces left out
+   */
+  private static List<Long> getImagePlaces(NoteHtmlText text, int start, int end) {
+    return text.getTags()
+               .stream()
+               .filter(tag -> IMAGE.equals(tag.name()) && tag.textIndex() > start && tag.textIndex() < end)
+               .map(tag -> IntStream.range(start, tag.textIndex()).filter(index -> !text.isSpace(index)).count())
+               .toList();
   }
 
   private static Set<String> describe(List<NoteHtmlElement> elements) {

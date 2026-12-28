@@ -64,7 +64,7 @@ public final class NoteHtmlText {
   private static final Set<String> HIDDEN_NAMES = Set.of("content-link", "script", "style");
 
   /** A name written after « @ », a full stop or a hyphen within it included. */
-  private static final Pattern     MENTION     = Pattern.compile("@[\\w:]+(?:[.-][\\w:]+)*");
+  private static final Pattern     MENTION     = Pattern.compile("@\\w+(?:[.:-]\\w+)*");
 
   /** A comment, a tag, a character reference or one character. */
   private static final Pattern     TOKEN       =
@@ -80,6 +80,8 @@ public final class NoteHtmlText {
   private final List<NoteHtmlTag>  tags        = new ArrayList<>();
 
   private final List<NoteHtmlElement> elements = new ArrayList<>();
+
+  private List<NoteHtmlElement>     inlineElements;
 
   private int[]                    starts;
 
@@ -117,6 +119,10 @@ public final class NoteHtmlText {
       }
     }
     pairTags();
+    inlineElements = elements.stream()
+                             .filter(element -> !isBlock(element.name()))
+                             .sorted(Comparator.comparingInt(element -> element.open().start()))
+                             .toList();
   }
 
   /**
@@ -236,10 +242,7 @@ public final class NoteHtmlText {
    * @return the elements that start or end no block, in the order they open
    */
   public List<NoteHtmlElement> getInlineElements() {
-    return elements.stream()
-                   .filter(element -> !isBlock(element.name()))
-                   .sorted(Comparator.comparingInt(element -> element.open().start()))
-                   .toList();
+    return inlineElements;
   }
 
   /**

@@ -47,8 +47,9 @@ import io.meeds.notes.model.NoteSourceEdit;
 public final class NotePassageEditor {
 
   /** The tags a new text may add around the words it changes. */
-  private static final Set<String> ADDED_NAMES     = Set.of("a", "b", "code", "del", "em", "i", "ins", "mark", "s", "small",
-                                                             "span", "strong", "sub", "sup", "u");
+  private static final Set<String> ADDED_NAMES     = Set.of("a", "b", "big", "cite", "code", "del", "em", "font", "i", "ins",
+                                                            "mark", "s", "samp", "small", "span", "strike", "strong", "sub",
+                                                            "sup", "tt", "u");
 
   /** The blocks a new paragraph may come in. */
   private static final Set<String> PARAGRAPH_NAMES = Set.of("li", "p");

@@ -292,6 +292,85 @@ class NotePassageEditorTest {
   }
 
   @Test
+  void anImageKeepsItsPlaceAmongTheWords() {
+    String image = "<img src=\"/a.png\" />";
+    String stored = "<p>Click " + image + " to save.</p>";
+    String quoted = "Click " + image + " to save.";
+    String expected = "<p>Press " + image + " and wait.</p>";
+    assertChanged(expected, stored, quoted, "Press " + image + " and wait.");
+    assertChanged(expected, stored, "Click to save.", "Press and wait.");
+    assertRefused(NotePassageRefusal.FORMATTING, stored, quoted, "Press and wait " + image + " now.");
+    assertRefused(NotePassageRefusal.UNSUPPORTED_MARKUP, stored, quoted, "Press and wait.");
+    assertRefused(NotePassageRefusal.UNSUPPORTED_MARKUP, stored, "Click to save.", "Press " + image + " and wait.");
+    assertRefused(NotePassageRefusal.UNSUPPORTED_MARKUP,
+                  "<p>See <a href=\"/1\">" + image + "</a> here.</p>",
+                  "See <a href=\"/1\">" + image + "</a> here.",
+                  "See <a href=\"/2\">" + image + "</a> there.");
+  }
+
+  @Test
+  void aLinkThatIsNotTheOneQuotedIsRefused() {
+    assertRefused(NotePassageRefusal.LINK_MOVED,
+                  "<p>See <a href=\"/n/2\">the note</a>.</p>",
+                  "See <a href=\"/n/1\">the note</a>.",
+                  "See <a href=\"/n/1\">the report</a>.");
+  }
+
+  @Test
+  void aLinkIsNeverWrittenInAnother() {
+    String stored = "<p>See <a href=\"/n/1\">the note</a>.</p>";
+    assertRefused(NotePassageRefusal.LINK_MOVED, stored, "the note", "<a href=\"/n/2\">the report</a>");
+    assertChanged("<p>See <a href=\"/n/2\">the report</a>.</p>",
+                  stored,
+                  "<a href=\"/n/1\">the note</a>",
+                  "<a href=\"/n/2\">the report</a>");
+  }
+
+  @Test
+  void boldThatHoldsTheSpaceAfterItsWordsIsRemoved() {
+    assertChanged("<p>10 January is fixed.</p>",
+                  "<p><strong>10 January </strong>is fixed.</p>",
+                  "<strong>10 January</strong> is fixed.",
+                  "10 January is fixed.");
+  }
+
+  @Test
+  void formattingTheNoteDoesNotHaveIsNotSaidToBeThere() {
+    String stored = "<p>10 January</p>";
+    assertRefused(NotePassageRefusal.FORMATTING, stored, "<strong>10</strong> January", "<strong>10</strong> February");
+    assertRefused(NotePassageRefusal.NO_CHANGE, stored, "<strong>10</strong> January", "10 January");
+  }
+
+  @Test
+  void wordsOnBothSidesOfALineBreakAreChanged() {
+    String stored = "<p>12 Main St<br>Paris France</p>";
+    String expected = "<p>12 Main Rd<br>London France</p>";
+    assertChanged(expected, stored, "12 Main St Paris France", "12 Main Rd London France");
+    assertChanged(expected, stored, "12 Main St<br>Paris France", "12 Main Rd<br>London France");
+  }
+
+  @Test
+  void anOlderTagIsRepeated() {
+    assertChanged("<p>It is <font color=\"#f00\">early</font> now.</p>",
+                  "<p>It is <font color=\"#f00\">late</font> now.</p>",
+                  "It is <font color=\"#f00\">late</font> now.",
+                  "It is <font color=\"#f00\">early</font> now.");
+  }
+
+  @Test
+  void aLineGoesOnAfterItsLastLink() {
+    String stored = "<ul><li>See <a href=\"/n/1\">the note</a></li></ul>";
+    String expected = "<ul><li>See <a href=\"/n/1\">the note</a> and the plan</li></ul>";
+    assertChanged(expected, stored, "See the note", "See the note and the plan");
+    assertChanged("<ul><li>See <a href=\"/n/1\">the note of May</a></li></ul>", stored, "the note", "the note of May");
+  }
+
+  @Test
+  void wordsAreAddedBeforeThePassage() {
+    assertChanged("<p>Now the <b>plan</b>.</p>", "<p>the <b>plan</b>.</p>", "the plan.", "Now the plan.");
+  }
+
+  @Test
   void aLineBreakIsAddedKeptOrRefusedButNeverLost() {
     assertChanged("<p>One.<br />Two was here.</p>", "<p>One. Two is here.</p>", "One. Two is here.", "One.<br>Two was here.");
     assertChanged("<p>One.<br />Two.</p>", "<p>One. Two.</p>", "One. Two.", "One.<br>Two.");
@@ -337,6 +416,7 @@ class NotePassageEditorTest {
     assertRefused(NotePassageRefusal.NOT_FOUND, stored, "@john", "@mary");
     assertRefused(NotePassageRefusal.NOT_FOUND, stored, "doe", "smith");
     assertChanged("<p>Ask @mary.</p>", stored, "Ask @john.doe.", "Ask @mary.");
+    assertChanged("<p>@mary: send it.</p>", "<p>@john: send it.</p>", "@john", "@mary");
   }
 
   @Test

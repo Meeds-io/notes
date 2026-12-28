@@ -20,6 +20,7 @@ package io.meeds.notes.util;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntPredicate;
 
 import io.meeds.notes.model.NoteTextDifference;
 import io.meeds.notes.model.NoteTextToken;
@@ -41,9 +42,14 @@ public final class NoteTextComparison {
    *
    * @param oldTokens the first text
    * @param newTokens the second one
+   * @param loneSpace tells, by its place in the first text, whether a space
+   *          stands alone, with no image nor line break the words must stay
+   *          around
    * @return the differences, in order
    */
-  public static List<NoteTextDifference> compare(List<NoteTextToken> oldTokens, List<NoteTextToken> newTokens) {
+  public static List<NoteTextDifference> compare(List<NoteTextToken> oldTokens,
+                                                 List<NoteTextToken> newTokens,
+                                                 IntPredicate loneSpace) {
     int shortest = Math.min(oldTokens.size(), newTokens.size());
     int prefix = 0;
     while (prefix < shortest && oldTokens.get(prefix).equals(newTokens.get(prefix))) {
@@ -60,7 +66,7 @@ public final class NoteTextComparison {
     if ((long) oldPart.size() * newPart.size() > MAX_COMPARED) {
       return List.of(new NoteTextDifference(start, start + lengthOf(oldPart), start, start + lengthOf(newPart)));
     }
-    return merge(walk(oldPart, newPart, start), oldTokens);
+    return merge(walk(oldPart, newPart, start), oldTokens, loneSpace);
   }
 
   /**
@@ -123,15 +129,18 @@ public final class NoteTextComparison {
    *
    * @param differences the differences, in order
    * @param oldTokens the first text
+   * @param loneSpace tells whether a space of it stands alone
    * @return the joined ones
    */
-  private static List<NoteTextDifference> merge(List<NoteTextDifference> differences, List<NoteTextToken> oldTokens) {
+  private static List<NoteTextDifference> merge(List<NoteTextDifference> differences,
+                                                List<NoteTextToken> oldTokens,
+                                                IntPredicate loneSpace) {
     StringBuilder text = new StringBuilder();
     oldTokens.forEach(token -> text.append(token.text()));
     List<NoteTextDifference> merged = new ArrayList<>();
     for (NoteTextDifference difference : differences) {
       NoteTextDifference last = merged.isEmpty() ? null : merged.getLast();
-      if (last != null && text.substring(last.oldTo(), difference.oldFrom()).isBlank()) {
+      if (last != null && text.substring(last.oldTo(), difference.oldFrom()).isBlank() && loneSpace.test(last.oldTo())) {
         merged.set(merged.size() - 1,
                    new NoteTextDifference(last.oldFrom(), difference.oldTo(), last.newFrom(), difference.newTo()));
       } else {
