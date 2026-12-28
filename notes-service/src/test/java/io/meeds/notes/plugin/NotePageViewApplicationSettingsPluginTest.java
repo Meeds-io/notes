@@ -473,7 +473,8 @@ class NotePageViewApplicationSettingsPluginTest {
   /**
    * The default language is the one of the window's site, asked by the page's
    * reference, not the platform's: on a site whose default language is French,
-   * a French write is the default content and an English one its version
+   * a French write is the default content and an English one goes through
+   * the drawer's save, which writes its version
    */
   @Test
   void testSiteDefaultLanguageWritesTheDefaultContent() throws Exception {
@@ -482,11 +483,12 @@ class NotePageViewApplicationSettingsPluginTest {
     storedSetting(SETTING_NAME, PAGE_REFERENCE);
     when(notePageViewService.isSiteDefaultLanguage(any(), any())).thenReturn(false);
     when(notePageViewService.isSiteDefaultLanguage(PAGE_REFERENCE, "fr")).thenReturn(true);
+    when(notePageViewService.hasSiteLanguages(PAGE_REFERENCE)).thenReturn(true);
     plugin.apply(context, Map.of("content", "<p>Salut</p>", "lang", "fr"));
     plugin.apply(context, Map.of("content", "<p>Hi</p>", "lang", "en"));
     verify(notePageViewService).saveNotePage(SETTING_NAME, "<p>Salut</p>", null, identity);
-    verify(notePageViewService).createNoteTranslation(SETTING_NAME, "<p>Hi</p>", "en", identity);
-    verify(notePageViewService, never()).createNoteTranslation(anyString(), anyString(), eq("fr"), any());
+    verify(notePageViewService).saveNotePage(SETTING_NAME, "<p>Hi</p>", "en", identity);
+    verify(notePageViewService, never()).createNoteTranslation(anyString(), anyString(), anyString(), any());
   }
 
   @Test

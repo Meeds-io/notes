@@ -96,6 +96,18 @@ export default {
     }
   },
   methods: {
+    removeParagraphStyles(editor) {
+      editor.getSelection()?.getRanges()?.forEach(range => {
+        const iterator = range.createIterator();
+        let block = iterator.getNextParagraph();
+        while (block) {
+          for (const className of ['text-eyebrow', 'text-eyebrow-dot', 'text-badge']) {
+            block.removeClass(className);
+          }
+          block = iterator.getNextParagraph();
+        }
+      });
+    },
     init() {
       const self = this;
       window.require(['SHARED/jquery', 'SHARED/commons-editor', 'SHARED/suggester', 'SHARED/tagSuggester'], ($) => {
@@ -137,6 +149,12 @@ export default {
               evt.editor.lang.format.tag_eyebrow = self.$t('notePageView.format.eyebrow');
               evt.editor.lang.format.tag_eyebrowDot = self.$t('notePageView.format.eyebrowDot');
               evt.editor.lang.format.tag_badge = self.$t('notePageView.format.badge');
+              // choosing a block style replaces a paragraph style, Paragraph included
+              evt.editor.on('stylesRemove', styleEvent => {
+                if (styleEvent.data?.type === CKEDITOR.STYLE_BLOCK) {
+                  self.removeParagraphStyles(evt.editor);
+                }
+              });
               self.editor = evt.editor;
               self.instanceReady = true;
             },
