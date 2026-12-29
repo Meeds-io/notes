@@ -274,7 +274,8 @@ public class NoteMcpTool implements McpToolPlugin {
                                                           "Nothing was written: the changes the user accepted are not known.";
 
   static final String             NOTE_CHANGES_NO_TRANSLATION =
-                                                              "This note has no translation in '%s'. Use update_note to create it.";
+                                                              "This note has no translation in '%s'. If you read its default text, call again "
+                                                                  + "without 'language'; use update_note only to create that translation.";
 
   private static final String     NOTE_CHANGES_NONE_MADE     = "Nothing was written, no change could be made. %s";
 
@@ -765,7 +766,7 @@ public class NoteMcpTool implements McpToolPlugin {
     Page note = getNoteById(noteId);
     Identity currentUserAclIdentity = getCurrentUserAclIdentity();
     if (!noteService.canEditNote(note, currentUserAclIdentity.getUserId())) {
-      throw new IllegalAccessException(NOTE_EDIT_DENIED);
+      throw new IllegalAccessException(NOTE_EDIT_DENIED.formatted(noteId));
     }
     String lang = resolveLanguage(noteId, language);
     writeNote(note,
@@ -828,7 +829,7 @@ public class NoteMcpTool implements McpToolPlugin {
     Page note = getNoteById(noteId);
     Identity currentUserAclIdentity = getCurrentUserAclIdentity();
     if (!noteService.canEditNote(note, currentUserAclIdentity.getUserId())) {
-      throw new IllegalAccessException(NOTE_EDIT_DENIED);
+      throw new IllegalAccessException(NOTE_EDIT_DENIED.formatted(noteId));
     }
     String lang = resolveLanguage(noteId, language);
     Page version = lang == null ? note : noteService.getNoteByIdAndLang(noteId, currentUserAclIdentity, null, lang);
@@ -981,7 +982,7 @@ public class NoteMcpTool implements McpToolPlugin {
     Page note = getNoteById(noteId);
     Identity currentUserAclIdentity = getCurrentUserAclIdentity();
     if (!noteService.canEditNote(note, currentUserAclIdentity.getUserId())) {
-      throw new IllegalAccessException(NOTE_EDIT_DENIED);
+      throw new IllegalAccessException(NOTE_EDIT_DENIED.formatted(noteId));
     }
     String activityId = publishNoteUsingPlugins(note, currentUserAclIdentity);
     if (activityId == null) {
@@ -1010,7 +1011,7 @@ public class NoteMcpTool implements McpToolPlugin {
     Page note = getNoteById(noteId);
     Identity currentUserAclIdentity = getCurrentUserAclIdentity();
     if (!noteService.canEditNote(note, currentUserAclIdentity.getUserId())) {
-      throw new IllegalAccessException(NOTE_EDIT_DENIED);
+      throw new IllegalAccessException(NOTE_EDIT_DENIED.formatted(noteId));
     }
     if (!noteService.deleteNote(note.getWikiType(), note.getWikiOwner(), note.getName(), currentUserAclIdentity)) {
       throw new IllegalArgumentException(HOME_NOTE_DELETE_DENIED);
@@ -1039,7 +1040,7 @@ public class NoteMcpTool implements McpToolPlugin {
     Identity currentUserAclIdentity = getCurrentUserAclIdentity();
     Page note = getNoteById(noteId);
     if (!noteService.canEditNote(note, currentUserAclIdentity.getUserId())) {
-      throw new IllegalAccessException(NOTE_EDIT_DENIED);
+      throw new IllegalAccessException(NOTE_EDIT_DENIED.formatted(noteId));
     }
     // the destination notebook is checked by the move itself
     Page targetNote = getNoteById(targetParentNoteId);

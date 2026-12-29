@@ -273,7 +273,7 @@
           },
           "language": {
             "type": "string",
-            "description": "Optional language code (e.g. 'en', 'fr') of the existing translation to change; omit to change the note's default content. The passages are quoted from that translation, read with get_note in the same language."
+            "description": "Optional language code (e.g. 'en', 'fr') of the existing translation to change; omit to change the note's default content, in its own language too: get_note answers with the default content when there is no such translation. The passages are quoted from that translation, read with get_note in the same language."
           }
         },
         "required": [

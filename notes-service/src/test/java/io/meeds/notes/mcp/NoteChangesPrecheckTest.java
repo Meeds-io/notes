@@ -23,6 +23,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -85,6 +86,7 @@ public class NoteChangesPrecheckTest {
     lenient().when(noteService.canViewNote(note, USER)).thenReturn(true);
     lenient().when(noteService.canEditNote(note, USER)).thenReturn(true);
     Page french = mock(Page.class);
+    lenient().when(noteService.canViewNote(french, USER)).thenReturn(true);
     lenient().when(french.getLang()).thenReturn("fr");
     lenient().when(french.getContent()).thenReturn("<p>Un.</p>");
     lenient().when(noteService.getPageAvailableTranslationLanguages(NOTE_ID, false)).thenReturn(List.of("fr"));
@@ -102,6 +104,9 @@ public class NoteChangesPrecheckTest {
   public void changesThatCanAllBeMadePass() {
     precheck.check(NoteChangesPrecheck.TOOL, arguments(null, change("One.", "1.")), USER);
     precheck.check(NoteChangesPrecheck.TOOL, arguments("FR", change("Un.", "1.")), USER);
+    Map<String, Object> decimal = arguments(null, change("One.", "1."));
+    decimal.put("noteId", 5.0);
+    precheck.check(NoteChangesPrecheck.TOOL, decimal, USER);
     verify(note, never()).setContent(any());
   }
 
@@ -125,7 +130,8 @@ public class NoteChangesPrecheckTest {
   @Test
   public void aPassageIsLookedForInTheTranslation() {
     assertTrue(refusal(arguments("fr", change("One.", "1."))).contains("Change 1:"));
-    assertTrue(refusal(arguments("de", change("One.", "1."))).contains("no translation in 'de'"));
+    String message = refusal(arguments("de", change("One.", "1.")));
+    assertTrue(message, message.contains("no translation in 'de'") && message.contains("without 'language'"));
   }
 
   @Test
@@ -170,11 +176,13 @@ public class NoteChangesPrecheckTest {
    */
   @Test
   public void aFailedReadingIsNotARefusal() throws Exception { // NOSONAR
-    when(noteService.getNoteByIdAndLang(NOTE_ID, identity, null, null)).thenThrow(new WikiException("SQL"));
     Map<String, Object> arguments = arguments(null, change("One.", "1."));
-    IllegalStateException e = assertThrows(IllegalStateException.class,
-                                           () -> precheck.check(NoteChangesPrecheck.TOOL, arguments, USER));
-    assertFalse(e.getMessage(), e.getMessage().contains("SQL"));
+    for (RuntimeException failure : List.of(new WikiException("SQL"), new IllegalArgumentException("SQL"))) {
+      doThrow(failure).when(noteService).getNoteByIdAndLang(NOTE_ID, identity, null, null);
+      IllegalStateException e = assertThrows(IllegalStateException.class,
+                                             () -> precheck.check(NoteChangesPrecheck.TOOL, arguments, USER));
+      assertFalse(e.getMessage(), e.getMessage().contains("SQL"));
+    }
   }
 
   private String refusal(Map<String, Object> arguments) {

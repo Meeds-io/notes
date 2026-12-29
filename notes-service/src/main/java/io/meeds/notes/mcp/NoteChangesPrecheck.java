@@ -21,6 +21,7 @@ package io.meeds.notes.mcp;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
@@ -31,7 +32,6 @@ import org.springframework.stereotype.Service;
 
 import org.exoplatform.portal.config.UserACL;
 import org.exoplatform.services.security.Identity;
-import org.exoplatform.wiki.WikiException;
 import org.exoplatform.wiki.model.Page;
 import org.exoplatform.wiki.service.NoteService;
 
@@ -106,7 +106,7 @@ public class NoteChangesPrecheck implements McpToolCallPrecheck {
   public void check(String toolName, Map<String, Object> arguments, String username) {
     List<NoteChangeModel> changes = readChanges(arguments.get("changes"));
     NoteMcpTool.checkNoteChanges(changes);
-    long noteId = NumberUtils.toLong(Objects.toString(arguments.get("noteId"), null));
+    long noteId = readId(arguments.get("noteId"));
     Page note = readNote(noteId, Objects.toString(arguments.get("language"), null), username);
     Map<Integer, String> refusals = findRefusals(note.getContent(), changes);
     if (!refusals.isEmpty()) {
@@ -116,6 +116,14 @@ public class NoteChangesPrecheck implements McpToolCallPrecheck {
                                                                    .map(refusal -> "Change " + refusal.getKey() + ": " + refusal.getValue())
                                                                    .collect(Collectors.joining(" "))));
     }
+  }
+
+  /**
+   * @param noteId the note id, as parsed from the call
+   * @return the id as the tool receives it, 0 when it isn't one
+   */
+  private static long readId(Object noteId) {
+    return noteId instanceof Number number ? number.longValue() : NumberUtils.toLong(Objects.toString(noteId, null));
   }
 
   /**
@@ -141,25 +149,53 @@ public class NoteChangesPrecheck implements McpToolCallPrecheck {
    *           when the note has no such translation
    */
   private Page readNote(long noteId, String language, String username) {
+    Identity identity = userAcl.getUserIdentity(username);
+    Page note = read(noteId, () -> readVersion(noteId, identity, null));
+    if (note == null) {
+      throw new IllegalArgumentException(NO_NOTE.formatted(noteId));
+    } else if (!read(noteId, () -> noteService.canEditNote(note, username))) {
+      throw new IllegalArgumentException(NOT_EDITOR.formatted(noteId));
+    } else if (StringUtils.isBlank(language)) {
+      return note;
+    }
+    List<String> languages = read(noteId, () -> noteService.getPageAvailableTranslationLanguages(noteId, false));
+    String lang = NoteMcpTool.matchStoredLanguage(language.trim(), languages);
+    Page translation = read(noteId, () -> readVersion(noteId, identity, lang));
+    if (translation == null || !StringUtils.equalsIgnoreCase(translation.getLang(), lang)) {
+      throw new IllegalArgumentException(NoteMcpTool.NOTE_CHANGES_NO_TRANSLATION.formatted(lang));
+    }
+    return translation;
+  }
+
+  /**
+   * @param noteId the note id
+   * @param identity the user
+   * @param lang the translation, null for the default
+   * @return what the note service answers, null when the user can't read it
+   */
+  private Page readVersion(long noteId, Identity identity, String lang) {
     try {
-      Identity identity = userAcl.getUserIdentity(username);
-      Page note = noteService.getNoteByIdAndLang(noteId, identity, null, null);
-      if (note == null || note.isDeleted() || !noteService.canViewNote(note, username)) {
-        throw new IllegalArgumentException(NO_NOTE.formatted(noteId));
-      } else if (!noteService.canEditNote(note, username)) {
-        throw new IllegalArgumentException(NOT_EDITOR.formatted(noteId));
-      } else if (StringUtils.isBlank(language)) {
-        return note;
-      }
-      String lang = NoteMcpTool.matchStoredLanguage(language.trim(), noteService.getPageAvailableTranslationLanguages(noteId, false));
-      Page translation = noteService.getNoteByIdAndLang(noteId, identity, null, lang);
-      if (translation == null || !StringUtils.equalsIgnoreCase(translation.getLang(), lang)) {
-        throw new IllegalArgumentException(NoteMcpTool.NOTE_CHANGES_NO_TRANSLATION.formatted(lang));
-      }
-      return translation;
+      Page note = noteService.getNoteByIdAndLang(noteId, identity, null, lang);
+      return note == null || note.isDeleted() || !noteService.canViewNote(note, identity.getUserId()) ? null : note;
     } catch (IllegalAccessException e) {
-      throw new IllegalArgumentException(NO_NOTE.formatted(noteId), e);
-    } catch (WikiException e) {
+      return null;
+    }
+  }
+
+  /**
+   * Reads something of a note: a failure's message, a storage's included, is
+   * never one the model reads as a refusal.
+   *
+   * @param <T> what is read
+   * @param noteId the note id
+   * @param reading the reading
+   * @return what it gives
+   * @throws IllegalStateException when it fails
+   */
+  private static <T> T read(long noteId, Supplier<T> reading) {
+    try {
+      return reading.get();
+    } catch (RuntimeException e) {
       throw new IllegalStateException("The note '%s' couldn't be read".formatted(noteId), e);
     }
   }
