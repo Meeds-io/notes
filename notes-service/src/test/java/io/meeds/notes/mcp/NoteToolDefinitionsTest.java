@@ -101,7 +101,7 @@ public class NoteToolDefinitionsTest {
                                     .path("changes")
                                     .path("items")
                                     .path("properties");
-    assertEquals(Set.of("passage", "new_text", "new_paragraph"), Set.copyOf(properties.propertyNames()));
+    assertEquals(Set.of("passage", "new_text", "new_paragraph", "heading"), Set.copyOf(properties.propertyNames()));
   }
 
   /**
