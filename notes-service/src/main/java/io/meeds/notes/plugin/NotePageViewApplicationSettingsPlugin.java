@@ -136,7 +136,7 @@ public class NotePageViewApplicationSettingsPlugin implements ApplicationSetting
     Map<String, Object> properties = new LinkedHashMap<>();
     properties.put(CONTENT, stringSchema("HTML content, as the drawer's editor saves it; an empty text empties it"));
     properties.put(LANG,
-                   stringSchema("Language tag of the translation written, among the platform's languages, such as fr or es-ES;"
+                   stringSchema("Language tag of the translation written, among the platform's languages and, when the window's site offers languages of its own, among those, such as fr or es-ES;"
                        + " omitted, the default content, shown to every reader without a translation in their language, is written"));
     properties.put(NOTE_ID,
                    integerSchema("Id of the note holding the content, which the notes tools edit; read-only, accepted back unchanged,"
@@ -175,7 +175,14 @@ public class NotePageViewApplicationSettingsPlugin implements ApplicationSetting
       toText(settings.get(CONTENT), CONTENT);
     }
     String lang = toLang(settings);
-    if (lang != null && page == null && !isDefaultLanguage(lang) && !hasInitialDefaultContent(context)) {
+    if (lang != null && !notePageViewService.isSiteLanguage(context.getPageReference(), lang)) {
+      throw notAccepted(LANG);
+    }
+    if (lang != null
+        && page == null
+        && !isDefaultLanguage(context, lang)
+        && !hasInitialDefaultContent(context)
+        && !(isEmptyOrMissing(getInitialPages(context)) && notePageViewService.hasSiteLanguages(context.getPageReference()))) {
       throw notAccepted(LANG);
     }
   }
@@ -192,11 +199,16 @@ public class NotePageViewApplicationSettingsPlugin implements ApplicationSetting
     String name = context.getPreferences().get(NAME_PREFERENCE);
     Page page = getReadableSource(context, identity);
     Map<String, String> initialPages = page == null ? getInitialPages(context) : null;
-    if (page != null ? isStored(name, page, content, lang, identity) : isInitial(initialPages, content, lang)) {
+    boolean defaultLanguage = lang == null || isDefaultLanguage(context, lang);
+    boolean siteLanguage = lang != null
+                           && (page != null || isEmptyOrMissing(initialPages))
+                           && notePageViewService.hasSiteLanguages(context.getPageReference());
+    if (page != null ? isStored(name, page, content, lang, defaultLanguage, identity)
+                     : isInitial(initialPages, content, lang, defaultLanguage)) {
       return;
     }
     if (isOwned(context, name)) {
-      write(name, content, lang, identity);
+      write(name, content, lang, defaultLanguage, siteLanguage, identity);
     } else {
       String newName = createSetting(context);
       Map<String, String> keys = new LinkedHashMap<>();
@@ -207,7 +219,7 @@ public class NotePageViewApplicationSettingsPlugin implements ApplicationSetting
         notePageViewService.importNotePageData(newName, new NotePageData(initialPages), identity);
         keys.put(DATA_INIT_PREFERENCE, null);
       }
-      write(newName, content, lang, identity);
+      write(newName, content, lang, defaultLanguage, siteLanguage, identity);
       applicationSettingsService.markOwner(context, keys);
     }
   }
@@ -273,27 +285,40 @@ public class NotePageViewApplicationSettingsPlugin implements ApplicationSetting
    * @return whether the content is the one stored in the addressed language,
    *         as {@link #write} addresses it: the version's when the note
    *         holds one in that language, else the default content for the
-   *         platform's default language
+   *         default language of the page's site
    */
-  private boolean isStored(String name, Page page, String content, String lang, Identity identity) throws IllegalAccessException {
+  private boolean isStored(String name,
+                           Page page,
+                           String content,
+                           String lang,
+                           boolean defaultLanguage,
+                           Identity identity) throws IllegalAccessException {
     Page version = lang == null ? null : getVersion(name, lang, identity);
     if (version != null) {
       return isSame(version.getContent(), content);
     }
-    return (lang == null || isDefaultLanguage(lang)) && isSame(page.getContent(), content);
+    return defaultLanguage && isSame(page.getContent(), content);
   }
 
   /**
    * @return whether the content is the one the window's {@code data.init}
    *         holds in the addressed language, as {@link #isStored} judges it
    */
-  private boolean isInitial(Map<String, String> initialPages, String content, String lang) {
+  private boolean isInitial(Map<String, String> initialPages, String content, String lang, boolean defaultLanguage) {
     if (initialPages == null) {
       return false;
     } else if (lang != null && initialPages.containsKey(lang)) {
       return isSame(initialPages.get(lang), content);
     }
-    return (lang == null || isDefaultLanguage(lang)) && isSame(initialPages.get(DEFAULT_LANGUAGE_KEY), content);
+    return defaultLanguage && isSame(initialPages.get(DEFAULT_LANGUAGE_KEY), content);
+  }
+
+  /**
+   * @return whether the initial data holds no text in any language, as a
+   *         block opened in the editor and never filled exports it
+   */
+  private static boolean isEmptyOrMissing(Map<String, String> initialPages) {
+    return initialPages == null || initialPages.values().stream().allMatch(StringUtils::isBlank);
   }
 
   private static boolean isSame(String stored, String content) {
@@ -323,13 +348,23 @@ public class NotePageViewApplicationSettingsPlugin implements ApplicationSetting
 
   /**
    * A language the note holds no version in is written as the default
-   * content when it is the platform's default language; every other
-   * language is written as that language's version
+   * content when it is the default language of the page's site (the
+   * platform's on a site with no languages); every other language is written
+   * as that language's version. On a site with languages, a language is
+   * written through the drawer's save, which also makes it the default
+   * content of a note holding no text, unless the window's initial data,
+   * which then holds a text, was just imported.
    */
-  private void write(String name, String content, String lang, Identity identity) throws IllegalAccessException,
-                                                                                   ObjectNotFoundException {
-    if (lang == null || (isDefaultLanguage(lang) && getVersion(name, lang, identity) == null)) {
+  private void write(String name,
+                     String content,
+                     String lang,
+                     boolean defaultLanguage,
+                     boolean siteLanguage,
+                     Identity identity) throws IllegalAccessException, ObjectNotFoundException {
+    if (lang == null || (defaultLanguage && getVersion(name, lang, identity) == null)) {
       notePageViewService.saveNotePage(name, content, null, identity);
+    } else if (siteLanguage) {
+      notePageViewService.saveNotePage(name, content, lang, identity);
     } else {
       notePageViewService.createNoteTranslation(name, content, lang, identity);
     }
@@ -366,8 +401,13 @@ public class NotePageViewApplicationSettingsPlugin implements ApplicationSetting
     return Locale.forLanguageTag(tag).toString();
   }
 
-  private boolean isDefaultLanguage(String lang) {
-    return StringUtils.equals(localeConfigService.getDefaultLocaleConfig().getLocale().toString(), lang);
+  /**
+   * @return whether the language, in its stored form, is the default language
+   *         of the window's site: the site's own when it has languages, else
+   *         the platform's
+   */
+  private boolean isDefaultLanguage(ApplicationSettingsContext context, String lang) {
+    return notePageViewService.isSiteDefaultLanguage(context.getPageReference(), lang);
   }
 
   private Identity getIdentity(ApplicationSettingsContext context) {

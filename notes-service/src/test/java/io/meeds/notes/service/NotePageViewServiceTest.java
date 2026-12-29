@@ -851,6 +851,305 @@ public class NotePageViewServiceTest extends BaseTest { // NOSONAR
                                      .getId());
   }
 
+  /**
+   * On a site with languages, a save under a language other than the site's
+   * default one writes that language's version, created then updated, and
+   * leaves the default content; a save under the site's default language
+   * changes the default content only. The mutant that writes the default
+   * content for a language with no version fails on the English content.
+   */
+  public void testSaveNotePageUnderASiteLanguageWritesThatLanguageVersion() throws Exception {
+    String pageNoteName = createSiteNoteSetting("en", "en,fr");
+    org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+
+    notePageViewService.saveNotePage(pageNoteName, "en content", "en", administrator);
+    Page frPage = notePageViewService.saveNotePage(pageNoteName, "fr content", "fr", administrator);
+    assertEquals("fr content", frPage.getContent());
+    assertEquals("fr", frPage.getLang());
+    long pageId = Long.parseLong(frPage.getId());
+    assertEquals("en content", noteService.getNoteByIdAndLang(pageId, null).getContent());
+
+    notePageViewService.saveNotePage(pageNoteName, "fr content 2", "fr", administrator);
+    assertEquals("fr content 2", notePageViewService.getNotePage(pageNoteName, "fr").getContent());
+    assertEquals("en content", noteService.getNoteByIdAndLang(pageId, null).getContent());
+
+    notePageViewService.saveNotePage(pageNoteName, "en content 2", "en", administrator);
+    assertEquals("en content 2", noteService.getNoteByIdAndLang(pageId, null).getContent());
+    assertEquals("fr content 2", notePageViewService.getNotePage(pageNoteName, "fr").getContent());
+    assertEquals(List.of("fr"), noteService.getPageAvailableTranslationLanguages(pageId, false));
+  }
+
+  /**
+   * A block with no content yet takes its first text, written under any
+   * language, as its default content and as that language's version, so that
+   * a later save under the site's default language leaves that language's
+   * readers the text they read. The mutant that skips the version fails on the
+   * French content.
+   */
+  public void testFirstSaveUnderASiteLanguageIsAlsoThatLanguageVersion() throws Exception {
+    String pageNoteName = createSiteNoteSetting("en", "en,fr");
+    org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+
+    long pageId = Long.parseLong(notePageViewService.saveNotePage(pageNoteName, "premier", "fr", administrator).getId());
+    assertEquals("premier", noteService.getNoteByIdAndLang(pageId, null).getContent());
+    assertEquals("premier", notePageViewService.getNotePage(pageNoteName, "fr").getContent());
+
+    notePageViewService.saveNotePage(pageNoteName, "first", "en", administrator);
+    assertEquals("first", noteService.getNoteByIdAndLang(pageId, null).getContent());
+    assertEquals("premier", notePageViewService.getNotePage(pageNoteName, "fr").getContent());
+  }
+
+  /**
+   * The editor saves an empty text when it opens on a block with no note: a
+   * blank default content is no content yet, so the first text written under
+   * another site language is still the default content and that language's
+   * version. The mutant that counts only a missing note as empty fails on the
+   * default content.
+   */
+  public void testFirstTextAfterTheEditorEmptySaveIsAlsoTheDefaultContent() throws Exception {
+    String pageNoteName = createSiteNoteSetting("en", "en,fr");
+    org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+
+    long pageId = Long.parseLong(notePageViewService.saveNotePage(pageNoteName, "", "fr", administrator).getId());
+    notePageViewService.saveNotePage(pageNoteName, "premier", "fr", administrator);
+    assertEquals("premier", noteService.getNoteByIdAndLang(pageId, null).getContent());
+    assertEquals("premier", notePageViewService.getNotePage(pageNoteName, "fr").getContent());
+
+    notePageViewService.saveNotePage(pageNoteName, "second", "fr", administrator);
+    assertEquals("premier", noteService.getNoteByIdAndLang(pageId, null).getContent());
+    assertEquals("second", notePageViewService.getNotePage(pageNoteName, "fr").getContent());
+  }
+
+  /**
+   * A block opened in the editor and never filled, or whose texts were all
+   * removed, is exported with blank texts, which the first render imports as
+   * a blank default content, its own version stored under a blank language,
+   * and blank versions: the block holds no text, so its first text under
+   * another site language is its default content and that language's
+   * version.
+   */
+  public void testImportedBlankBlockIsStillAnEmptyBlock() throws Exception {
+    String pageNoteName = createSiteNoteSetting("en", "en,fr");
+    org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+    Map<String, String> pages = new HashMap<>();
+    pages.put("", "");
+    pages.put("de", "");
+    long pageId = Long.parseLong(notePageViewService.savePageData(pageNoteName, new NotePageData(pages)).getId());
+
+    notePageViewService.saveNotePage(pageNoteName, "premier", "fr", administrator);
+    assertEquals("premier", noteService.getNoteByIdAndLang(pageId, null).getContent());
+    assertEquals("premier", notePageViewService.getNotePage(pageNoteName, "fr").getContent());
+  }
+
+  /**
+   * A block whose texts are all blank, one of them a version of the language
+   * being edited, as removing a text then undoing it leaves it, writes that
+   * language's version, which the language then reads back: on a site
+   * without languages the default content stays as stored and a blank save
+   * still writes the blank version, as before; on a site with languages the
+   * default content takes the text too. The mutant that skips the version
+   * lookup of an empty block fails on the version's content, the one that
+   * skips a blank save on a site without languages on the version count.
+   */
+  public void testEmptyBlockWithABlankVersionWritesThatVersion() throws Exception {
+    org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+    String withoutLanguages = createSiteNoteSetting("en", null);
+    Map<String, String> pages = new HashMap<>();
+    pages.put("", "");
+    pages.put("fr", "");
+    Page withoutLanguagesPage = notePageViewService.savePageData(withoutLanguages, new NotePageData(pages));
+    long pageId = Long.parseLong(withoutLanguagesPage.getId());
+    int frVersions = noteService.getVersionsHistoryOfNoteByLang(withoutLanguagesPage, USERNAME, "fr").size();
+    notePageViewService.saveNotePage(withoutLanguages, "", "fr", administrator);
+    assertEquals(frVersions + 1, noteService.getVersionsHistoryOfNoteByLang(withoutLanguagesPage, USERNAME, "fr").size());
+    notePageViewService.saveNotePage(withoutLanguages, "texte", "fr", administrator);
+    assertEquals("texte", notePageViewService.getNotePage(withoutLanguages, "fr").getContent());
+    assertEquals("", noteService.getNoteByIdAndLang(pageId, null).getContent());
+
+    String withLanguages = createSiteNoteSetting("en", "en,fr");
+    pages = new HashMap<>();
+    pages.put("", "");
+    pages.put("en", "");
+    pageId = Long.parseLong(notePageViewService.savePageData(withLanguages, new NotePageData(pages)).getId());
+    notePageViewService.saveNotePage(withLanguages, "text", "en", administrator);
+    assertEquals("text", notePageViewService.getNotePage(withLanguages, "en").getContent());
+    assertEquals("text", noteService.getNoteByIdAndLang(pageId, null).getContent());
+  }
+
+  /**
+   * The editor's empty save writes no version: a first text written under the
+   * site's default language after it is the content every language reads.
+   */
+  public void testEditorEmptySaveWritesNoVersion() throws Exception {
+    String pageNoteName = createSiteNoteSetting("en", "en,fr");
+    org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+
+    long pageId = Long.parseLong(notePageViewService.saveNotePage(pageNoteName, "", "fr", administrator).getId());
+    assertEquals(List.of(), noteService.getPageAvailableTranslationLanguages(pageId, false));
+    notePageViewService.saveNotePage(pageNoteName, "hello", "en", administrator);
+    assertEquals("hello", notePageViewService.getNotePage(pageNoteName, "fr").getContent());
+    assertEquals(List.of(), noteService.getPageAvailableTranslationLanguages(pageId, false));
+  }
+
+  /**
+   * A blank default content beside a version is not an empty block: once the
+   * default text is removed, a save under a language with a version writes
+   * that version only, on a site with languages as on a site without. The
+   * mutant that counts any blank default content as empty fails on the
+   * default content.
+   */
+  public void testBlankDefaultContentBesideAVersionIsNotAnEmptyBlock() throws Exception {
+    org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+    for (String siteLanguages : Arrays.asList("en,fr", null)) {
+      String pageNoteName = createSiteNoteSetting("en", siteLanguages);
+      long pageId = Long.parseLong(notePageViewService.saveNotePage(pageNoteName, "hello", "en", administrator).getId());
+      notePageViewService.createNoteTranslation(pageNoteName, "bonjour", "fr", administrator);
+      notePageViewService.saveNotePage(pageNoteName, "", null, administrator);
+
+      notePageViewService.saveNotePage(pageNoteName, "salut", "fr", administrator);
+      assertEquals(siteLanguages, "", noteService.getNoteByIdAndLang(pageId, null).getContent());
+      assertEquals(siteLanguages, "salut", notePageViewService.getNotePage(pageNoteName, "fr").getContent());
+    }
+  }
+
+  /**
+   * A save under a language the page's site does not offer is refused and
+   * writes nothing, so no version no visitor reads is stored; a site with no
+   * languages accepts any language.
+   */
+  public void testSaveNotePageRefusesALanguageTheSiteDoesNotOffer() throws Exception {
+    String pageNoteName = createSiteNoteSetting("en", "en,fr");
+    org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+    long pageId = Long.parseLong(notePageViewService.saveNotePage(pageNoteName, "hello", "en", administrator).getId());
+
+    IllegalArgumentException refusal = assertThrows(IllegalArgumentException.class,
+                                                    () -> notePageViewService.saveNotePage(pageNoteName, "hallo", "ru", administrator));
+    assertEquals(NotePageViewService.LANG_NOT_OFFERED, refusal.getMessage());
+    assertEquals(List.of(), noteService.getPageAvailableTranslationLanguages(pageId, false));
+    assertEquals("hello", noteService.getNoteByIdAndLang(pageId, null).getContent());
+    assertFalse(notePageViewService.isSiteLanguage(pageReference(pageNoteName), "ru"));
+    assertTrue(notePageViewService.isSiteLanguage(pageReference(pageNoteName), "fr"));
+    assertTrue(notePageViewService.isSiteLanguage(pageReference(createSiteNoteSetting("en", null)), "ru"));
+  }
+
+  /**
+   * The site's default language is the site's own, not the platform's: on a
+   * site whose default language is French, a save under English writes the
+   * English version, and a save under French the default content.
+   */
+  public void testSaveNotePageFollowsTheSiteDefaultLanguage() throws Exception {
+    String pageNoteName = createSiteNoteSetting("fr", "fr,en");
+    org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+
+    long pageId = Long.parseLong(notePageViewService.saveNotePage(pageNoteName, "bonjour", "fr", administrator).getId());
+    notePageViewService.saveNotePage(pageNoteName, "hello", "en", administrator);
+    assertEquals("bonjour", noteService.getNoteByIdAndLang(pageId, null).getContent());
+    assertEquals("hello", notePageViewService.getNotePage(pageNoteName, "en").getContent());
+    assertTrue(notePageViewService.isSiteDefaultLanguage(pageReference(pageNoteName), "fr"));
+    assertFalse(notePageViewService.isSiteDefaultLanguage(pageReference(pageNoteName), "en"));
+  }
+
+  /**
+   * A region-qualified language, sent as the page sends it ({@code pt-BR}),
+   * is read in its stored form ({@code pt_BR}) against the languages the site
+   * offers, and its version is stored under that form. The test platform
+   * supports no region-qualified language, so the test adds it to the
+   * supported ones for its run. The mutant that drops the conversion fails on
+   * the refusal of the save.
+   */
+  public void testSaveNotePageUnderARegionQualifiedSiteLanguage() throws Exception {
+    java.util.Locale brazilian = new java.util.Locale("pt", "BR");
+    boolean added = org.exoplatform.portal.localization.LocaleContextInfoUtils.getSupportedLocales().add(brazilian);
+    try {
+      String pageNoteName = createSiteNoteSetting("en", "en,pt-BR");
+      org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+
+      long pageId = Long.parseLong(notePageViewService.saveNotePage(pageNoteName, "hello", "en", administrator).getId());
+      Page ptPage = notePageViewService.saveNotePage(pageNoteName, "olá", "pt-BR", administrator);
+      assertEquals("olá", ptPage.getContent());
+      assertEquals("pt_BR", ptPage.getLang());
+      assertEquals("hello", noteService.getNoteByIdAndLang(pageId, null).getContent());
+      assertEquals(List.of("pt_BR"), noteService.getPageAvailableTranslationLanguages(pageId, false));
+      assertTrue(notePageViewService.isSiteLanguage(pageReference(pageNoteName), "pt_BR"));
+    } finally {
+      if (added) {
+        org.exoplatform.portal.localization.LocaleContextInfoUtils.getSupportedLocales().remove(brazilian);
+      }
+    }
+  }
+
+
+
+  /**
+   * A save under the site's default language writes that language's version
+   * when the note holds one, and leaves the default content. The test
+   * platform supports no region-qualified language, so a site cannot take one
+   * as its default here without adding it to the supported ones, which
+   * {@link #testSaveNotePageUnderARegionQualifiedSiteLanguage} does for the
+   * stored form of a region-qualified language. The
+   * mutant that writes the default content for the site's default language
+   * fails on the version's content.
+   */
+  public void testSaveNotePageUnderTheSiteDefaultLanguageWritesItsVersion() throws Exception {
+    String pageNoteName = createSiteNoteSetting("fr", "fr,en");
+    org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+
+    long pageId = Long.parseLong(notePageViewService.saveNotePage(pageNoteName, "bonjour", "fr", administrator).getId());
+    assertEquals(List.of(), noteService.getPageAvailableTranslationLanguages(pageId, false));
+    notePageViewService.createNoteTranslation(pageNoteName, "bonjour version", "fr", administrator);
+
+    notePageViewService.saveNotePage(pageNoteName, "bonjour version 2", "fr", administrator);
+    assertEquals("bonjour version 2", notePageViewService.getNotePage(pageNoteName, "fr").getContent());
+    assertEquals("bonjour", noteService.getNoteByIdAndLang(pageId, null).getContent());
+    assertEquals(List.of("fr"), noteService.getPageAvailableTranslationLanguages(pageId, false));
+  }
+
+  /**
+   * On a site with no languages, a save under a language that has no version
+   * writes the default content, as before.
+   */
+  public void testSaveNotePageOnASiteWithoutLanguagesWritesTheDefaultContent() throws Exception {
+    String pageNoteName = createSiteNoteSetting("en", null);
+    org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+
+    long pageId = Long.parseLong(notePageViewService.saveNotePage(pageNoteName, "first", "en", administrator).getId());
+    notePageViewService.saveNotePage(pageNoteName, "second", "fr", administrator);
+    assertEquals("second", noteService.getNoteByIdAndLang(pageId, null).getContent());
+    assertEquals(List.of(), noteService.getPageAvailableTranslationLanguages(pageId, false));
+    assertTrue(notePageViewService.isSiteDefaultLanguage(pageReference(pageNoteName), "en"));
+  }
+
+  private String pageReference(String pageNoteName) {
+    return cmsService.getSetting(NotePageViewService.CMS_CONTENT_TYPE, pageNoteName).getPageReference();
+  }
+
+  private String createSiteNoteSetting(String siteLocale, String siteLanguages) throws Exception {
+    String siteName = "site" + RANDOM.nextLong();
+    PortalConfig portal = new PortalConfig();
+    portal.setType("portal");
+    portal.setName(siteName);
+    portal.setLocale(siteLocale);
+    portal.setLabel(siteName);
+    portal.setAccessPermissions(new String[] { UserACL.EVERYONE });
+    if (siteLanguages != null) {
+      portal.setProperty("languages", siteLanguages);
+    }
+    layoutService.create(portal);
+    String pageName = PAGE_NAME_PREFIX + RANDOM.nextLong();
+    PageKey pageKey = new PageKey("portal", siteName, pageName);
+    layoutService.save(new PageContext(pageKey,
+                                       new PageState(pageName,
+                                                     null,
+                                                     false,
+                                                     null,
+                                                     Collections.singletonList(USERS_GROUP),
+                                                     ADMINISTRATORS_GROUP)));
+    String pageNoteName = PAGE_NOTE_NAME_PREFIX + RANDOM.nextLong();
+    cmsService.saveSettingName(NotePageViewService.CMS_CONTENT_TYPE, pageNoteName, pageKey.format(), 0l, USER_IDENTITY_ID);
+    createUser(USERNAME);
+    return pageNoteName;
+  }
+
   private String createPage(String pageName, String accessPermission, String editPermission) {
     String siteType = "portal";
     String siteName = "classic";

@@ -29,6 +29,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -388,6 +389,79 @@ class NotePageViewApplicationSettingsPluginTest {
   }
 
   /**
+   * A language the window's site does not offer is refused before any write
+   */
+  @Test
+  void testValidateRefusesALanguageTheSiteDoesNotOffer() throws Exception {
+    ApplicationSettingsContext context = context(Map.of("name", SETTING_NAME), true);
+    storedNote("<p>Hello</p>");
+    when(notePageViewService.isSiteLanguage(PAGE_REFERENCE, "fr")).thenReturn(false);
+    assertRefused(context, Map.of("content", "<p>Bonjour</p>", "lang", "fr"), "value is not accepted for lang");
+    assertDoesNotThrow(() -> plugin.validate(context, Map.of("content", "<p>Hello</p>", "lang", "en")));
+  }
+
+  /**
+   * On a site with languages, a window with no note takes a text written in
+   * a language other than the site's default one through the drawer's save,
+   * which makes it the default content and that language's version
+   */
+  @Test
+  void testFirstWriteInAnotherSiteLanguageIsTheDefaultContentAndThatVersion() throws Exception {
+    ApplicationSettingsContext context = context(Map.of(), true);
+    when(notePageViewService.hasSiteLanguages(PAGE_REFERENCE)).thenReturn(true);
+    assertDoesNotThrow(() -> plugin.validate(context, Map.of("content", "<p>Bonjour</p>", "lang", "fr")));
+
+    when(cmsService.isSettingNameExists(eq(CONTENT_TYPE), anyString())).thenReturn(false);
+    plugin.apply(context, Map.of("content", "<p>Bonjour</p>", "lang", "fr"));
+    ArgumentCaptor<String> name = ArgumentCaptor.forClass(String.class);
+    verify(cmsService).saveSettingName(eq(CONTENT_TYPE), name.capture(), eq(PAGE_REFERENCE), eq(0L), eq(42L));
+    verify(notePageViewService).saveNotePage(name.getValue(), "<p>Bonjour</p>", "fr", identity);
+    verify(notePageViewService, never()).createNoteTranslation(anyString(), anyString(), anyString(), any());
+  }
+
+  /**
+   * On a site with languages, a write in a language, the site's default one
+   * included, on a stored note, a blank one included, and on a window whose
+   * data.init is empty goes through the drawer's save, which tells an empty
+   * block; a write in another language on a data.init holding translations
+   * but no default content is still refused, since its import writes
+   * nothing. On a site with none, a write in another language than the
+   * default one goes to the language's version
+   */
+  @Test
+  void testFirstWriteOnABlankOrUninitializedBlockGoesThroughTheDrawerSave() throws Exception {
+    ApplicationSettingsContext context = context(Map.of("name", SETTING_NAME), true);
+    storedNote("");
+    storedSetting(SETTING_NAME, PAGE_REFERENCE);
+    plugin.apply(context, Map.of("content", "<p>Bonjour</p>", "lang", "fr"));
+    verify(notePageViewService).createNoteTranslation(SETTING_NAME, "<p>Bonjour</p>", "fr", identity);
+
+    when(notePageViewService.hasSiteLanguages(PAGE_REFERENCE)).thenReturn(true);
+    plugin.apply(context, Map.of("content", "<p>Salut</p>", "lang", "fr"));
+    verify(notePageViewService).saveNotePage(SETTING_NAME, "<p>Salut</p>", "fr", identity);
+    storedVersion("en", "");
+    plugin.apply(context, Map.of("content", "<p>Hi</p>", "lang", "en"));
+    verify(notePageViewService).saveNotePage(SETTING_NAME, "<p>Hi</p>", "en", identity);
+    verify(notePageViewService, never()).createNoteTranslation(anyString(), anyString(), eq("en"), any());
+
+    assertRefused(context(Map.of("data.init", "{\"pages\":{\"de\":\"<p>Hallo</p>\"}}"), false),
+                  Map.of("content", "<p>Coucou</p>", "lang", "fr"),
+                  "value is not accepted for lang");
+    ApplicationSettingsContext blankInit = context(Map.of("data.init", "{\"pages\":{\"\":\"\"}}"), false);
+    assertDoesNotThrow(() -> plugin.validate(blankInit, Map.of("content", "<p>Coucou</p>", "lang", "fr")));
+    ApplicationSettingsContext uninitialized = context(Map.of("data.init", "{\"pages\":{}}"), false);
+    assertDoesNotThrow(() -> plugin.validate(uninitialized, Map.of("content", "<p>Coucou</p>", "lang", "fr")));
+    when(cmsService.isSettingNameExists(eq(CONTENT_TYPE), anyString())).thenReturn(false);
+    for (ApplicationSettingsContext window : List.of(uninitialized, blankInit)) {
+      clearInvocations(cmsService);
+      plugin.apply(window, Map.of("content", "<p>Coucou</p>", "lang", "fr"));
+      ArgumentCaptor<String> name = ArgumentCaptor.forClass(String.class);
+      verify(cmsService).saveSettingName(eq(CONTENT_TYPE), name.capture(), eq(PAGE_REFERENCE), eq(0L), eq(42L));
+      verify(notePageViewService).saveNotePage(name.getValue(), "<p>Coucou</p>", "fr", identity);
+    }
+  }
+
+  /**
    * The platform's default language, in its stored form, is the default
    * content while the note holds no version in it: two writes in it leave no
    * translation, with a bare code as with a region-qualified one
@@ -405,6 +479,27 @@ class NotePageViewApplicationSettingsPluginTest {
     defaultLanguage(Locale.forLanguageTag("es-ES"));
     plugin.apply(context, Map.of("content", "<p>Hola</p>", "lang", "es-ES"));
     verify(notePageViewService).saveNotePage(SETTING_NAME, "<p>Hola</p>", null, identity);
+    verify(notePageViewService, never()).createNoteTranslation(anyString(), anyString(), anyString(), any());
+  }
+
+  /**
+   * The default language is the one of the window's site, asked by the page's
+   * reference, not the platform's: on a site whose default language is French,
+   * a French write is the default content and an English one goes through
+   * the drawer's save, which writes its version
+   */
+  @Test
+  void testSiteDefaultLanguageWritesTheDefaultContent() throws Exception {
+    ApplicationSettingsContext context = context(Map.of("name", SETTING_NAME), true);
+    storedNote("<p>Bonjour</p>");
+    storedSetting(SETTING_NAME, PAGE_REFERENCE);
+    when(notePageViewService.isSiteDefaultLanguage(any(), any())).thenReturn(false);
+    when(notePageViewService.isSiteDefaultLanguage(PAGE_REFERENCE, "fr")).thenReturn(true);
+    when(notePageViewService.hasSiteLanguages(PAGE_REFERENCE)).thenReturn(true);
+    plugin.apply(context, Map.of("content", "<p>Salut</p>", "lang", "fr"));
+    plugin.apply(context, Map.of("content", "<p>Hi</p>", "lang", "en"));
+    verify(notePageViewService).saveNotePage(SETTING_NAME, "<p>Salut</p>", null, identity);
+    verify(notePageViewService).saveNotePage(SETTING_NAME, "<p>Hi</p>", "en", identity);
     verify(notePageViewService, never()).createNoteTranslation(anyString(), anyString(), anyString(), any());
   }
 
@@ -595,6 +690,9 @@ class NotePageViewApplicationSettingsPluginTest {
                                                localeConfig(Locale.forLanguageTag("es-ES")));
     lenient().when(localeConfigService.getLocalConfigs()).thenReturn(configs);
     lenient().when(localeConfigService.getDefaultLocaleConfig()).thenReturn(defaultConfig);
+    lenient().when(notePageViewService.isSiteLanguage(any(), any())).thenReturn(true);
+    lenient().when(notePageViewService.isSiteDefaultLanguage(any(), any()))
+             .thenAnswer(invocation -> locale.toString().equals(invocation.getArgument(1)));
   }
 
   private LocaleConfig localeConfig(Locale locale) {
