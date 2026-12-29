@@ -71,6 +71,8 @@ class NotePassageEditorTest {
                    changes.refusals(),
                    passage);
       assertEquals(content, changes.content(), passage);
+      changes = NotePassageEditor.apply(content, List.of(new NotePassageChange(passage, "New.", true, null)));
+      assertEquals(!StringUtils.isEmpty(heading), changes.refusals().containsValue(NotePassageRefusal.OTHER_HEADING), passage);
     });
   }
 
