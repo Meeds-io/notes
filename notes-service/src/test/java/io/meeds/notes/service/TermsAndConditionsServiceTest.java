@@ -39,6 +39,7 @@ import org.exoplatform.wiki.model.Page;
 import org.exoplatform.wiki.model.Wiki;
 import org.exoplatform.wiki.service.NoteService;
 import org.exoplatform.wiki.service.WikiService;
+import org.exoplatform.wiki.storage.NoteDataStorage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -79,6 +80,9 @@ class TermsAndConditionsServiceTest {
 
   @MockitoBean
   private NoteService               noteService;
+
+  @MockitoBean
+  private NoteDataStorage           noteDataStorage;
 
   @MockitoBean
   private WikiService               wikiService;
@@ -168,7 +172,7 @@ class TermsAndConditionsServiceTest {
     page.setLatestVersionId("123");
 
     // When
-    when(noteService.getNoteOfNoteBookByName(any(), any(), any())).thenReturn(page);
+    when(noteDataStorage.getPageOfWikiByName(any(), any(), any())).thenReturn(page);
     Map<String, String> settingValues = new HashMap<>();
     settingValues.put("userTERMS_AND_CONDITIONS", "123");
 
@@ -202,7 +206,7 @@ class TermsAndConditionsServiceTest {
     page.setLatestVersionId("123");
 
     // When
-    when(noteService.getNoteOfNoteBookByName(any(), any(), any())).thenReturn(page);
+    when(noteDataStorage.getPageOfWikiByName(any(), any(), any())).thenReturn(page);
 
     when(settingService.get(any(Context.class), any(Scope.class), anyString())).thenAnswer(invocation -> {
       String key = invocation.getArgument(2, String.class);
@@ -268,7 +272,7 @@ class TermsAndConditionsServiceTest {
 
     assertTrue(isAccepted("en"));
     assertTrue(isAccepted("fr"));
-    verify(noteService, times(1)).getNoteOfNoteBookByName(any(), any(), any());
+    verify(noteDataStorage, times(1)).getPageOfWikiByName(any(), any(), any());
   }
 
   @Test
@@ -283,6 +287,11 @@ class TermsAndConditionsServiceTest {
     assertTrue(isAccepted("en"));
   }
 
+  /**
+   * The storage reads the note without a language today, so this case is reached
+   * through the mock only: it keeps the answer getTermsAndConditions gives for
+   * the note's own language
+   */
   @Test
   void theOwnLanguageOfTheNoteAsksNoAcceptance() throws WikiException {
     givenNote().setLang("fr");
@@ -315,7 +324,7 @@ class TermsAndConditionsServiceTest {
     // The own language of a note without language
     assertTrue(termsAndConditionsService.isTermsAcceptedForUser("third", null));
 
-    verify(noteService, times(1)).getNoteOfNoteBookByName(any(), any(), any());
+    verify(noteDataStorage, times(1)).getPageOfWikiByName(any(), any(), any());
     verify(noteService, never()).getPublishedVersionByPageIdAndLang(anyLong(), any());
     verify(metadataService, times(1)).getMetadataItemsByMetadataAndObject(any(), any());
     // The accepted version of each user is read from the settings at each check
@@ -332,7 +341,7 @@ class TermsAndConditionsServiceTest {
     assertTrue(isAccepted("en"));
     assertTrue(isAccepted("fr"));
 
-    verify(noteService, times(1)).getNoteOfNoteBookByName(any(), any(), any());
+    verify(noteDataStorage, times(1)).getPageOfWikiByName(any(), any(), any());
   }
 
   @Test
@@ -342,17 +351,33 @@ class TermsAndConditionsServiceTest {
 
     // Nothing is kept yet: the first read is the one the answer rests on
     assertFalse(isAccepted("en"));
-    verify(noteService, times(1)).getNoteOfNoteBookByName(any(), any(), any());
+    verify(noteDataStorage, times(1)).getPageOfWikiByName(any(), any(), any());
+    Object kept = keptState();
 
     assertFalse(isAccepted("en"));
     assertFalse(isAccepted("fr"));
-    verify(noteService, times(3)).getNoteOfNoteBookByName(any(), any(), any());
+    verify(noteDataStorage, times(3)).getPageOfWikiByName(any(), any(), any());
     verify(metadataService, times(3)).getMetadataItemsByMetadataAndObject(any(), any());
+    // Read as kept: nothing was cleared, so no other server drops its entry
+    assertSame(kept, keptState());
 
-    // The state read last is kept
+    // The kept state answers for a user who has accepted
     givenAcceptedVersion("123");
     assertTrue(isAccepted("en"));
-    verify(noteService, times(3)).getNoteOfNoteBookByName(any(), any(), any());
+    verify(noteDataStorage, times(3)).getPageOfWikiByName(any(), any(), any());
+  }
+
+  @Test
+  void aKeptStateThatDiffersFromTheStoredOneIsForgottenBeforeARefusal() throws WikiException {
+    givenNote();
+    givenPublication(true, "123");
+    assertFalse(isAccepted("en"));
+
+    // As after a change that no event announces
+    givenPublication(true, "124");
+
+    assertFalse(isAccepted("en"));
+    assertNull(cacheManager.getCache(TermsAndConditionsStorage.CACHE_NAME).get(SimpleKey.EMPTY));
   }
 
   @Test
@@ -362,7 +387,7 @@ class TermsAndConditionsServiceTest {
     assertFalse(isAccepted("en"));
 
     // As after NoteService#deleteNote(noteId), which announces nothing
-    when(noteService.getNoteOfNoteBookByName(TC_NOTE_TYPE, IdentityConstants.SYSTEM, TC_NOTE_NAME)).thenReturn(null);
+    when(noteDataStorage.getPageOfWikiByName(TC_NOTE_TYPE, IdentityConstants.SYSTEM, TC_NOTE_NAME)).thenReturn(null);
 
     assertTrue(isAccepted("en"));
   }
@@ -397,9 +422,25 @@ class TermsAndConditionsServiceTest {
   }
 
   @Test
+  void aNewVersionIsAskedToAUserWhoHadAcceptedTheFormerOne() throws Exception {
+    Page note = givenNote();
+    note.setLatestVersionId("123");
+    givenPublication(true, "123");
+    givenAcceptedVersion("123");
+    assertTrue(isAccepted("en"));
+
+    note.setLatestVersionId("124");
+    termsAndConditionsService.updateTermsAndConditionsSettings(true, "en", adminIdentity());
+
+    assertFalse(isAccepted("en"));
+  }
+
+  @Test
   void theTermsAreReadAgainOnceTheirNoteIsSaved() throws Exception {
     AtomicReference<Page> stored = new AtomicReference<>();
     when(noteService.getNoteOfNoteBookByName(TC_NOTE_TYPE, IdentityConstants.SYSTEM, TC_NOTE_NAME))
+      .thenAnswer(invocation -> stored.get());
+    when(noteDataStorage.getPageOfWikiByName(TC_NOTE_TYPE, IdentityConstants.SYSTEM, TC_NOTE_NAME))
       .thenAnswer(invocation -> stored.get());
     when(wikiService.getWikiByTypeAndOwner(TC_NOTE_TYPE, IdentityConstants.SYSTEM))
       .thenReturn(new Wiki(TC_NOTE_TYPE, IdentityConstants.SYSTEM));
@@ -455,7 +496,12 @@ class TermsAndConditionsServiceTest {
     page.setId("1");
     page.setWikiType(TC_NOTE_TYPE);
     when(noteService.getNoteOfNoteBookByName(TC_NOTE_TYPE, IdentityConstants.SYSTEM, TC_NOTE_NAME)).thenReturn(page);
+    when(noteDataStorage.getPageOfWikiByName(TC_NOTE_TYPE, IdentityConstants.SYSTEM, TC_NOTE_NAME)).thenReturn(page);
     return page;
+  }
+
+  private Object keptState() {
+    return cacheManager.getCache(TermsAndConditionsStorage.CACHE_NAME).get(SimpleKey.EMPTY).get();
   }
 
   private void givenPublication(boolean published, String versionId) {

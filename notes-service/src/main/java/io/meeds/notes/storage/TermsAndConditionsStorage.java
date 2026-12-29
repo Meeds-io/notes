@@ -38,7 +38,7 @@ import org.exoplatform.social.metadata.MetadataService;
 import org.exoplatform.social.metadata.model.MetadataItem;
 import org.exoplatform.social.metadata.model.MetadataObject;
 import org.exoplatform.wiki.model.Page;
-import org.exoplatform.wiki.service.NoteService;
+import org.exoplatform.wiki.storage.NoteDataStorage;
 
 import io.meeds.notes.model.TermsAndConditionsState;
 
@@ -50,7 +50,7 @@ public class TermsAndConditionsStorage {
   public static final String CACHE_NAME = "notes.termsAndConditions";
 
   @Autowired
-  private NoteService        noteService;
+  private NoteDataStorage    noteDataStorage;
 
   @Autowired
   private MetadataService    metadataService;
@@ -71,10 +71,18 @@ public class TermsAndConditionsStorage {
    *
    * @return the state of the terms and conditions, never null
    */
-  @SneakyThrows
   @Cacheable(cacheNames = CACHE_NAME, sync = true)
   public TermsAndConditionsState getTermsAndConditionsState() {
-    Page page = noteService.getNoteOfNoteBookByName(TC_NOTE_TYPE, IdentityConstants.SYSTEM, TC_NOTE_NAME);
+    return readTermsAndConditionsState();
+  }
+
+  /**
+   * @return the state of the terms and conditions as the database holds it,
+   *         never null, neither read from the cache nor kept in it
+   */
+  @SneakyThrows
+  public TermsAndConditionsState readTermsAndConditionsState() {
+    Page page = noteDataStorage.getPageOfWikiByName(TC_NOTE_TYPE, IdentityConstants.SYSTEM, TC_NOTE_NAME);
     if (page == null) {
       return TermsAndConditionsState.NO_NOTE;
     }

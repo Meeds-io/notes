@@ -176,15 +176,18 @@ public class TermsAndConditionsService {
 
   public boolean isTermsAcceptedForUser(String userId, String lang) {
     TermsAndConditionsState keptTerms = termsAndConditionsStorage.getKeptTermsAndConditionsState();
-    if (keptTerms != null) {
-      if (isAccepted(keptTerms, userId, lang)) {
-        return true;
-      }
-      // A redirect to the terms page rests on what the database holds now: a kept
-      // state asking for an acceptance is forgotten and read again, once
+    if (keptTerms == null) {
+      return isAccepted(termsAndConditionsStorage.getTermsAndConditionsState(), userId, lang);
+    } else if (isAccepted(keptTerms, userId, lang)) {
+      return true;
+    }
+    // A redirect to the terms page rests on what the database holds now. The
+    // kept state is forgotten, on every server, only when it differs
+    TermsAndConditionsState storedTerms = termsAndConditionsStorage.readTermsAndConditionsState();
+    if (!storedTerms.equals(keptTerms)) {
       clearTermsAndConditionsState();
     }
-    return isAccepted(termsAndConditionsStorage.getTermsAndConditionsState(), userId, lang);
+    return isAccepted(storedTerms, userId, lang);
   }
 
   private boolean isAccepted(TermsAndConditionsState terms, String userId, String lang) {
