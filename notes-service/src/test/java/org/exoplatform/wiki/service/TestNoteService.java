@@ -1629,6 +1629,35 @@ public class TestNoteService extends BaseTest {
     }
   }
 
+  public void testImportReadsNoUploadNamedByTheContentOfItsNotes() throws Exception {
+    Space space = createMarySpace("importUploads97346", true);
+    Wiki wiki = getOrCreateWiki(wikiService, PortalConfig.GROUP_TYPE, space.getGroupId());
+    // The Home note of the archive replaces the content of the notebook's one;
+    // in its child, the attribute is inside the letters of another one
+    String json = "{\"exportDate\":1,\"notes\":[{\"name\":\"Home\",\"title\":\"Home\","
+        + "\"content\":\"<img cke_upload_id=\\\"home97346\\\" alt=\\\"home97346\\\">\","
+        + "\"children\":[{\"name\":\"upload97346\",\"title\":\"upload97346\","
+        + "\"content\":\"<img cke_upload_cke_upload_id=\\\"first\\\"id=\\\"second97346\\\">\"}]}]}";
+    // The last export file of the archive is the one read
+    File zip = createNotesImportZip("unread97346",
+                                    "unread",
+                                    Map.of("notesExport_uploads97346.json", json.getBytes(StandardCharsets.UTF_8)));
+    UploadService uploadService = mock(UploadService.class);
+    Object realUploadService = ReflectionTestUtils.getField(noteService, "uploadService");
+    ReflectionTestUtils.setField(noteService, "uploadService", uploadService);
+    try {
+      noteService.importNotes(zip.getPath(), wiki.getWikiHome(), "update", ROOT_IDENTITY);
+
+      verify(uploadService, never()).getUploadResource(anyString());
+      assertTrue(spaceNote(space, "Home").getContent().contains("home97346"));
+      assertFalse(spaceNote(space, "Home").getContent().contains("cke_upload_id="));
+      assertFalse(spaceNote(space, "upload97346").getContent().contains("cke_upload_id="));
+    } finally {
+      ReflectionTestUtils.setField(noteService, "uploadService", realUploadService);
+      assertTrue(zip.delete());
+    }
+  }
+
   public void testImportNotesReindexesInsertedNoteLinks() throws Exception {
     Wiki portalWiki = getOrCreateWiki(wikiService, PortalConfig.PORTAL_TYPE, PORTAL_NAME);
     Page target = noteService.createNote(portalWiki, "Home", new Page("insert_target", "insert_target"), ROOT_IDENTITY);

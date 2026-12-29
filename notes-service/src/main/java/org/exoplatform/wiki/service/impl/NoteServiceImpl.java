@@ -156,6 +156,10 @@ public class NoteServiceImpl implements NoteService {
   private static final Pattern                            IMAGES_IMPORT_PATTERN                  =
                                                                                 Pattern.compile("src=\"//-(.*?)-//\"");
 
+  // Matches the attribute by which an image of a note content names an upload
+  private static final Pattern                            UPLOAD_ID_ATTRIBUTE_PATTERN            =
+                                                                                      Pattern.compile("cke_upload_id=\"[^\"]*\"");
+
   // The files of the notes import running on the current thread: the only ones a note content may import as images
   private static final ThreadLocal<Set<Path>>             IMPORTED_FILES                         = new ThreadLocal<>();
 
@@ -1540,7 +1544,7 @@ public class NoteServiceImpl implements NoteService {
       File notesFile = new File(notesFilePath);
       ImportList notes = mapper.readValue(notesFile, new TypeReference<ImportList>() {
       });
-      clearActivityAttachmentTypeAndCoverUpload(notes.getNotes());
+      clearActivityAttachmentTypeAndUploads(notes.getNotes());
       Wiki wiki = wikiService.getWikiByTypeAndOwner(parent.getWikiType(), parent.getWikiOwner());
       if (StringUtils.isNotEmpty(conflict) && (conflict.equals("replaceAll"))) {
         List<Page> notesTodelete = getAllNotes(parent);
@@ -2403,8 +2407,10 @@ public class NoteServiceImpl implements NoteService {
 
   // A note created by the import has no activity and isn't published by it.
   // Its images are attached to it as a note's, and its cover is the image file
-  // the archive carries, never an upload.
-  private void clearActivityAttachmentTypeAndCoverUpload(List<Page> notes) {
+  // the archive carries. The import reads no upload that the archive names, for
+  // a cover or for an image of a content: the latter's attribute is replaced by a
+  // space, so that what surrounds it doesn't form another one.
+  private void clearActivityAttachmentTypeAndUploads(List<Page> notes) {
     if (notes != null) {
       for (Page note : notes) {
         note.setActivityId(null);
@@ -2414,7 +2420,10 @@ public class NoteServiceImpl implements NoteService {
         if (properties != null && properties.getFeaturedImage() != null) {
           properties.getFeaturedImage().setUploadId(null);
         }
-        clearActivityAttachmentTypeAndCoverUpload(note.getChildren());
+        if (note.getContent() != null) {
+          note.setContent(UPLOAD_ID_ATTRIBUTE_PATTERN.matcher(note.getContent()).replaceAll(" "));
+        }
+        clearActivityAttachmentTypeAndUploads(note.getChildren());
       }
     }
   }
