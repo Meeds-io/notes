@@ -80,6 +80,12 @@
   </v-app>
 </template>
 <script>
+// what an address of the platform can't hold, as on the sign-in page: a control character, a backslash,
+// %00, %0a, %0d or an encoded backslash
+// eslint-disable-next-line no-control-regex -- the control characters the server refuses
+const REFUSED_IN_ADDRESS = /[\u0000-\u001F\u007F-\u009F\\]|%(00|0a|0d|5c)/i;
+const ENCODED_SLASH = /%2f/i;
+
 export default {
   data() {
     return {
@@ -156,13 +162,31 @@ export default {
         this.initialized = true;
       }
     },
+    // as on the sign-in page: a path under the platform's context, else its home page. An encoded slash is
+    // accepted in the parameters of the address, not before them.
+    toPlatformAddress(address) {
+      const context = eXo.env.portal.context;
+      const home = `${context}/${eXo.env.portal.engagementSiteName}`;
+      const value = address?.trim();
+      if (!value || !value.startsWith('/') || value.startsWith('//') || REFUSED_IN_ADDRESS.test(value)) {
+        return home;
+      }
+      // the parameters start at a "?" that no "#" precedes
+      const separator = value.search(/[?#]/);
+      if (ENCODED_SLASH.test(value[separator] === '?' ? value.slice(0, separator) : value)) {
+        return home;
+      }
+      const url = new URL(value, window.location.origin);
+      const target = `${url.pathname}${url.search}${url.hash}`;
+      // the resolved path never starts with "//", whatever the context
+      return !target.startsWith('//') && (target === context || target.startsWith(`${context}/`)) ? target : home;
+    },
     accept() {
       this.loading = true;
       return this.$termsAndConditionsService.acceptTermsAndConditions(this.lang)
         .then(() => {
           const urlParams = new URLSearchParams(window.location.search);
-          const redirectUrl = urlParams.get('redirect');
-          window.location.href = redirectUrl || `${eXo.env.portal.context}/${eXo.env.portal.engagementSiteName}`;
+          window.location.href = this.toPlatformAddress(urlParams.get('redirect'));
         });
     },
     isTermsAccepted() {
