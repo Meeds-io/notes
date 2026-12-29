@@ -27,6 +27,20 @@ package io.meeds.notes.model;
  * @param newText the new text, HTML limited to inline tags
  * @param newParagraph whether the new text is a paragraph added after the
  *          passage, which then stays as it is
+ * @param heading the heading the passage was read under, HTML whose formatting
+ *          doesn't count; null or empty when none stands above it
  */
-public record NotePassageChange(String passage, String newText, boolean newParagraph) {
+public record NotePassageChange(String passage, String newText, boolean newParagraph, String heading) {
+
+  /**
+   * A change of a passage no heading stands above.
+   *
+   * @param passage the passage as the note reads
+   * @param newText the new text
+   * @param newParagraph whether it is a paragraph added after the passage
+   */
+  public NotePassageChange(String passage, String newText, boolean newParagraph) {
+    this(passage, newText, newParagraph, null);
+  }
+
 }

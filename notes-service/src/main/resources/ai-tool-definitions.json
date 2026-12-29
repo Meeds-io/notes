@@ -236,7 +236,7 @@
     {
       "name": "suggest_note_changes",
       "title": "Suggest changes to a note",
-      "description": "Propose 1 to 10 precise changes in the text of an existing note: the user accepts or rejects each one, and only the accepted ones are written. Prefer it to update_note when only some words, sentences or paragraphs change; use update_note for a new title, a new translation or a full rewrite. Read the note with get_note first and quote each passage exactly as it reads there. Each change stays within one paragraph, list item, title or table cell. The answer tells how many changes were written, how many the user rejected, and which ones could not be made: tell the user these figures, and never say that a rejected change was written.",
+      "description": "Propose 1 to 10 precise changes in the text of an existing note: the user accepts or rejects each one, and only the accepted ones are written. Prefer it to update_note when only some words, sentences or paragraphs change; use update_note for a new title, a new translation or a full rewrite. Read the note with get_note first and quote each passage exactly as it reads there, with the heading it stands under. Each change stays within one paragraph, list item, title or table cell. The answer tells how many changes were written, how many the user rejected, and which ones could not be made: tell the user these figures, and never say that a rejected change was written.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -263,6 +263,10 @@
                 "new_paragraph": {
                   "type": "boolean",
                   "description": "true to add new_text as a new paragraph after the passage, which stays unchanged. Omit it to replace the passage."
+                },
+                "heading": {
+                  "type": "string",
+                  "description": "The heading the passage stands under: the last one (h1 to h6) above it in the note, whatever its level, its words only. Required as soon as a heading stands above the passage; omit it when none does. The title of the note is not a heading. For a passage that is itself a heading, give the one before it."
                 }
               },
               "required": [

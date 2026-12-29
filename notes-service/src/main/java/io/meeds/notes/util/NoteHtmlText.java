@@ -60,6 +60,8 @@ public final class NoteHtmlText {
                                                         "ol", "p", "pre", "section", "summary", "table", "tbody", "td", "tfoot",
                                                         "th", "thead", "tr", "ul");
 
+  private static final Set<String> HEADING_NAMES = Set.of("h1", "h2", "h3", "h4", "h5", "h6");
+
   /** The elements a reader sees nothing of: a content link holds its target. */
   private static final Set<String> HIDDEN_NAMES = Set.of("content-link", "script", "style");
 
@@ -222,6 +224,40 @@ public final class NoteHtmlText {
   public String getWords() {
     int first = getFirstWord();
     return first == text.length() ? "" : text.substring(first, getLastWordEnd());
+  }
+
+  /**
+   * @return the text on one line, a space standing for the end of a block, with
+   *         none around it
+   */
+  public String toLine() {
+    return toLine(0, text.length());
+  }
+
+  /**
+   * @param from the first character of a part of the visible text
+   * @param to its end, exclusive
+   * @return that part as {@link #toLine()} gives the whole
+   */
+  private String toLine(int from, int to) {
+    return StringUtils.normalizeSpace(text.substring(from, to).replace(BLOCK_END, ' '));
+  }
+
+  /**
+   * Tells the heading a reader sees last before a part of the text, whatever its
+   * level; one that holds no word doesn't count. A heading isn't under itself.
+   *
+   * @param index the first character of that part
+   * @return the heading's text on one line, empty when none stands above
+   */
+  public String getHeadingAbove(int index) {
+    return elements.stream()
+                   .filter(element -> HEADING_NAMES.contains(element.name()) && element.close().textIndex() < index)
+                   .sorted(Comparator.comparingInt((NoteHtmlElement element) -> element.open().start()).reversed())
+                   .map(element -> toLine(element.open().textIndex(), element.close().textIndex()))
+                   .filter(StringUtils::isNotEmpty)
+                   .findFirst()
+                   .orElse("");
   }
 
   /**

@@ -29,6 +29,18 @@ import io.meeds.notes.constant.NotePassageRefusal;
  *          one when none could
  * @param refusals why each other change is not made, by its position in the
  *          list, from 0
+ * @param headings the heading each passage found once stands under, as the note
+ *          shows it, by its position in the list; none for one no heading stands
+ *          above
  */
-public record NotePassageChanges(String content, Map<Integer, NotePassageRefusal> refusals) {
+public record NotePassageChanges(String content, Map<Integer, NotePassageRefusal> refusals, Map<Integer, String> headings) {
+
+  /**
+   * @param index the position of a refused change
+   * @return why it is not made, as told to the model
+   */
+  public String getReason(int index) {
+    return refusals.get(index).getReason().formatted(headings.get(index));
+  }
+
 }

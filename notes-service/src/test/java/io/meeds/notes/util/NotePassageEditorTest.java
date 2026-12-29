@@ -19,13 +19,16 @@
 package io.meeds.notes.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.apache.commons.lang3.StringUtils;
 import org.junit.jupiter.api.Test;
 
 import org.exoplatform.commons.utils.HTMLSanitizer;
@@ -33,6 +36,63 @@ import org.exoplatform.commons.utils.HTMLSanitizer;
 import io.meeds.notes.constant.NotePassageRefusal;
 import io.meeds.notes.model.NotePassageChange;
 import io.meeds.notes.model.NotePassageChanges;
+
+  /**
+   * The heading of a passage is the last one above it that holds a word,
+   * whatever its level and whatever holds it. The passage of a heading is under
+   * the one before it.
+   */
+  @Test
+  void aPassageIsUnderTheLastHeadingAboveIt() {
+    String content = "<p>Zero.</p><h1>Plan</h1><p>One.</p><h3>Part<br />one</h3><h2> <img src=\"a.png\" /></h2><p>Two.</p>"
+        + "<table><tr><td><h4>In a cell</h4></td><td>Three.</td></tr></table>";
+    Map<String, String> headings = new LinkedHashMap<>();
+    headings.put("Zero.", null);
+    headings.put("Plan", "");
+    headings.put("One.", "Plan");
+    headings.put("Part one", "Plan");
+    headings.put("Two.", "Part one");
+    headings.put("Three.", "In a cell");
+    headings.forEach((passage, heading) -> {
+      NotePassageChanges changes = NotePassageEditor.apply(content, List.of(new NotePassageChange(passage, "New.", true, heading)));
+      assertFalse(changes.refusals().containsValue(NotePassageRefusal.OTHER_HEADING)
+                  || changes.refusals().containsValue(NotePassageRefusal.NO_HEADING), passage);
+      assertEquals(StringUtils.trimToNull(heading), changes.headings().get(0), passage);
+      changes = NotePassageEditor.apply(content, List.of(new NotePassageChange(passage, "New.", true, "Elsewhere")));
+      assertEquals(Map.of(0, StringUtils.isEmpty(heading) ? NotePassageRefusal.NO_HEADING : NotePassageRefusal.OTHER_HEADING),
+                   changes.refusals(),
+                   passage);
+      assertEquals(content, changes.content(), passage);
+    });
+  }
+
+  /**
+   * The marks of Markdown don't count in a heading, those the note shows
+   * included.
+   */
+  @Test
+  void theMarksOfAHeadingDoNotCount() {
+    for (String shown : List.of("5 * 3 boxes", "**5** 3 boxes")) {
+      for (String given : List.of("5 * 3 boxes", "## **5** 3 boxes", "5 3 boxes")) {
+        String content = "<h2>" + shown + "</h2><p>One.</p>";
+        NotePassageChanges changes = NotePassageEditor.apply(content, List.of(new NotePassageChange("One.", "1.", false, given)));
+        assertTrue(changes.refusals().isEmpty(), shown + " / " + given);
+      }
+    }
+  }
+
+  /**
+   * Two headings of the same text count as one: a passage of the second section
+   * is changed there, and one both sections hold is refused as ever.
+   */
+  @Test
+  void twoHeadingsOfTheSameTextCountAsOne() {
+    String content = "<h2>Notes</h2><p>One.</p><p>Same.</p><h2>Notes</h2><p>Two.</p><p>Same.</p>";
+    assertEquals("<h2>Notes</h2><p>One.</p><p>Same.</p><h2>Notes</h2><p>2.</p><p>Same.</p>",
+                 NotePassageEditor.apply(content, List.of(new NotePassageChange("Two.", "2.", false, "Notes"))).content());
+    assertEquals(Map.of(0, NotePassageRefusal.FOUND_SEVERAL_TIMES),
+                 NotePassageEditor.apply(content, List.of(new NotePassageChange("Same.", "New.", false, "Notes"))).refusals());
+  }
 
 /**
  * Pins what a change of a passage writes in a note's stored HTML, and what is

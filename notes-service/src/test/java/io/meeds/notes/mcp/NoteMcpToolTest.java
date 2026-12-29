@@ -978,10 +978,10 @@ public class NoteMcpToolTest {
   @Test
   public void noteChangesShouldWriteTheAcceptedOnesInOneVersion() throws Exception { // NOSONAR
     Page note = mockEditableNote("<p>Date: 10 January.</p><p>Budget: 40 euros.</p><p>Place: Paris.</p>");
-    List<NoteChangeModel> changes = List.of(new NoteChangeModel("Date: 10 January.", "Date: 17 January.", null),
-                                            new NoteChangeModel("Budget: 40 euros.", "Budget: 50 euros.", false),
-                                            new NoteChangeModel("Place: Rome.", "Place: Nice.", false),
-                                            new NoteChangeModel("Place: Paris.", "<b>Bring</b> your laptop.", true));
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("Date: 10 January.", "Date: 17 January.", null, null),
+                                            new NoteChangeModel("Budget: 40 euros.", "Budget: 50 euros.", false, null),
+                                            new NoteChangeModel("Place: Rome.", "Place: Nice.", false, null),
+                                            new NoteChangeModel("Place: Paris.", "<b>Bring</b> your laptop.", true, null));
 
     NoteChangesResultModel result = runWithStaticMocks(() -> tool.writeNoteChanges(NOTE_ID, changes, null, Set.of(4, 1, 3)));
 
@@ -997,7 +997,7 @@ public class NoteMcpToolTest {
   @Test
   public void noteChangesShouldWriteNothingWithoutAChoice() throws Exception { // NOSONAR
     mockEditableNote("<p>One.</p>");
-    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "Two.", false));
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "Two.", false, null));
     for (Set<Integer> accepted : Arrays.asList(null, Set.<Integer> of(), Set.of(0), Set.of(1, 2))) {
       assertThrows(IllegalArgumentException.class, () -> tool.writeNoteChanges(NOTE_ID, changes, null, accepted));
     }
@@ -1006,10 +1006,29 @@ public class NoteMcpToolTest {
     verify(noteService, never()).createVersionOfNote(any(), any(), anyBoolean());
   }
 
+  /**
+   * A passage moved under another heading while the card waited is left as it
+   * is, and the others are written.
+   *
+   * @throws Exception when a stub fails
+   */
+  @Test
+  public void aPassageNowUnderAnotherHeadingIsLeft() throws Exception { // NOSONAR
+    mockEditableNote("<h2>Cost</h2><p>One.</p><h2>Place</h2><p>Two.</p>");
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "1.", false, "Cost"),
+                                            new NoteChangeModel("Two.", "2.", false, "Cost"));
+
+    NoteChangesResultModel result = runWithStaticMocks(() -> tool.writeNoteChanges(NOTE_ID, changes, null, Set.of(1, 2)));
+
+    assertEquals(1, result.written());
+    assertEquals(2, result.notMade().getFirst().number());
+    assertTrue(result.notMade().getFirst().reason().contains("under the heading 'Place'"));
+  }
+
   @Test
   public void noteChangesShouldWriteNoVersionWhenNoneCanBeMade() throws Exception { // NOSONAR
     mockEditableNote("<p>One.</p>");
-    List<NoteChangeModel> changes = List.of(new NoteChangeModel("Two.", "Three.", false));
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("Two.", "Three.", false, null));
     assertThrows(ToolRefusalException.class,
                  () -> runWithStaticMocks(() -> tool.writeNoteChanges(NOTE_ID, changes, null, Set.of(1))));
     verify(noteService, never()).updateNote(any(Page.class), any(PageUpdateType.class), any());
@@ -1020,7 +1039,7 @@ public class NoteMcpToolTest {
   public void noteChangesShouldBeRefusedToAUserWhoCannotEdit() throws Exception { // NOSONAR
     Page note = mockEditableNote("<p>One.</p>");
     when(noteService.canEditNote(note, USER)).thenReturn(false);
-    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "Two.", false));
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "Two.", false, null));
     assertThrows(IllegalAccessException.class, () -> tool.writeNoteChanges(NOTE_ID, changes, null, Set.of(1)));
     verify(noteService, never()).createVersionOfNote(any(), any(), anyBoolean());
   }
@@ -1029,10 +1048,11 @@ public class NoteMcpToolTest {
   public void noteChangesShouldSanitizeTheNewTextAndKeepItsMentions() throws Exception { // NOSONAR
     Page note = mockEditableNote("<p>Owner: @member:9 today.</p><p>Read it.</p>");
     String role = "<a class=\"user-suggester group-role-mention\" data-identity-id=\"9\" data-role=\"member\">Members</a>";
-    List<NoteChangeModel> changes = List.of(new NoteChangeModel("Owner: " + role + " today.", "Owner: " + role + " and @john today.", false),
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("Owner: " + role + " today.", "Owner: " + role + " and @john today.", false, null),
                                             new NoteChangeModel("Read it.",
                                                                 "Read <a href=\"javascript:alert(1)\" onclick=\"x()\">this</a>.",
-                                                                false));
+                                                                false,
+                                                                null));
 
     runWithStaticMocks(() -> tool.writeNoteChanges(NOTE_ID, changes, null, Set.of(1, 2)));
 
@@ -1049,7 +1069,7 @@ public class NoteMcpToolTest {
     when(frNote.getLang()).thenReturn("fr");
     when(frNote.getContent()).thenReturn("<p>Un.</p>");
     when(noteService.getNoteByIdAndLang(eq(NOTE_ID), eq(currentIdentity), eq(null), eq("fr"))).thenReturn(frNote);
-    List<NoteChangeModel> changes = List.of(new NoteChangeModel("Un.", "Deux.", false));
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("Un.", "Deux.", false, null));
 
     NoteChangesResultModel result = runWithStaticMocks(() -> tool.writeNoteChanges(NOTE_ID, changes, "fr", Set.of(1)));
 
@@ -1069,7 +1089,7 @@ public class NoteMcpToolTest {
   @Test
   public void noteChangesShouldNotBeWrittenInATranslationTheNoteDoesNotHave() throws Exception { // NOSONAR
     Page note = mockEditableNote("<p>One.</p>");
-    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "Two.", false));
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "Two.", false, null));
     // the note service may answer with the default text, or nothing
     for (Page answer : Arrays.asList(note, null)) {
       when(noteService.getNoteByIdAndLang(eq(NOTE_ID), eq(currentIdentity), eq(null), eq("de"))).thenReturn(answer);
@@ -1087,7 +1107,7 @@ public class NoteMcpToolTest {
   @Test
   public void suggestNoteChangesShouldWriteWhatTheServerSaysIsAccepted() throws Exception { // NOSONAR
     String stored = "<p>One.</p><p>Two.</p>";
-    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "1.", false), new NoteChangeModel("Two.", "2.", false));
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "1.", false, null), new NoteChangeModel("Two.", "2.", false, null));
     Page note = mockEditableNote(stored);
 
     assertThrows(IllegalArgumentException.class, () -> tool.suggestNoteChanges(NOTE_ID, changes, null));
@@ -1109,8 +1129,8 @@ public class NoteMcpToolTest {
   public void suggestNoteChangesShouldWriteStarsAsBold() throws Exception { // NOSONAR
     Page note = mockEditableNote("<p>Due Monday.</p><p>Note: 5 * 3 boxes.</p>");
     suggest(AcceptedItems.ALL,
-            List.of(new NoteChangeModel("Due Monday.", "Due **Friday**.", false),
-                    new NoteChangeModel("Note: 5 * 3 boxes.", "Note: 5 * 4 *big* boxes.", false)),
+            List.of(new NoteChangeModel("Due Monday.", "Due **Friday**.", false, null),
+                    new NoteChangeModel("Note: 5 * 3 boxes.", "Note: 5 * 4 *big* boxes.", false, null)),
             null);
     ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
     verify(note).setContent(content.capture());
@@ -1121,7 +1141,7 @@ public class NoteMcpToolTest {
   public void suggestNoteChangesShouldNotTellTheMessageOfAFailedSave() throws Exception { // NOSONAR
     Page note = mockEditableNote("<p>One.</p>");
     when(noteService.updateNote(note, PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE, currentIdentity)).thenThrow(new IllegalStateException("SQL"));
-    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "Two.", false));
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "Two.", false, null));
     IllegalStateException e = assertThrows(IllegalStateException.class,
                                            () -> tool.writeNoteChanges(NOTE_ID, changes, null, Set.of(1)));
     assertFalse(e.getMessage(), e.getMessage().contains("SQL"));

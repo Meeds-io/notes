@@ -20,12 +20,16 @@ package io.meeds.notes.util;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+
+import org.apache.commons.lang3.StringUtils;
 
 import io.meeds.notes.constant.NotePassageRefusal;
 import io.meeds.notes.model.NoteHtmlElement;
@@ -54,6 +58,9 @@ public final class NotePassageEditor {
   /** The blocks a new paragraph may come in. */
   private static final Set<String> PARAGRAPH_NAMES = Set.of("li", "p");
 
+  /** The marks of a heading written in Markdown, which a model may add or drop. */
+  private static final Pattern     HEADING_MARKS   = Pattern.compile("^#{1,6} |[*`]");
+
   private static final String      IMAGE           = "img";
 
   private static final String      ITEM            = "li";
@@ -68,7 +75,9 @@ public final class NotePassageEditor {
   }
 
   /**
-   * Makes the changes of a note's content that can be made.
+   * Makes the changes of a note's content that can be made. A passage found
+   * under another heading than the one it was read under is refused; two
+   * headings of the same text can't be told apart, and count as one.
    *
    * @param content the content as stored
    * @param changes the changes, in the order they were proposed
@@ -80,6 +89,7 @@ public final class NotePassageEditor {
     List<NoteSourceEdit> paragraphs = new ArrayList<>();
     List<NoteSourceEdit> replacements = new ArrayList<>();
     List<int[]> taken = new ArrayList<>();
+    Map<Integer, String> headings = new HashMap<>();
     for (int i = 0; i < changes.size(); i++) {
       NotePassageChange change = changes.get(i);
       NoteHtmlText passage = new NoteHtmlText(change.passage());
@@ -89,7 +99,14 @@ public final class NotePassageEditor {
       if (refusal == null) {
         int from = places.get(0);
         int to = from + passage.getWords().length();
-        if (change.newParagraph()) {
+        String heading = stored.getHeadingAbove(from);
+        if (!heading.isEmpty()) {
+          headings.put(i, heading);
+        }
+        if (!withoutMarks(heading).equals(withoutMarks(new NoteHtmlText(change.heading()).toLine()))) {
+          // read elsewhere: the same words may not say the same thing here
+          refusal = heading.isEmpty() ? NotePassageRefusal.NO_HEADING : NotePassageRefusal.OTHER_HEADING;
+        } else if (change.newParagraph()) {
           // its passage isn't changed: it may be another change's
           refusal = addParagraph(stored, from, to, newText, paragraphs);
         } else if (taken.stream().anyMatch(range -> isTouching(stored, range, from, to))) {
@@ -107,7 +124,15 @@ public final class NotePassageEditor {
     }
     // a paragraph added where a changed text starts comes before that text
     paragraphs.addAll(replacements);
-    return new NotePassageChanges(paragraphs.isEmpty() ? content : write(stored.getHtml(), paragraphs), refusals);
+    return new NotePassageChanges(paragraphs.isEmpty() ? content : write(stored.getHtml(), paragraphs), refusals, headings);
+  }
+
+  /**
+   * @param heading a heading's text on one line
+   * @return it without what may be Markdown, to be compared
+   */
+  private static String withoutMarks(String heading) {
+    return StringUtils.normalizeSpace(HEADING_MARKS.matcher(heading).replaceAll(""));
   }
 
   /**

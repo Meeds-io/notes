@@ -844,7 +844,7 @@ public class NoteMcpTool implements McpToolPlugin {
                                                  .entrySet()
                                                  .stream()
                                                  .map(refusal -> new NoteChangeNotMadeModel(numbers.get(refusal.getKey()),
-                                                                                            refusal.getValue().getReason()))
+                                                                                            result.getReason(refusal.getKey())))
                                                  .toList();
     if (notMade.size() == numbers.size()) {
       throw new ToolRefusalException(NOTE_CHANGES_NONE_MADE.formatted(notMade.stream()
@@ -884,7 +884,8 @@ public class NoteMcpTool implements McpToolPlugin {
     for (NoteChangeModel change : changes) {
       passageChanges.add(new NotePassageChange(toStoredText(change.passage(), false),
                                                toStoredText(change.newText(), !hasInlineMarkdown(change.passage())),
-                                               Boolean.TRUE.equals(change.newParagraph())));
+                                               Boolean.TRUE.equals(change.newParagraph()),
+                                               toStoredText(change.heading(), false)));
     }
     return NotePassageEditor.apply(content, passageChanges);
   }

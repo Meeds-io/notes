@@ -121,6 +121,25 @@ public class NoteChangesPrecheckTest {
     assertTrue(message, message.contains("Change 3: The note no longer holds this passage"));
   }
 
+  /**
+   * A heading that isn't the passage's is refused before any card, and the
+   * right one is told; its formatting, its spaces and Markdown don't count.
+   */
+  @Test
+  public void aPassageIsCheckedUnderItsHeading() {
+    when(note.getContent()).thenReturn("<p>One.</p><h2>The <b>cost</b> &amp;&nbsp;date</h2><p>Four.</p>");
+    for (String heading : List.of("The cost & date", " The  <i>cost</i> &amp; date ", "## The **cost** & date")) {
+      precheck.check(NoteChangesPrecheck.TOOL, arguments(null, changeUnder(heading, "Four.")), USER);
+    }
+    for (Map<String, Object> change : List.of(change("Four.", "4."), changeUnder("Place", "Four."), changeUnder(" ", "Four."))) {
+      String message = refusal(arguments(null, change));
+      assertTrue(message, message.contains("Change 1: This passage stands under the heading 'The cost & date'"));
+    }
+    precheck.check(NoteChangesPrecheck.TOOL, arguments(null, changeUnder("", "One.")), USER);
+    String message = refusal(arguments(null, changeUnder("The cost & date", "One.")));
+    assertTrue(message, message.contains("Change 1: No heading stands above this passage"));
+  }
+
   @Test
   public void changesThatTouchAreRefused() {
     String message = refusal(arguments(null, change("One.", "1."), change("One", "1")));
@@ -159,6 +178,9 @@ public class NoteChangesPrecheckTest {
     Map<String, Object> arguments = arguments(null, change("One.", "1."));
     when(noteService.canEditNote(note, USER)).thenReturn(false);
     assertEquals(NoteChangesPrecheck.NOT_EDITOR.formatted(NOTE_ID), refusal(arguments));
+    assertEquals(NoteChangesPrecheck.NOT_EDITOR.formatted(NOTE_ID), refusal(arguments("fr", change("Un.", "1."))));
+    // what can't be made is told first: someone else may accept the rest
+    assertTrue(refusal(arguments(null, change("Three.", "3."))).contains("Change 1:"));
     when(noteService.canViewNote(note, USER)).thenReturn(false);
     String unreadable = refusal(arguments);
     assertEquals(NoteChangesPrecheck.NO_NOTE.formatted(NOTE_ID), unreadable);
@@ -192,6 +214,10 @@ public class NoteChangesPrecheckTest {
 
   private static Map<String, Object> change(String passage, String newText) {
     return Map.of("passage", passage, "new_text", newText);
+  }
+
+  private static Map<String, Object> changeUnder(String heading, String passage) {
+    return Map.of("passage", passage, "new_text", "New.", "heading", heading);
   }
 
   @SafeVarargs

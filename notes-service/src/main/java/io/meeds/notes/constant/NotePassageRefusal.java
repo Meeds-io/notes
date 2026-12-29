@@ -32,6 +32,12 @@ public enum NotePassageRefusal {
   /** The note holds the passage more than once. */
   FOUND_SEVERAL_TIMES("The note holds this passage more than once: quote more words around it."),
 
+  /** The passage stands under another heading than the one given, which says where it was read. */
+  OTHER_HEADING("This passage stands under the heading '%s': give that one, if the change still makes sense there."),
+
+  /** A heading is given for a passage no heading stands above. */
+  NO_HEADING("No heading stands above this passage: leave 'heading' out, if the change still makes sense there."),
+
   /** The passage, or the new text, spans more than one paragraph, item, title or cell. */
   SEVERAL_BLOCKS("A change stays within one paragraph, item, title or cell."),
 

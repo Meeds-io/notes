@@ -28,10 +28,12 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * @param newText the new text, HTML limited to inline tags
  * @param newParagraph whether the new text is a paragraph added after the
  *          passage; null for no
+ * @param heading the heading the passage stands under, null for none
  */
 public record NoteChangeModel(String passage,
                               @JsonProperty("new_text")
                               String newText,
                               @JsonProperty("new_paragraph")
-                              Boolean newParagraph) {
+                              Boolean newParagraph,
+                              String heading) {
 }

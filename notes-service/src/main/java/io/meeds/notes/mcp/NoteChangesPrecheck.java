@@ -107,14 +107,19 @@ public class NoteChangesPrecheck implements McpToolCallPrecheck {
     List<NoteChangeModel> changes = readChanges(arguments.get("changes"));
     NoteMcpTool.checkNoteChanges(changes);
     long noteId = readId(arguments.get("noteId"));
-    Page note = readNote(noteId, Objects.toString(arguments.get("language"), null), username);
-    Map<Integer, String> refusals = findRefusals(note.getContent(), changes);
+    Page version = readNote(noteId, Objects.toString(arguments.get("language"), null), username);
+    Map<Integer, String> refusals = findRefusals(version.getContent(), changes);
     if (!refusals.isEmpty()) {
       throw new IllegalArgumentException(REFUSED.formatted(refusals.entrySet()
                                                                    .stream()
                                                                    .sorted(Map.Entry.comparingByKey())
                                                                    .map(refusal -> "Change " + refusal.getKey() + ": " + refusal.getValue())
                                                                    .collect(Collectors.joining(" "))));
+    }
+    // told last: someone else may then be asked to accept changes that can be made
+    Page note = read(noteId, () -> readVersion(noteId, userAcl.getUserIdentity(username), null));
+    if (note == null || !read(noteId, () -> noteService.canEditNote(note, username))) {
+      throw new IllegalArgumentException(NOT_EDITOR.formatted(noteId));
     }
   }
 
@@ -145,16 +150,14 @@ public class NoteChangesPrecheck implements McpToolCallPrecheck {
    * @param language the translation, null or blank for the default
    * @param username the user
    * @return the version
-   * @throws IllegalArgumentException when the user can't read or change it, or
-   *           when the note has no such translation
+   * @throws IllegalArgumentException when the user can't read it, or when the
+   *           note has no such translation
    */
   private Page readNote(long noteId, String language, String username) {
     Identity identity = userAcl.getUserIdentity(username);
     Page note = read(noteId, () -> readVersion(noteId, identity, null));
     if (note == null) {
       throw new IllegalArgumentException(NO_NOTE.formatted(noteId));
-    } else if (!read(noteId, () -> noteService.canEditNote(note, username))) {
-      throw new IllegalArgumentException(NOT_EDITOR.formatted(noteId));
     } else if (StringUtils.isBlank(language)) {
       return note;
     }
@@ -203,19 +206,27 @@ public class NoteChangesPrecheck implements McpToolCallPrecheck {
   /**
    * @param content the content of the note, as stored
    * @param changes the changes proposed
-   * @return why each change that can't be made isn't, by its number, from 1
+   * @return what would become of them
    */
-  private static Map<Integer, String> findRefusals(String content, List<NoteChangeModel> changes) {
-    NotePassageChanges result;
+  private static NotePassageChanges apply(String content, List<NoteChangeModel> changes) {
     try {
-      result = NoteMcpTool.applyNoteChanges(content, changes);
+      return NoteMcpTool.applyNoteChanges(content, changes);
     } catch (Exception e) {
       throw new IllegalStateException("The changes couldn't be compared with the note", e);
     }
+  }
+
+  /**
+   * @param content the content of the note, as stored
+   * @param changes the changes proposed
+   * @return why each change that can't be made isn't, by its number, from 1
+   */
+  private static Map<Integer, String> findRefusals(String content, List<NoteChangeModel> changes) {
+    NotePassageChanges result = apply(content, changes);
     return result.refusals()
                  .entrySet()
                  .stream()
-                 .collect(Collectors.toMap(refusal -> refusal.getKey() + 1, refusal -> refusal.getValue().getReason()));
+                 .collect(Collectors.toMap(refusal -> refusal.getKey() + 1, refusal -> result.getReason(refusal.getKey())));
   }
 
 }
