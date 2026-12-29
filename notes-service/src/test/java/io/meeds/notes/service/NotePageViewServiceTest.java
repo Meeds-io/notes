@@ -932,6 +932,26 @@ public class NotePageViewServiceTest extends BaseTest { // NOSONAR
   }
 
   /**
+   * A save under a language the page's site does not offer is refused and
+   * writes nothing, so no version no visitor reads is stored; a site with no
+   * languages accepts any language.
+   */
+  public void testSaveNotePageRefusesALanguageTheSiteDoesNotOffer() throws Exception {
+    String pageNoteName = createSiteNoteSetting("en", "en,fr");
+    org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+    long pageId = Long.parseLong(notePageViewService.saveNotePage(pageNoteName, "hello", "en", administrator).getId());
+
+    IllegalArgumentException refusal = assertThrows(IllegalArgumentException.class,
+                                                    () -> notePageViewService.saveNotePage(pageNoteName, "hallo", "ru", administrator));
+    assertEquals(NotePageViewService.LANG_NOT_OFFERED, refusal.getMessage());
+    assertEquals(List.of(), noteService.getPageAvailableTranslationLanguages(pageId, false));
+    assertEquals("hello", noteService.getNoteByIdAndLang(pageId, null).getContent());
+    assertFalse(notePageViewService.isSiteLanguage(pageReference(pageNoteName), "ru"));
+    assertTrue(notePageViewService.isSiteLanguage(pageReference(pageNoteName), "fr"));
+    assertTrue(notePageViewService.isSiteLanguage(pageReference(createSiteNoteSetting("en", null)), "ru"));
+  }
+
+  /**
    * The site's default language is the site's own, not the platform's: on a
    * site whose default language is French, a save under English writes the
    * English version, and a save under French the default content.
@@ -950,28 +970,42 @@ public class NotePageViewServiceTest extends BaseTest { // NOSONAR
 
   /**
    * A region-qualified language, sent as the page sends it ({@code pt-BR}),
-   * writes the version stored under its stored form ({@code pt_BR}), and the
-   * site's default language is told in that stored form.
+   * is read in its stored form ({@code pt_BR}) against the languages the site
+   * offers, and its version is stored under that form. The test platform
+   * supports no region-qualified language, so the test adds it to the
+   * supported ones for its run. The mutant that drops the conversion fails on
+   * the refusal of the save.
    */
   public void testSaveNotePageUnderARegionQualifiedSiteLanguage() throws Exception {
-    String pageNoteName = createSiteNoteSetting("en", "en,pt-BR");
-    org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
+    java.util.Locale brazilian = new java.util.Locale("pt", "BR");
+    boolean added = org.exoplatform.portal.localization.LocaleContextInfoUtils.getSupportedLocales().add(brazilian);
+    try {
+      String pageNoteName = createSiteNoteSetting("en", "en,pt-BR");
+      org.exoplatform.services.security.Identity administrator = registerAdministratorUser(USERNAME);
 
-    long pageId = Long.parseLong(notePageViewService.saveNotePage(pageNoteName, "hello", "en", administrator).getId());
-    Page ptPage = notePageViewService.saveNotePage(pageNoteName, "olá", "pt-BR", administrator);
-    assertEquals("olá", ptPage.getContent());
-    assertEquals("pt_BR", ptPage.getLang());
-    assertEquals("hello", noteService.getNoteByIdAndLang(pageId, null).getContent());
-    assertEquals(List.of("pt_BR"), noteService.getPageAvailableTranslationLanguages(pageId, false));
-    assertFalse(notePageViewService.isSiteDefaultLanguage(pageReference(pageNoteName), "pt_BR"));
+      long pageId = Long.parseLong(notePageViewService.saveNotePage(pageNoteName, "hello", "en", administrator).getId());
+      Page ptPage = notePageViewService.saveNotePage(pageNoteName, "olá", "pt-BR", administrator);
+      assertEquals("olá", ptPage.getContent());
+      assertEquals("pt_BR", ptPage.getLang());
+      assertEquals("hello", noteService.getNoteByIdAndLang(pageId, null).getContent());
+      assertEquals(List.of("pt_BR"), noteService.getPageAvailableTranslationLanguages(pageId, false));
+      assertTrue(notePageViewService.isSiteLanguage(pageReference(pageNoteName), "pt_BR"));
+    } finally {
+      if (added) {
+        org.exoplatform.portal.localization.LocaleContextInfoUtils.getSupportedLocales().remove(brazilian);
+      }
+    }
   }
+
+
 
   /**
    * A save under the site's default language writes that language's version
    * when the note holds one, and leaves the default content. The test
    * platform supports no region-qualified language, so a site cannot take one
-   * as its default here: the stored form of a region-qualified language is
-   * pinned by {@link #testSaveNotePageUnderARegionQualifiedSiteLanguage}. The
+   * as its default here without adding it to the supported ones, which
+   * {@link #testSaveNotePageUnderARegionQualifiedSiteLanguage} does for the
+   * stored form of a region-qualified language. The
    * mutant that writes the default content for the site's default language
    * fails on the version's content.
    */

@@ -64,6 +64,9 @@ import lombok.SneakyThrows;
 
 public class NotePageViewService {
 
+  /** Message code of a save under a language the page's site does not offer */
+  public static final String LANG_NOT_OFFERED = "notePageView.lang.notOffered";
+
   public static final String   CMS_CONTENT_TYPE             = "notePage";
 
   private static final Pattern NOTES_ATTACHMENT_URI_PATTERN = Pattern.compile("wikiPage/(\\d*)/(\\d*)\"");
@@ -492,6 +495,8 @@ public class NotePageViewService {
         persistNoteTranslation(page, content, translationLang, userIdentity);
       }
       return getNotePage(pageKey, name, translationLang == null ? lang : translationLang);
+    } catch (IllegalArgumentException e) {
+      throw e;
     } catch (Exception e) {
       throw new IllegalStateException(String.format("Error retrieving note with name %s referenced in page %s",
                                                     name,
@@ -521,7 +526,9 @@ public class NotePageViewService {
              || StringUtils.equals(getDefaultLanguage(), pageWithLang.getLang()) ? null : pageWithLang.getLang();
     }
     String storedLang = LocaleContextInfo.getLocale(lang.trim().replace('-', '_')).toString();
-    if (!isSiteDefaultLanguage(site, siteLocales, storedLang)) {
+    if (!isSiteLanguage(siteLocales, storedLang)) {
+      throw new IllegalArgumentException(LANG_NOT_OFFERED);
+    } else if (!isSiteDefaultLanguage(site, siteLocales, storedLang)) {
       return storedLang;
     }
     Page pageWithLang = getNotePage(pageKey, name, storedLang);
@@ -544,10 +551,25 @@ public class NotePageViewService {
   /**
    * @param  pageReference the reference of the window's page
    *                         ({@code portal::classic::home})
+   * @param  lang          a language in its stored form ({@code pt_BR})
+   * @return               whether the page's site offers the language: any
+   *                       language when the site has no languages of its own
+   */
+  public boolean isSiteLanguage(String pageReference, String lang) {
+    return isSiteLanguage(LocaleContextInfoUtils.getSiteLocales(getSite(pageReference)), lang);
+  }
+
+  /**
+   * @param  pageReference the reference of the window's page
+   *                         ({@code portal::classic::home})
    * @return               whether the page's site offers languages of its own
    */
   public boolean hasSiteLanguages(String pageReference) {
     return !LocaleContextInfoUtils.getSiteLocales(getSite(pageReference)).isEmpty();
+  }
+
+  private static boolean isSiteLanguage(List<Locale> siteLocales, String lang) {
+    return siteLocales.isEmpty() || siteLocales.stream().anyMatch(locale -> StringUtils.equals(locale.toString(), lang));
   }
 
   private boolean isSiteDefaultLanguage(PortalConfig site, List<Locale> siteLocales, String lang) {

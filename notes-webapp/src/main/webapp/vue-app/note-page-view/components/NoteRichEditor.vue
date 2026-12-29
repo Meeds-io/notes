@@ -61,6 +61,11 @@ export default {
     },
   },
   data: () => ({
+    paragraphStyles: {
+      'text-eyebrow': 'eyebrow',
+      'text-eyebrow-dot': 'eyebrowDot',
+      'text-badge': 'badge',
+    },
     content: null,
     editor: null,
     instanceReady: false,
@@ -96,12 +101,21 @@ export default {
     }
   },
   methods: {
+    showParagraphStyle(editor, path) {
+      const block = path?.block;
+      const combo = editor.ui.get('Format');
+      const style = block && Object.keys(this.paragraphStyles).find(className => block.hasClass(className));
+      if (style && combo) {
+        const name = this.paragraphStyles[style];
+        combo.setValue(name, editor.lang.format[`tag_${name}`]);
+      }
+    },
     removeParagraphStyles(editor) {
       editor.getSelection()?.getRanges()?.forEach(range => {
         const iterator = range.createIterator();
         let block = iterator.getNextParagraph();
         while (block) {
-          for (const className of ['text-eyebrow', 'text-eyebrow-dot', 'text-badge']) {
+          for (const className of Object.keys(this.paragraphStyles)) {
             block.removeClass(className);
           }
           block = iterator.getNextParagraph();
@@ -150,6 +164,8 @@ export default {
               evt.editor.lang.format.tag_eyebrow = self.$t('notePageView.format.eyebrow');
               evt.editor.lang.format.tag_eyebrowDot = self.$t('notePageView.format.eyebrowDot');
               evt.editor.lang.format.tag_badge = self.$t('notePageView.format.badge');
+              // the style list names a paragraph's style, which its own refresh reads as Paragraph
+              evt.editor.on('selectionChange', changeEvent => self.showParagraphStyle(evt.editor, changeEvent.data?.path), null, null, 20);
               // choosing a block style replaces a paragraph style, Paragraph included
               evt.editor.on('stylesRemove', styleEvent => {
                 if (styleEvent.data?.type === CKEDITOR.STYLE_BLOCK) {

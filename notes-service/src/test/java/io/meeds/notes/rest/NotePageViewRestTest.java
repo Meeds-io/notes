@@ -231,6 +231,41 @@ public class NotePageViewRestTest extends AbstractResourceTest { // NOSONAR
     return pageNoteName;
   }
 
+  /**
+   * A save under a language the page's site does not offer answers 400 with
+   * its message code, and a language the site offers is saved
+   */
+  public void testSaveNotePageAnswersBadRequestToALanguageTheSiteDoesNotOffer() throws Exception {
+    resetRestUtils();
+    String siteName = "site" + RANDOM.nextLong();
+    PortalConfig portal = new PortalConfig();
+    portal.setType("portal");
+    portal.setName(siteName);
+    portal.setLocale("en");
+    portal.setLabel(siteName);
+    portal.setAccessPermissions(new String[] { UserACL.EVERYONE });
+    portal.setProperty("languages", "en,fr");
+    layoutService.create(portal);
+    String pageName = "pageName" + RANDOM.nextLong();
+    PageKey pageKey = new PageKey("portal", siteName, pageName);
+    layoutService.save(new PageContext(pageKey,
+                                       new PageState(pageName,
+                                                     null,
+                                                     false,
+                                                     null,
+                                                     Collections.singletonList(UserACL.EVERYONE),
+                                                     ADMINISTRATORS_GROUP)));
+    String pageNoteName = "pageNoteName" + RANDOM.nextLong();
+    cmsService.saveSettingName(NotePageViewService.CMS_CONTENT_TYPE, pageNoteName, pageKey.format(), 0l, USER_IDENTITY_ID);
+    registerAdministratorUser(USERNAME);
+
+    assertEquals(204, saveNotePage(pageNoteName, "hello", "en").getStatus());
+    ContainerResponse response = saveNotePage(pageNoteName, "privet", "ru");
+    assertEquals(400, response.getStatus());
+    assertEquals(NotePageViewService.LANG_NOT_OFFERED, response.getEntity());
+    assertEquals(204, saveNotePage(pageNoteName, "bonjour", "fr").getStatus());
+  }
+
   private String createPage(String pageName, String accessPermission, String editPermission) {
     String siteType = "portal";
     String siteName = "classic";

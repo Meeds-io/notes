@@ -389,6 +389,18 @@ class NotePageViewApplicationSettingsPluginTest {
   }
 
   /**
+   * A language the window's site does not offer is refused before any write
+   */
+  @Test
+  void testValidateRefusesALanguageTheSiteDoesNotOffer() throws Exception {
+    ApplicationSettingsContext context = context(Map.of("name", SETTING_NAME), true);
+    storedNote("<p>Hello</p>");
+    when(notePageViewService.isSiteLanguage(PAGE_REFERENCE, "fr")).thenReturn(false);
+    assertRefused(context, Map.of("content", "<p>Bonjour</p>", "lang", "fr"), "value is not accepted for lang");
+    assertDoesNotThrow(() -> plugin.validate(context, Map.of("content", "<p>Hello</p>", "lang", "en")));
+  }
+
+  /**
    * On a site with languages, a window with no note takes a text written in
    * a language other than the site's default one through the drawer's save,
    * which makes it the default content and that language's version
@@ -678,6 +690,7 @@ class NotePageViewApplicationSettingsPluginTest {
                                                localeConfig(Locale.forLanguageTag("es-ES")));
     lenient().when(localeConfigService.getLocalConfigs()).thenReturn(configs);
     lenient().when(localeConfigService.getDefaultLocaleConfig()).thenReturn(defaultConfig);
+    lenient().when(notePageViewService.isSiteLanguage(any(), any())).thenReturn(true);
     lenient().when(notePageViewService.isSiteDefaultLanguage(any(), any()))
              .thenAnswer(invocation -> locale.toString().equals(invocation.getArgument(1)));
   }

@@ -136,7 +136,7 @@ public class NotePageViewApplicationSettingsPlugin implements ApplicationSetting
     Map<String, Object> properties = new LinkedHashMap<>();
     properties.put(CONTENT, stringSchema("HTML content, as the drawer's editor saves it; an empty text empties it"));
     properties.put(LANG,
-                   stringSchema("Language tag of the translation written, among the platform's languages, such as fr or es-ES;"
+                   stringSchema("Language tag of the translation written, among the platform's languages and, when the window's site offers languages of its own, among those, such as fr or es-ES;"
                        + " omitted, the default content, shown to every reader without a translation in their language, is written"));
     properties.put(NOTE_ID,
                    integerSchema("Id of the note holding the content, which the notes tools edit; read-only, accepted back unchanged,"
@@ -175,6 +175,9 @@ public class NotePageViewApplicationSettingsPlugin implements ApplicationSetting
       toText(settings.get(CONTENT), CONTENT);
     }
     String lang = toLang(settings);
+    if (lang != null && !notePageViewService.isSiteLanguage(context.getPageReference(), lang)) {
+      throw notAccepted(LANG);
+    }
     if (lang != null
         && page == null
         && !isDefaultLanguage(context, lang)

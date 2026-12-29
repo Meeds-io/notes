@@ -141,6 +141,7 @@ public class NotePageViewRest implements ResourceContainer {
   @Operation(summary = "Saves a note page content to the associated application setting", description = "Saves a note page content to the associated application setting", method = "PUT")
   @ApiResponses(value = {
     @ApiResponse(responseCode = "200", description = "Request fulfilled"),
+    @ApiResponse(responseCode = "400", description = "Language not offered by the page's site, with the message code notePageView.lang.notOffered"),
     @ApiResponse(responseCode = "401", description = "Unauthorized"),
   })
   public Response saveNotePage(
@@ -163,6 +164,8 @@ public class NotePageViewRest implements ResourceContainer {
       return Response.status(Status.UNAUTHORIZED).build();
     } catch (ObjectNotFoundException e) {
       return Response.status(Status.NOT_FOUND).build();
+    } catch (IllegalArgumentException e) {
+      return Response.status(Status.BAD_REQUEST).entity(e.getMessage()).build();
     }
   }
 
