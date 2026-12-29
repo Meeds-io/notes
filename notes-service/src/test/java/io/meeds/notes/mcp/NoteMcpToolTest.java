@@ -100,6 +100,8 @@ import org.exoplatform.wiki.service.WikiPageParams;
 import org.exoplatform.wiki.service.WikiService;
 import org.exoplatform.wiki.service.search.SearchResult;
 import org.exoplatform.wiki.service.search.WikiSearchData;
+import org.springframework.ai.util.JsonHelper;
+import org.springframework.core.ParameterizedTypeReference;
 
 import io.meeds.mcp.server.model.AcceptedItems;
 import io.meeds.mcp.server.model.ActingIdentity;
@@ -1135,6 +1137,18 @@ public class NoteMcpToolTest {
     ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
     verify(note).setContent(content.capture());
     assertEquals("<p>Due <strong>Friday</strong>.</p><p>Note: 5 * 4 *big* boxes.</p>", content.getValue());
+  }
+
+  /**
+   * The changes are read by the converter the server calls tools with, what a
+   * model leaves out included. Mutant: a field's name in JSON lost.
+   */
+  @Test
+  public void theChangesShouldBeReadAsTheServerReadsThem() {
+    Object read = new JsonHelper().fromJson("""
+        [{"passage": "One.", "new_text": "Two.", "new_paragraph": true, "heading": "Plan"}, {"passage": "Three.", "new_text": "Four."}]
+        """, new ParameterizedTypeReference<List<NoteChangeModel>>() { }.getType());
+    assertEquals(List.of(new NoteChangeModel("One.", "Two.", true, "Plan"), new NoteChangeModel("Three.", "Four.", null, null)), read);
   }
 
   @Test
