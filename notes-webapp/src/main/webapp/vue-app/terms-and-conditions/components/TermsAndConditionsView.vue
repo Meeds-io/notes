@@ -162,8 +162,8 @@ export default {
         this.initialized = true;
       }
     },
-    // as on the sign-in page: a path under the platform's context, else its home page. An encoded slash is
-    // accepted in the parameters of the address, not before them.
+    // a path under the platform's context, else its home page: the rule of the sign-in page, except that an
+    // encoded slash is accepted in the parameters of the address
     toPlatformAddress(address) {
       const context = eXo.env.portal.context;
       const home = `${context}/${eXo.env.portal.engagementSiteName}`;
