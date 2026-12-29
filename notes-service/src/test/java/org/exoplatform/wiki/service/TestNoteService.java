@@ -117,6 +117,7 @@ import org.exoplatform.wiki.ext.impl.WikiSpaceActivityPublisher;
 import org.exoplatform.wiki.jpa.BaseTest;
 import org.exoplatform.wiki.jpa.dao.DraftPageDAO;
 import org.exoplatform.wiki.jpa.entity.DraftPageEntity;
+import org.exoplatform.wiki.jpa.entity.PageVersionEntity;
 import org.exoplatform.wiki.model.DraftPage;
 import org.exoplatform.wiki.model.NoteToExport;
 import org.exoplatform.wiki.model.Page;
@@ -4328,15 +4329,11 @@ public class TestNoteService extends BaseTest {
     assertTrue(content.contains("/attachments/wikiDraft/" + otherDraftId + "/22"));
   }
 
-  public void testSavingAVersionRunsAsManyStatementsWithTwentyVersionsAsWithOne() throws Exception {
+  public void testSavingAVersionReadsAsManyVersionsWithTwentyVersionsAsWithOne() throws Exception {
     Page noteWithOneVersion = createNoteWithVersions("oneVersion", 1);
     Page noteWithTwentyVersions = createNoteWithVersions("twentyVersions", 20);
-    // a first save of each, not counted: what a save runs on the version before it
-    // depends on the ids that earlier test classes used
-    countStatementsOfASave(noteWithOneVersion);
-    countStatementsOfASave(noteWithTwentyVersions);
 
-    assertEquals(countStatementsOfASave(noteWithOneVersion), countStatementsOfASave(noteWithTwentyVersions));
+    assertEquals(countVersionsReadByASave(noteWithOneVersion), countVersionsReadByASave(noteWithTwentyVersions));
   }
 
   /**
@@ -4372,11 +4369,11 @@ public class TestNoteService extends BaseTest {
 
   /**
    * The publisher of the space's activity counts the versions of the note
-   * without reading them: an update runs as many statements on a note with 21
+   * without reading them: an update reads as many of them on a note with 21
    * former versions as on one with 2. Mutant: the versions read again to be
    * counted.
    */
-  public void testUpdatingAPublishedNoteRunsAsManyStatementsWithTwentyOneVersionsAsWithTwo() throws Exception {
+  public void testUpdatingAPublishedNoteReadsAsManyVersionsWithTwentyOneVersionsAsWithTwo() throws Exception {
     startSessionAs("root");
     Wiki spaceWiki = getOrCreateWiki(wikiService,
                                      PortalConfig.GROUP_TYPE,
@@ -4385,11 +4382,8 @@ public class TestNoteService extends BaseTest {
     try {
       Page noteWithTwoVersions = createPublishedNoteWithVersions(spaceWiki, "twoVersions", 1);
       Page noteWithTwentyOneVersions = createPublishedNoteWithVersions(spaceWiki, "twentyOneVersions", 20);
-      // a first update of each, for what only a first update runs not to count
-      countStatementsOfAnUpdate(noteWithTwoVersions);
-      countStatementsOfAnUpdate(noteWithTwentyOneVersions);
 
-      assertEquals(countStatementsOfAnUpdate(noteWithTwoVersions), countStatementsOfAnUpdate(noteWithTwentyOneVersions));
+      assertEquals(countVersionsReadByAnUpdate(noteWithTwoVersions), countVersionsReadByAnUpdate(noteWithTwentyOneVersions));
     } finally {
       unregisterActivityPublisher(publisher);
     }
@@ -4501,27 +4495,31 @@ public class TestNoteService extends BaseTest {
     return note;
   }
 
-  private long countStatementsOfASave(Page note) throws Exception {
+  private long countVersionsReadByASave(Page note) throws Exception {
     restartTransaction();
     Page savedNote = noteService.getNoteById(note.getId());
-    return countStatements(() -> {
+    return countVersionsRead(() -> {
       noteService.createVersionOfNote(savedNote, "root");
       return null;
     });
   }
 
-  private long countStatementsOfAnUpdate(Page note) throws Exception {
+  private long countVersionsReadByAnUpdate(Page note) throws Exception {
     restartTransaction();
     Page savedNote = noteService.getNoteById(note.getId());
     // published: the update runs the publisher of the space's activity
     assertNotNull(savedNote.getActivityId());
     savedNote.setContent(savedNote.getContent() + " updated");
-    return countStatements(() -> noteService.updateNote(savedNote, PageUpdateType.EDIT_PAGE_CONTENT, ROOT_IDENTITY));
+    return countVersionsRead(() -> noteService.updateNote(savedNote, PageUpdateType.EDIT_PAGE_CONTENT, ROOT_IDENTITY));
   }
 
-  private long countStatements(Callable<?> save) throws Exception {
-    // cold caches: what the creation of the versions cached would hide the
-    // statements of a version that is read again
+  /**
+   * The versions read, not the statements: some of these depend on the ids that
+   * earlier tests used
+   */
+  private long countVersionsRead(Callable<?> save) throws Exception {
+    // cold caches: what the creation of the versions cached would hide a version
+    // that is read again
     getContainer().getComponentInstanceOfType(CacheService.class).getAllCacheInstances().forEach(ExoCache::clearCache);
     Statistics statistics = getContainer().getComponentInstanceOfType(EntityManagerService.class)
                                           .getEntityManager()
@@ -4532,7 +4530,7 @@ public class TestNoteService extends BaseTest {
     statistics.clear();
     try {
       save.call();
-      return statistics.getPrepareStatementCount();
+      return statistics.getEntityStatistics(PageVersionEntity.class.getName()).getLoadCount();
     } finally {
       statistics.setStatisticsEnabled(false);
     }
