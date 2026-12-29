@@ -37,6 +37,14 @@ import io.meeds.notes.constant.NotePassageRefusal;
 import io.meeds.notes.model.NotePassageChange;
 import io.meeds.notes.model.NotePassageChanges;
 
+/**
+ * Pins what a change of a passage writes in a note's stored HTML, and what is
+ * refused (EXO-98465).
+ */
+class NotePassageEditorTest {
+
+  private static final String LINK = "<p>Read the <a href=\"https://example.org/plan?year=2027&amp;view=full\">full plan</a> first.</p>";
+
   /**
    * The heading of a passage is the last one above it that holds a word,
    * whatever its level and whatever holds it. The passage of a heading is under
@@ -93,14 +101,6 @@ import io.meeds.notes.model.NotePassageChanges;
     assertEquals(Map.of(0, NotePassageRefusal.FOUND_SEVERAL_TIMES),
                  NotePassageEditor.apply(content, List.of(new NotePassageChange("Same.", "New.", false, "Notes"))).refusals());
   }
-
-/**
- * Pins what a change of a passage writes in a note's stored HTML, and what is
- * refused (EXO-98465).
- */
-class NotePassageEditorTest {
-
-  private static final String LINK = "<p>Read the <a href=\"https://example.org/plan?year=2027&amp;view=full\">full plan</a> first.</p>";
 
   @Test
   void onlyTheWordsThatDifferAreRewritten() {

@@ -171,6 +171,21 @@ public class NoteChangesPrecheckTest {
     assertNull(precheck.getItems(NoteChangesPrecheck.TOOL, arguments, USER));
   }
 
+  /** What the card shows is sanitized, as a note is when it is read, a change no longer possible included. */
+  @Test
+  public void theItemsAreSanitized() {
+    when(note.getContent()).thenReturn("<p>Pay <b onclick=\"alert(1)\">40</b> <a href=\"javascript:alert(1)\">euros</a> now.</p>");
+    Map<String, Object> gone = new HashMap<>(change("Not there", "New."));
+    gone.put("passage", "<b onclick=\"alert(1)\">Not there</b>");
+    List<McpToolCallItem> items = precheck.getItems(NoteChangesPrecheck.TOOL, arguments(null, change("40 euros now", "50 euros now"), gone), USER);
+    assertTrue(items.get(0).possible());
+    assertTrue(items.get(0).before(), items.get(0).before().contains("40") && items.get(0).after().contains("50"));
+    for (McpToolCallItem item : items) {
+      String shown = item.before() + item.after();
+      assertFalse(shown, shown.contains("onclick") || shown.contains("javascript:"));
+    }
+  }
+
   @Test
   public void changesThatTouchAreRefused() {
     String message = refusal(arguments(null, change("One.", "1."), change("One", "1")));

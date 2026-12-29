@@ -31,6 +31,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
+import org.exoplatform.commons.utils.HTMLSanitizer;
 import org.exoplatform.portal.config.UserACL;
 import org.exoplatform.services.security.Identity;
 import org.exoplatform.wiki.model.Page;
@@ -163,8 +164,8 @@ public class NoteChangesPrecheck implements McpToolCallPrecheck {
         boolean possible = !result.refusals().containsKey(i);
         List<String> texts = possible ? NotePassageEditor.preview(content, change) : List.of(change.passage(), change.newText());
         items.add(new McpToolCallItem(possible ? result.headings().get(i) : null,
-                                      texts.getFirst(),
-                                      texts.getLast(),
+                                      toShown(texts.getFirst()),
+                                      toShown(texts.getLast()),
                                       change.newParagraph(),
                                       possible));
       }
@@ -172,6 +173,15 @@ public class NoteChangesPrecheck implements McpToolCallPrecheck {
     } catch (Exception e) {
       throw new IllegalStateException("The changes couldn't be compared with the note", e);
     }
+  }
+
+  /**
+   * @param html a text of the note, as stored, or of the call
+   * @return it as a page may show it, sanitized as a note is when it is read
+   * @throws Exception when it can't be sanitized
+   */
+  private static String toShown(String html) throws Exception { // NOSONAR what the sanitizer declares
+    return HTMLSanitizer.sanitize(html).replace("&#64;", "@");
   }
 
   /**
