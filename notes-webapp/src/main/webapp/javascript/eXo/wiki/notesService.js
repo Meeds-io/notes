@@ -275,16 +275,23 @@ export function importZipNotes(noteId,uploadId,overrideMode) {
 }
 
 
-export function exportNotes(notes,exportAll,exportId) {
-
-  fetch(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/note/export/${exportId}/${notes}?exportAll=${exportAll}`, {
+export function exportNotes(notes, exportAll) {
+  return fetch(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/note/export`, {
     credentials: 'include',
-    method: 'GET',
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      notes: (Array.isArray(notes) ? notes : [notes]).map(String),
+      exportAll: Boolean(exportAll),
+    }),
   }).then((resp) => {
     if (!resp || !resp.ok) {
-      throw new Error('error', resp);
+      throw new Error('export.error');
     }
-  });
+    return resp.json();
+  }).then(data => data.exportId);
 }
 
 export function getExportedZip(exportId) {
@@ -317,7 +324,7 @@ export function getExportStatus(exportId) {
 export function cancelExportNotes(exportId) {
   return fetch(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/note/export/cancel/${exportId}`, {
     credentials: 'include',
-    method: 'GET',
+    method: 'POST',
   }).then((resp) => {
     if (!resp || !resp.ok) {
       throw new Error('error', resp);

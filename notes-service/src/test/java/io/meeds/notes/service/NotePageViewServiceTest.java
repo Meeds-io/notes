@@ -25,7 +25,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.lang.reflect.Field;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
@@ -33,6 +35,11 @@ import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Random;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.exoplatform.commons.ObjectAlreadyExistsException;
 import org.exoplatform.commons.exception.ObjectNotFoundException;
@@ -61,6 +68,7 @@ import org.exoplatform.wiki.jpa.BaseTest;
 import org.exoplatform.wiki.model.Page;
 import org.exoplatform.wiki.model.Wiki;
 import org.exoplatform.wiki.service.NoteService;
+import org.exoplatform.wiki.service.NotesExportService;
 import org.exoplatform.wiki.service.WikiService;
 import org.exoplatform.wiki.service.plugin.WikiPageAttachmentPlugin;
 
@@ -624,6 +632,79 @@ public class NotePageViewServiceTest extends BaseTest { // NOSONAR
     assertEquals(targetPage.getId(), savedPage.getId());
     assertTrue(attachmentService.getAttachmentFileIds(WikiPageAttachmentPlugin.OBJECT_TYPE, targetPage.getId()).isEmpty());
     assertEquals("target", noteService.getNoteById(targetPage.getId()).getContent());
+  }
+
+  public void testAnExportNamesTheNotesAroundAPageNoteThatItsUserCanView() throws Exception {
+    // a page note of a site that only the administrators access, on a page that the users access
+    String siteName = "exportParentSite";
+    PortalConfig portal = new PortalConfig();
+    portal.setType("portal");
+    portal.setName(siteName);
+    portal.setLocale("en");
+    portal.setLabel("Test");
+    portal.setDescription("Test");
+    portal.setAccessPermissions(new String[] { ADMINISTRATORS_GROUP });
+    layoutService.create(portal);
+    String pageName = PAGE_NAME_PREFIX + RANDOM.nextLong();
+    PageKey pageKey = new PageKey("portal", siteName, pageName);
+    layoutService.save(new PageContext(pageKey,
+                                       new PageState(pageName,
+                                                     null,
+                                                     false,
+                                                     null,
+                                                     Collections.singletonList(USERS_GROUP),
+                                                     ADMINISTRATORS_GROUP)));
+    String pageNoteName = PAGE_NOTE_NAME_PREFIX + RANDOM.nextLong();
+    cmsService.saveSettingName(NotePageViewService.CMS_CONTENT_TYPE, pageNoteName, pageKey.format(), 0l, USER_IDENTITY_ID);
+    org.exoplatform.services.security.Identity administrator = registerAdministratorUser("exportAdministrator");
+    notePageViewService.saveNotePage(pageNoteName, "page content", null, administrator);
+    Page notePage = noteService.getNoteOfNoteBookByName("portal", siteName, pageNoteName);
+    Page below = noteService.createNote(wikiService.getWikiByTypeAndOwner("portal", siteName),
+                                        notePage.getName(),
+                                        new Page("note_below_page_note", "note_below_page_note"),
+                                        administrator);
+    createUser("exportInternalUser");
+    org.exoplatform.services.security.Identity internalUser = registerInternalUser("exportInternalUser");
+
+    File archive = exportWholeNote(notePage.getId(), internalUser);
+    JsonNode exported = exportedNote(archive);
+    assertEquals(pageNoteName, exported.get("name").asText());
+    assertTrue(exported.get("parent").toString(), exported.get("parent").isNull());
+    assertEquals(exported.get("children").toString(), 0, exported.get("children").size());
+
+    File administratorArchive = exportWholeNote(notePage.getId(), administrator);
+    JsonNode exportedForAdministrator = exportedNote(administratorArchive);
+    assertEquals("Home", exportedForAdministrator.get("parent").get("name").asText());
+    assertEquals(below.getName(), exportedForAdministrator.get("children").get(0).get("name").asText());
+
+    // an archive that names no parent is imported as any other
+    Wiki userWiki = getOrCreateWiki(wikiService, "user", "exportInternalUser");
+    noteService.importNotes(archive.getPath(), userWiki.getWikiHome(), "update", internalUser);
+    assertNotNull(noteService.getNoteOfNoteBookByName("user", "exportInternalUser", pageNoteName));
+    assertTrue(archive.delete());
+    assertTrue(administratorArchive.delete());
+  }
+
+  private File exportWholeNote(String noteId, org.exoplatform.services.security.Identity identity) throws Exception {
+    NotesExportService notesExportService = getContainer().getComponentInstanceOfType(NotesExportService.class);
+    int exportId = notesExportService.startExportNotes(new String[] { noteId }, true, identity);
+    long deadline = System.currentTimeMillis() + 30_000;
+    while (!"ZIP_CREATED".equals(notesExportService.getStatus(exportId, identity.getUserId()).getStatus())) {
+      if (System.currentTimeMillis() > deadline) {
+        fail("The export " + exportId + " did not complete within 30 seconds");
+      }
+      Thread.sleep(20);
+    }
+    File archive = File.createTempFile("notesExportParent", ".zip");
+    Files.write(archive.toPath(), notesExportService.getExportedNotes(exportId, identity.getUserId()));
+    return archive;
+  }
+
+  private JsonNode exportedNote(File archive) throws Exception {
+    try (ZipFile zip = new ZipFile(archive)) {
+      ZipEntry notesFile = zip.stream().filter(entry -> entry.getName().endsWith(".json")).findFirst().orElseThrow();
+      return new ObjectMapper().readTree(zip.getInputStream(notesFile)).get("notes").get(0);
+    }
   }
 
   private String imageTag(String noteId, String fileId) {
