@@ -234,6 +234,64 @@
       "require_approval": true
     },
     {
+      "name": "suggest_note_changes",
+      "title": "Suggest changes to a note",
+      "description": "Propose 1 to 10 precise changes in the text of an existing note: the user accepts or rejects each one, and only the accepted ones are written. Prefer it to update_note when only some words, sentences or paragraphs change; use update_note for a new title, a new translation or a full rewrite. Read the note with get_note first and quote each passage exactly as it reads there. Each change stays within one paragraph, list item, title or table cell. The answer tells how many changes were written, how many the user rejected, and which ones could not be made: tell the user these figures, and never say that a rejected change was written.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "integer",
+            "description": "Id of the note (the numeric 'note_id' returned by get_note, search_notes, get_space_note_tree or a create_* tool). This is NOT a space id, a user id, or a note title. If you only know the note by title or subject, find its id with search_notes or get_space_note_tree first; if that fails, ask the user which note they mean rather than guessing."
+          },
+          "changes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "description": "The changes, in the order of the note. Two changes never touch the same words: make them one change.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "passage": {
+                  "type": "string",
+                  "description": "The words to replace, quoted from the note, or the words the new paragraph follows. They must be found only once in the note: quote enough words around the change. Keep the tags of the links and line breaks (<br>) they hold. Never quote words that have an image between them: quote only the words on one side."
+                },
+                "new_text": {
+                  "type": "string",
+                  "description": "What the whole passage becomes, the unchanged words included, or the paragraph to add. Text with inline formatting only (<b>, <i>, <a href>, or **bold**): no title, list, table or image. It can't be empty: to remove a sentence, quote it with a neighbouring one and give the neighbouring one alone."
+                },
+                "new_paragraph": {
+                  "type": "boolean",
+                  "description": "true to add new_text as a new paragraph after the passage, which stays unchanged. Omit it to replace the passage."
+                }
+              },
+              "required": [
+                "passage",
+                "new_text"
+              ]
+            }
+          },
+          "language": {
+            "type": "string",
+            "description": "Optional language code (e.g. 'en', 'fr') of the existing translation to change; omit to change the note's default content. The passages are quoted from that translation, read with get_note in the same language."
+          }
+        },
+        "required": [
+          "note_id",
+          "changes"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "space_scope": { "object_arg": "note_id", "resolver": "note", "allowed_args": ["changes", "language"], "space_role": "redactor" },
+      "items_argument": "changes",
+      "require_approval": true
+    },
+    {
       "name": "publish_note",
       "title": "Publish a note",
       "description": "Publish a note: posts it as an activity in its space's activity stream so members see it. The note itself already exists; this does not create or change its content.",

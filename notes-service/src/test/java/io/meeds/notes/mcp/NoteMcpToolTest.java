@@ -101,7 +101,9 @@ import org.exoplatform.wiki.service.WikiService;
 import org.exoplatform.wiki.service.search.SearchResult;
 import org.exoplatform.wiki.service.search.WikiSearchData;
 
+import io.meeds.mcp.server.model.AcceptedItems;
 import io.meeds.mcp.server.model.ActingIdentity;
+import io.meeds.mcp.server.model.ToolRefusalException;
 import io.meeds.mcp.server.tool.model.ActivityModel;
 import io.meeds.mcp.server.tool.model.UserModel;
 import io.meeds.mcp.server.tool.util.ActivityToolUtils;
@@ -1008,7 +1010,7 @@ public class NoteMcpToolTest {
   public void noteChangesShouldWriteNoVersionWhenNoneCanBeMade() throws Exception { // NOSONAR
     mockEditableNote("<p>One.</p>");
     List<NoteChangeModel> changes = List.of(new NoteChangeModel("Two.", "Three.", false));
-    assertThrows(IllegalStateException.class,
+    assertThrows(ToolRefusalException.class,
                  () -> runWithStaticMocks(() -> tool.writeNoteChanges(NOTE_ID, changes, null, Set.of(1))));
     verify(noteService, never()).updateNote(any(Page.class), any(PageUpdateType.class), any());
     verify(noteService, never()).createVersionOfNote(any(), any(), anyBoolean());
@@ -1076,6 +1078,74 @@ public class NoteMcpToolTest {
     }
     verify(noteService, never()).updateNote(any(Page.class), any(PageUpdateType.class), any());
     verify(noteService, never()).createVersionOfNote(any(), any(), anyBoolean());
+  }
+
+  /**
+   * The accepted changes are the ones the server tells beside the call, and
+   * none is when it tells nothing.
+   */
+  @Test
+  public void suggestNoteChangesShouldWriteWhatTheServerSaysIsAccepted() throws Exception { // NOSONAR
+    String stored = "<p>One.</p><p>Two.</p>";
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "1.", false), new NoteChangeModel("Two.", "2.", false));
+    Page note = mockEditableNote(stored);
+
+    assertThrows(IllegalArgumentException.class, () -> tool.suggestNoteChanges(NOTE_ID, changes, null));
+    suggest(new AcceptedItems(false, List.of(3)), changes, IllegalArgumentException.class);
+    suggest(AcceptedItems.ALL, null, IllegalArgumentException.class);
+    verify(note, never()).setContent(any());
+
+    suggest(new AcceptedItems(false, List.of(2)), changes, null);
+    verify(note).setContent("<p>One.</p><p>2.</p>");
+    suggest(AcceptedItems.ALL, changes, null);
+    verify(note).setContent("<p>1.</p><p>2.</p>");
+  }
+
+  /**
+   * Bold typed with stars is written in bold, unless the passage shows such
+   * marks itself.
+   */
+  @Test
+  public void suggestNoteChangesShouldWriteStarsAsBold() throws Exception { // NOSONAR
+    Page note = mockEditableNote("<p>Due Monday.</p><p>Note: 5 * 3 boxes.</p>");
+    suggest(AcceptedItems.ALL,
+            List.of(new NoteChangeModel("Due Monday.", "Due **Friday**.", false),
+                    new NoteChangeModel("Note: 5 * 3 boxes.", "Note: 5 * 4 *big* boxes.", false)),
+            null);
+    ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
+    verify(note).setContent(content.capture());
+    assertEquals("<p>Due <strong>Friday</strong>.</p><p>Note: 5 * 4 *big* boxes.</p>", content.getValue());
+  }
+
+  @Test
+  public void suggestNoteChangesShouldNotTellTheMessageOfAFailedSave() throws Exception { // NOSONAR
+    Page note = mockEditableNote("<p>One.</p>");
+    when(noteService.updateNote(note, PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE, currentIdentity)).thenThrow(new IllegalStateException("SQL"));
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "Two.", false));
+    IllegalStateException e = assertThrows(IllegalStateException.class,
+                                           () -> tool.writeNoteChanges(NOTE_ID, changes, null, Set.of(1)));
+    assertFalse(e.getMessage(), e.getMessage().contains("SQL"));
+    assertFalse(e instanceof ToolRefusalException);
+  }
+
+  /**
+   * Calls the tool as the server does, with the accepted changes beside.
+   *
+   * @param acceptedItems the accepted changes
+   * @param changes the changes proposed
+   * @param refusal the exception expected, null for none
+   */
+  private void suggest(AcceptedItems acceptedItems, List<NoteChangeModel> changes, Class<? extends Exception> refusal) {
+    McpToolUtils.callWithAcceptedItems(acceptedItems, () -> {
+      if (refusal == null) {
+        try {
+          return String.valueOf(tool.suggestNoteChanges(NOTE_ID, changes, null).written());
+        } catch (IllegalAccessException | ObjectNotFoundException e) {
+          throw new IllegalStateException(e);
+        }
+      }
+      return assertThrows(refusal, () -> tool.suggestNoteChanges(NOTE_ID, changes, null)).getMessage();
+    });
   }
 
   /**
@@ -3530,6 +3600,7 @@ public class NoteMcpToolTest {
       mcp.when(() -> McpToolUtils.formatDate(any(Date.class))).thenReturn("2024-01-01T00:00:00Z");
       mcp.when(() -> McpToolUtils.markdownToHtml(anyString()))
          .thenAnswer(invocation -> "<p>" + invocation.getArgument(0) + "</p>");
+      mcp.when(() -> McpToolUtils.inlineMarkdownToHtml(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
 
       commons.when(CommonsUtils::getCurrentDomain).thenReturn("https://meeds.test");
 

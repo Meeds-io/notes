@@ -83,7 +83,9 @@ import org.exoplatform.wiki.service.WikiService;
 import org.exoplatform.wiki.service.search.SearchResult;
 import org.exoplatform.wiki.service.search.WikiSearchData;
 
+import io.meeds.mcp.server.model.AcceptedItems;
 import io.meeds.mcp.server.model.ActingIdentity;
+import io.meeds.mcp.server.model.ToolRefusalException;
 import io.meeds.mcp.server.plugin.McpToolPlugin;
 import io.meeds.mcp.server.tool.model.ActivityModel;
 import io.meeds.mcp.server.tool.model.UserModel;
@@ -262,16 +264,21 @@ public class NoteMcpTool implements McpToolPlugin {
   /** The most changes proposed in one call; past it, the whole note is rewritten. */
   private static final int        MAX_NOTE_CHANGES           = 10;
 
+  /** The marks of a text written in Markdown within a line: stars, code, a link. */
+  private static final Pattern    INLINE_MARKDOWN            = Pattern.compile("[*`]|\\]\\(");
+
   private static final String     NOTE_CHANGES_COUNT         = "Propose 1 to " + MAX_NOTE_CHANGES
       + " changes in one call. Beyond that, propose the whole new content with update_note.";
 
   private static final String     NOTE_CHANGES_NOT_CHOSEN    =
                                                           "Nothing was written: the changes the user accepted are not known.";
 
-  private static final String     NOTE_CHANGES_NO_TRANSLATION =
+  static final String             NOTE_CHANGES_NO_TRANSLATION =
                                                               "This note has no translation in '%s'. Use update_note to create it.";
 
   private static final String     NOTE_CHANGES_NONE_MADE     = "Nothing was written, no change could be made. %s";
+
+  private static final String     NOTE_CHANGES_NOT_SAVED     = "The changes of the Note with id '%s' could not be saved";
 
   private static final String     NOTE_EDIT_DENIED     = "User isn't allowed to update the Note with id '%s'";
 
@@ -770,6 +777,29 @@ public class NoteMcpTool implements McpToolPlugin {
   }
 
   /**
+   * Writes, as the current user, the changes the user accepted among the ones
+   * proposed in a note, or in one of its translations. Which ones are accepted
+   * comes from the server, beside the call: with no choice, nothing is written.
+   *
+   * @param noteId the note id
+   * @param changes the changes proposed, {@value #MAX_NOTE_CHANGES} at most
+   * @param language the translation to change, null or blank for the default
+   * @return what became of each change
+   * @throws IllegalAccessException when the user can't edit the note
+   * @throws ObjectNotFoundException when the note, or the translation, doesn't
+   *           exist
+   */
+  public NoteChangesResultModel suggestNoteChanges(long noteId,
+                                                   List<NoteChangeModel> changes,
+                                                   String language) throws IllegalAccessException, ObjectNotFoundException {
+    AcceptedItems acceptedItems = McpToolUtils.getCurrentAcceptedItems();
+    return writeNoteChanges(noteId,
+                            changes,
+                            language,
+                            acceptedItems == null ? Set.of() : Set.copyOf(acceptedItems.toNumbers(CollectionUtils.size(changes))));
+  }
+
+  /**
    * Writes the accepted ones of the changes proposed in a note, or in one of
    * its translations, as the current user: all together, in one new version. A
    * change that can't be made surely is left out and told; when none can, no
@@ -789,9 +819,8 @@ public class NoteMcpTool implements McpToolPlugin {
                                           List<NoteChangeModel> changes,
                                           String language,
                                           Set<Integer> accepted) throws IllegalAccessException, ObjectNotFoundException {
-    if (CollectionUtils.isEmpty(changes) || changes.size() > MAX_NOTE_CHANGES || changes.stream().anyMatch(Objects::isNull)) {
-      throw new IllegalArgumentException(NOTE_CHANGES_COUNT);
-    } else if (CollectionUtils.isEmpty(accepted)
+    checkNoteChanges(changes);
+    if (CollectionUtils.isEmpty(accepted)
                || accepted.stream().anyMatch(number -> number == null || number < 1 || number > changes.size())) {
       // never read as « all »: a choice that got lost writes nothing
       throw new IllegalArgumentException(NOTE_CHANGES_NOT_CHOSEN);
@@ -808,14 +837,8 @@ public class NoteMcpTool implements McpToolPlugin {
     }
     String title = version.getTitle();
     List<Integer> numbers = accepted.stream().sorted().toList();
-    List<NotePassageChange> acceptedChanges = new ArrayList<>();
-    for (int number : numbers) {
-      NoteChangeModel change = changes.get(number - 1);
-      acceptedChanges.add(new NotePassageChange(toStoredText(change.passage()),
-                                                toStoredText(change.newText()),
-                                                Boolean.TRUE.equals(change.newParagraph())));
-    }
-    NotePassageChanges result = NotePassageEditor.apply(version.getContent(), acceptedChanges);
+    NotePassageChanges result = applyNoteChanges(version.getContent(),
+                                                 numbers.stream().map(number -> changes.get(number - 1)).toList());
     List<NoteChangeNotMadeModel> notMade = result.refusals()
                                                  .entrySet()
                                                  .stream()
@@ -823,12 +846,57 @@ public class NoteMcpTool implements McpToolPlugin {
                                                                                             refusal.getValue().getReason()))
                                                  .toList();
     if (notMade.size() == numbers.size()) {
-      throw new IllegalStateException(NOTE_CHANGES_NONE_MADE.formatted(notMade.stream()
-                                                                             .map(change -> change.number() + ": " + change.reason())
-                                                                             .collect(Collectors.joining(" "))));
+      throw new ToolRefusalException(NOTE_CHANGES_NONE_MADE.formatted(notMade.stream()
+                                                                            .map(change -> change.number() + ": " + change.reason())
+                                                                            .collect(Collectors.joining(" "))));
     }
-    writeNote(note, null, result.content(), lang, currentUserAclIdentity);
+    try {
+      writeNote(note, null, result.content(), lang, currentUserAclIdentity);
+    } catch (RuntimeException e) {
+      throw new IllegalStateException(NOTE_CHANGES_NOT_SAVED.formatted(noteId), e);
+    }
     return new NoteChangesResultModel(numbers.size() - notMade.size(), changes.size() - numbers.size(), notMade, noteId, title);
+  }
+
+  /**
+   * Checks that a call proposes changes, and not too many.
+   *
+   * @param changes the changes proposed, may be null
+   * @throws IllegalArgumentException with what the model reads, when not
+   */
+  static void checkNoteChanges(List<NoteChangeModel> changes) {
+    if (CollectionUtils.isEmpty(changes) || changes.size() > MAX_NOTE_CHANGES || changes.stream().anyMatch(Objects::isNull)) {
+      throw new IllegalArgumentException(NOTE_CHANGES_COUNT);
+    }
+  }
+
+  /**
+   * Makes the changes a model proposed in a note's content, without saving it.
+   *
+   * @param content the content as stored
+   * @param changes the changes, as the model wrote them
+   * @return the new content, and why each other change is not made
+   * @throws Exception when a text can't be sanitized
+   */
+  static NotePassageChanges applyNoteChanges(String content, List<NoteChangeModel> changes) throws Exception { // NOSONAR what the sanitizer declares
+    List<NotePassageChange> passageChanges = new ArrayList<>();
+    for (NoteChangeModel change : changes) {
+      passageChanges.add(new NotePassageChange(toStoredText(change.passage(), false),
+                                               toStoredText(change.newText(), !hasInlineMarkdown(change.passage())),
+                                               Boolean.TRUE.equals(change.newParagraph())));
+    }
+    return NotePassageEditor.apply(content, passageChanges);
+  }
+
+  /**
+   * Tells whether a passage holds what Markdown reads as formatting: the note
+   * then shows those marks, and the new text keeps its own as typed.
+   *
+   * @param passage the passage as the model quoted it, may be null
+   * @return true when it holds a star, a code mark or a Markdown link
+   */
+  private static boolean hasInlineMarkdown(String passage) {
+    return passage != null && INLINE_MARKDOWN.matcher(passage).find();
   }
 
   /**
@@ -837,11 +905,17 @@ public class NoteMcpTool implements McpToolPlugin {
    * {@code @role:spaceIdentityId}.
    *
    * @param text the text as the model wrote it
+   * @param markdown whether its bold, italic, code and links may be written in
+   *          Markdown
    * @return the same text, to be looked for or written in a note
    * @throws Exception when it can't be sanitized
    */
-  private static String toStoredText(String text) throws Exception { // NOSONAR what the sanitizer declares
-    return StringUtils.isBlank(text) ? "" : HTMLSanitizer.sanitize(linksToMentions(text)).replace("&#64;", "@");
+  private static String toStoredText(String text, boolean markdown) throws Exception { // NOSONAR what the sanitizer declares
+    if (StringUtils.isBlank(text)) {
+      return "";
+    }
+    String html = linksToMentions(text);
+    return HTMLSanitizer.sanitize(markdown ? McpToolUtils.inlineMarkdownToHtml(html) : html).replace("&#64;", "@");
   }
 
   /**
@@ -2028,7 +2102,7 @@ public class NoteMcpTool implements McpToolPlugin {
    * @return the matched stored code, or {@code lang} in the platform's locale
    *         form
    */
-  private static String matchStoredLanguage(String lang, List<String> storedLanguages) {
+  static String matchStoredLanguage(String lang, List<String> storedLanguages) {
     if (storedLanguages != null && storedLanguages.contains(lang)) {
       return lang;
     }

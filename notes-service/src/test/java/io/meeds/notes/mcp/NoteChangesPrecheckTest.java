@@ -1,0 +1,198 @@
+/**
+ * This file is part of the Meeds project (https://meeds.io/).
+ *
+ * Copyright (C) 2020 - 2026 Meeds Association contact@meeds.io
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 3 of the License, or (at your option) any later version.
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
+ */
+package io.meeds.notes.mcp;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.MockitoJUnitRunner;
+
+import org.exoplatform.portal.config.UserACL;
+import org.exoplatform.services.security.Identity;
+import org.exoplatform.wiki.WikiException;
+import org.exoplatform.wiki.model.Page;
+import org.exoplatform.wiki.service.NoteService;
+
+/**
+ * Pins which changes of a note are refused before the user is asked.
+ */
+@RunWith(MockitoJUnitRunner.class)
+public class NoteChangesPrecheckTest {
+
+  private static final long   NOTE_ID = 5L;
+
+  private static final String USER    = "john";
+
+  @Mock
+  private NoteService         noteService;
+
+  @Mock
+  private UserACL             userAcl;
+
+  @InjectMocks
+  private NoteChangesPrecheck precheck;
+
+  private Page                note;
+
+  private Identity            identity;
+
+  /**
+   * Gives the user a note they can change, with a French translation.
+   *
+   * @throws Exception when a stub fails
+   */
+  @Before
+  public void setUp() throws Exception { // NOSONAR
+    identity = new Identity(USER);
+    lenient().when(userAcl.getUserIdentity(USER)).thenReturn(identity);
+    note = mock(Page.class);
+    lenient().when(note.getContent()).thenReturn("<p>One.</p><p>Two.</p><p>Two.</p>");
+    lenient().when(noteService.getNoteByIdAndLang(NOTE_ID, identity, null, null)).thenReturn(note);
+    lenient().when(noteService.canViewNote(note, USER)).thenReturn(true);
+    lenient().when(noteService.canEditNote(note, USER)).thenReturn(true);
+    Page french = mock(Page.class);
+    lenient().when(french.getLang()).thenReturn("fr");
+    lenient().when(french.getContent()).thenReturn("<p>Un.</p>");
+    lenient().when(noteService.getPageAvailableTranslationLanguages(NOTE_ID, false)).thenReturn(List.of("fr"));
+    lenient().when(noteService.getNoteByIdAndLang(NOTE_ID, identity, null, "fr")).thenReturn(french);
+  }
+
+  @Test
+  public void onlyTheChangesToolIsChecked() {
+    assertTrue(precheck.supports("suggest_note_changes"));
+    assertFalse(precheck.supports("update_note"));
+    assertFalse(precheck.supports(null));
+  }
+
+  @Test
+  public void changesThatCanAllBeMadePass() {
+    precheck.check(NoteChangesPrecheck.TOOL, arguments(null, change("One.", "1.")), USER);
+    precheck.check(NoteChangesPrecheck.TOOL, arguments("FR", change("Un.", "1.")), USER);
+    verify(note, never()).setContent(any());
+  }
+
+  /**
+   * One change that can't be made refuses the call, and is told by its number.
+   */
+  @Test
+  public void eachImpossibleChangeIsTold() {
+    String message = refusal(arguments(null, change("One.", "1."), change("Two.", "2."), change("Three.", "3.")));
+    assertFalse(message, message.contains("Change 1:"));
+    assertTrue(message, message.contains("Change 2: The note holds this passage more than once"));
+    assertTrue(message, message.contains("Change 3: The note no longer holds this passage"));
+  }
+
+  @Test
+  public void changesThatTouchAreRefused() {
+    String message = refusal(arguments(null, change("One.", "1."), change("One", "1")));
+    assertTrue(message, message.contains("Change 2: This passage touches"));
+  }
+
+  @Test
+  public void aPassageIsLookedForInTheTranslation() {
+    assertTrue(refusal(arguments("fr", change("One.", "1."))).contains("Change 1:"));
+    assertTrue(refusal(arguments("de", change("One.", "1."))).contains("no translation in 'de'"));
+  }
+
+  @Test
+  public void aListThatIsNotOneIsRefused() {
+    for (Object changes : new Object[] { "One.", List.of("One."), Map.of("passage", List.of()) }) {
+      Map<String, Object> arguments = arguments(null);
+      arguments.put("changes", changes);
+      assertEquals(NoteChangesPrecheck.UNREADABLE, refusal(arguments));
+    }
+    Map<String, Object> none = arguments(null);
+    none.put("changes", null);
+    assertTrue(refusal(none).startsWith("Propose 1 to 10"));
+    Map<String, Object> many = arguments(null);
+    many.put("changes", Collections.nCopies(11, change("One.", "1.")));
+    assertTrue(refusal(many).startsWith("Propose 1 to 10"));
+  }
+
+  /**
+   * A note the user can't read is refused in the words of a missing one.
+   *
+   * @throws Exception when a stub fails
+   */
+  @Test
+  public void aNoteTheUserCannotReadOrChangeIsRefused() throws Exception { // NOSONAR
+    Map<String, Object> arguments = arguments(null, change("One.", "1."));
+    when(noteService.canEditNote(note, USER)).thenReturn(false);
+    assertEquals(NoteChangesPrecheck.NOT_EDITOR.formatted(NOTE_ID), refusal(arguments));
+    when(noteService.canViewNote(note, USER)).thenReturn(false);
+    String unreadable = refusal(arguments);
+    assertEquals(NoteChangesPrecheck.NO_NOTE.formatted(NOTE_ID), unreadable);
+    when(noteService.getNoteByIdAndLang(NOTE_ID, identity, null, null)).thenThrow(new IllegalAccessException("x"));
+    assertEquals(unreadable, refusal(arguments));
+    lenient().when(noteService.getNoteByIdAndLang(0L, identity, null, null)).thenReturn(null);
+    arguments.put("noteId", "abc");
+    assertEquals(NoteChangesPrecheck.NO_NOTE.formatted(0), refusal(arguments));
+  }
+
+  /**
+   * A failed reading is no refusal the model reads.
+   *
+   * @throws Exception when a stub fails
+   */
+  @Test
+  public void aFailedReadingIsNotARefusal() throws Exception { // NOSONAR
+    when(noteService.getNoteByIdAndLang(NOTE_ID, identity, null, null)).thenThrow(new WikiException("SQL"));
+    Map<String, Object> arguments = arguments(null, change("One.", "1."));
+    IllegalStateException e = assertThrows(IllegalStateException.class,
+                                           () -> precheck.check(NoteChangesPrecheck.TOOL, arguments, USER));
+    assertFalse(e.getMessage(), e.getMessage().contains("SQL"));
+  }
+
+  private String refusal(Map<String, Object> arguments) {
+    return assertThrows(IllegalArgumentException.class,
+                        () -> precheck.check(NoteChangesPrecheck.TOOL, arguments, USER)).getMessage();
+  }
+
+  private static Map<String, Object> change(String passage, String newText) {
+    return Map.of("passage", passage, "new_text", newText);
+  }
+
+  @SafeVarargs
+  private static Map<String, Object> arguments(String language, Map<String, Object>... changes) {
+    Map<String, Object> arguments = new HashMap<>();
+    arguments.put("noteId", (int) NOTE_ID);
+    arguments.put("changes", List.of(changes));
+    arguments.put("language", language);
+    return arguments;
+  }
+
+}
