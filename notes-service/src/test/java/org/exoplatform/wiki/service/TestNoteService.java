@@ -4331,6 +4331,10 @@ public class TestNoteService extends BaseTest {
   public void testSavingAVersionRunsAsManyStatementsWithTwentyVersionsAsWithOne() throws Exception {
     Page noteWithOneVersion = createNoteWithVersions("oneVersion", 1);
     Page noteWithTwentyVersions = createNoteWithVersions("twentyVersions", 20);
+    // a first save of each, not counted: what a save runs on the version before it
+    // depends on the ids that earlier test classes used
+    countStatementsOfASave(noteWithOneVersion);
+    countStatementsOfASave(noteWithTwentyVersions);
 
     assertEquals(countStatementsOfASave(noteWithOneVersion), countStatementsOfASave(noteWithTwentyVersions));
   }
@@ -4342,7 +4346,8 @@ public class TestNoteService extends BaseTest {
   public void testSavingAVersionRemovesOnlyTheImagesThatNoVersionOfTheNoteUses() throws Exception {
     Page note = createNoteWithVersions("imagesOfVersions", 1);
     String formerImage = attachImage(WikiPageAttachmentPlugin.OBJECT_TYPE, note.getId(), "root");
-    String unusedImage = attachImage(WikiPageAttachmentPlugin.OBJECT_TYPE, note.getId(), "root");
+    // an image that no version uses
+    attachImage(WikiPageAttachmentPlugin.OBJECT_TYPE, note.getId(), "root");
     note.setContent(imageTag(note.getId(), formerImage));
     noteService.createVersionOfNote(note, "root");
     note.setContent("No image");
