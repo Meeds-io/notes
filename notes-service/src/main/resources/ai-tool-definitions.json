@@ -187,7 +187,7 @@
     {
       "name": "update_note",
       "title": "Update a note",
-      "description": "Update an existing note's title, its content, or both in the same call. Every value given replaces the previous one entirely; a parameter left out is kept unchanged. With a 'language' it creates or updates THAT translation and leaves the note's default content untouched — pass the translated title and the translated content together in that one call.",
+      "description": "Rewrite an existing note: replaces its title, its whole content, or both in the same call. Never use it to change, correct or add only some words, dates, sentences or paragraphs: when suggest_note_changes is available to you, use it for up to 10 such changes, loading it first if it is not in your tool list. Every value given replaces the previous one entirely; a parameter left out is kept unchanged. With a 'language' it creates or updates THAT translation and leaves the note's default content untouched — pass the translated title and the translated content together in that one call.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -236,7 +236,7 @@
     {
       "name": "suggest_note_changes",
       "title": "Suggest changes to a note",
-      "description": "Propose 1 to 10 precise changes in the text of an existing note: the user accepts or rejects each one, and only the accepted ones are written. Prefer it to update_note when only some words, sentences or paragraphs change; use update_note for a new title, a new translation or a full rewrite. Read the note with get_note first and quote each passage exactly as it reads there, with the heading it stands under. Each change stays within one paragraph, list item, title or table cell. The answer tells how many changes were written, how many the user rejected, and which ones could not be made: tell the user these figures, and never say that a rejected change was written.",
+      "description": "Edit an existing note: in the note, replace a word, a date, a day or an amount, correct a sentence, add a paragraph under a heading. 1 to 10 precise changes, which the user accepts or rejects one by one; only the accepted ones are written. Always use it rather than update_note when only parts of the text change; use update_note for a new title, a new translation, a full rewrite or more than 10 changes. Read the note with get_note first and quote each passage exactly as it reads there, with the heading it stands under. Each change stays within one paragraph, list item, title or table cell. The answer tells how many changes were written, how many the user rejected, and which ones could not be made: tell the user these figures, and never say that a rejected change was written.",
       "input_schema": {
         "type": "object",
         "properties": {
