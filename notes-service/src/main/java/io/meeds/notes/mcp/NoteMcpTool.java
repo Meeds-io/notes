@@ -880,6 +880,15 @@ public class NoteMcpTool implements McpToolPlugin {
    * @throws Exception when a text can't be sanitized
    */
   static NotePassageChanges applyNoteChanges(String content, List<NoteChangeModel> changes) throws Exception { // NOSONAR what the sanitizer declares
+    return NotePassageEditor.apply(content, toPassageChanges(changes));
+  }
+
+  /**
+   * @param changes the changes as the model wrote them
+   * @return them in the form a note stores
+   * @throws Exception when one can't be sanitized
+   */
+  static List<NotePassageChange> toPassageChanges(List<NoteChangeModel> changes) throws Exception { // NOSONAR what the sanitizer declares
     List<NotePassageChange> passageChanges = new ArrayList<>();
     for (NoteChangeModel change : changes) {
       passageChanges.add(new NotePassageChange(toStoredText(change.passage(), false),
@@ -887,7 +896,7 @@ public class NoteMcpTool implements McpToolPlugin {
                                                Boolean.TRUE.equals(change.newParagraph()),
                                                toStoredText(change.heading(), false)));
     }
-    return NotePassageEditor.apply(content, passageChanges);
+    return passageChanges;
   }
 
   /**

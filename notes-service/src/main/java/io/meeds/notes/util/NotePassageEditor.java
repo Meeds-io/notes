@@ -128,6 +128,29 @@ public final class NotePassageEditor {
   }
 
   /**
+   * Tells the words a change reads as once made: those of the passage it keeps
+   * are shown with the formatting they keep.
+   *
+   * @param content the content as stored
+   * @param change a change that can be made
+   * @return what the note holds there now, then what it will hold, as HTML; for
+   *         a new paragraph, the passage it follows, then that paragraph
+   */
+  public static List<String> preview(String content, NotePassageChange change) {
+    NoteHtmlText stored = new NoteHtmlText(content);
+    NoteHtmlText newText = new NoteHtmlText(change.newText());
+    String words = new NoteHtmlText(change.passage()).getWords();
+    int from = stored.find(words).getFirst();
+    String before = stored.write(from, from + words.length(), element -> true);
+    if (change.newParagraph()) {
+      return List.of(before, newText.write(newText.getFirstWord(), newText.getLastWordEnd(), element -> true));
+    }
+    // what comes before the passage stays: the new words start where it did
+    NoteHtmlText changed = new NoteHtmlText(apply(content, List.of(change)).content());
+    return List.of(before, changed.write(from, from + newText.getWords().length(), element -> true));
+  }
+
+  /**
    * @param heading a heading's text on one line
    * @return it without what may be Markdown, to be compared
    */

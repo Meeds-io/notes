@@ -20,6 +20,7 @@ package io.meeds.notes.mcp;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -47,6 +48,8 @@ import org.exoplatform.services.security.Identity;
 import org.exoplatform.wiki.WikiException;
 import org.exoplatform.wiki.model.Page;
 import org.exoplatform.wiki.service.NoteService;
+
+import io.meeds.mcp.server.model.McpToolCallItem;
 
 /**
  * Pins which changes of a note are refused before the user is asked.
@@ -138,6 +141,34 @@ public class NoteChangesPrecheckTest {
     precheck.check(NoteChangesPrecheck.TOOL, arguments(null, changeUnder("", "One.")), USER);
     String message = refusal(arguments(null, changeUnder("The cost & date", "One.")));
     assertTrue(message, message.contains("Change 1: No heading stands above this passage"));
+  }
+
+  /**
+   * The card shows the note's own heading and formatting, and the text as it
+   * will be written; a change no longer possible shows neither heading nor
+   * place. Whoever can read the note sees them, whoever can't sees none.
+   */
+  @Test
+  public void theItemsAreToldAsTheNoteReads() {
+    when(note.getContent()).thenReturn("<p>One.</p><h2>The <b>cost</b></h2><p>Pay <b>40</b> euros now.</p>");
+    lenient().when(noteService.canEditNote(note, USER)).thenReturn(false);
+    Map<String, Object> added = new HashMap<>(changeUnder("the wrong one", "One."));
+    added.put("new_paragraph", true);
+    added.put("heading", "");
+    added.put("new_text", "And **two**.");
+    Map<String, Object> cost = new HashMap<>(changeUnder("The cost", "40 euros now"));
+    cost.put("new_text", "40 euros **later**");
+    Map<String, Object> arguments = arguments(null, added, cost, changeUnder("Place", "Pay"));
+
+    List<McpToolCallItem> items = precheck.getItems(NoteChangesPrecheck.TOOL, arguments, USER);
+
+    assertEquals(new McpToolCallItem(null, "One.", "And <strong>two</strong>.", true, true), items.get(0));
+    assertEquals(new McpToolCallItem("The cost", "<b>40</b> euros now", "<b>40</b> euros <strong>later</strong>", false, true), items.get(1));
+    assertEquals(new McpToolCallItem(null, "Pay", "New.", false, false), items.get(2));
+    when(noteService.canViewNote(note, USER)).thenReturn(false);
+    assertNull(precheck.getItems(NoteChangesPrecheck.TOOL, arguments, USER));
+    arguments.put("changes", "One.");
+    assertNull(precheck.getItems(NoteChangesPrecheck.TOOL, arguments, USER));
   }
 
   @Test

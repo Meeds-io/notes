@@ -18,6 +18,7 @@
  */
 package io.meeds.notes.mcp;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -35,9 +36,12 @@ import org.exoplatform.services.security.Identity;
 import org.exoplatform.wiki.model.Page;
 import org.exoplatform.wiki.service.NoteService;
 
+import io.meeds.mcp.server.model.McpToolCallItem;
 import io.meeds.mcp.server.plugin.McpToolCallPrecheck;
 import io.meeds.notes.mcp.model.NoteChangeModel;
+import io.meeds.notes.model.NotePassageChange;
 import io.meeds.notes.model.NotePassageChanges;
+import io.meeds.notes.util.NotePassageEditor;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
@@ -65,7 +69,7 @@ public class NoteChangesPrecheck implements McpToolCallPrecheck {
   static final String             NOT_EDITOR = "The user can't change the note with id '%s'.";
 
   static final String             UNREADABLE =
-                                             "'changes' is a list of objects, each with 'passage', 'new_text' and, for a paragraph to add, 'new_paragraph'.";
+                                             "'changes' is a list of objects, each with 'passage', 'new_text', the 'heading' above it if any and, for a paragraph to add, 'new_paragraph'.";
 
   static final String             REFUSED    =
                                           "Nothing was written and the user was not asked: some changes can't be made. %s Correct them, then propose all the changes again.";
@@ -120,6 +124,53 @@ public class NoteChangesPrecheck implements McpToolCallPrecheck {
     Page note = read(noteId, () -> readVersion(noteId, userAcl.getUserIdentity(username), null));
     if (note == null || !read(noteId, () -> noteService.canEditNote(note, username))) {
       throw new IllegalArgumentException(NOT_EDITOR.formatted(noteId));
+    }
+  }
+
+  /**
+   * @param toolName the MCP tool name
+   * @param arguments the call arguments
+   * @param reader the user who reads the card
+   * @return each change as the note reads now: its heading and its texts as the
+   *         note has and would have them; for one that can't be made any more,
+   *         its texts as proposed and no heading. Null when the reader can't
+   *         read the note, or when the changes aren't ones
+   */
+  @Override
+  public List<McpToolCallItem> getItems(String toolName, Map<String, Object> arguments, String reader) {
+    try {
+      List<NoteChangeModel> changes = readChanges(arguments.get("changes"));
+      NoteMcpTool.checkNoteChanges(changes);
+      Page version = readNote(readId(arguments.get("noteId")), Objects.toString(arguments.get("language"), null), reader);
+      return describe(version.getContent(), changes);
+    } catch (IllegalArgumentException e) {
+      return null; // NOSONAR nothing to show isn't an empty list of changes
+    }
+  }
+
+  /**
+   * @param content the content of the note, as stored
+   * @param changes the changes proposed
+   * @return what the card shows of each
+   */
+  private static List<McpToolCallItem> describe(String content, List<NoteChangeModel> changes) {
+    try {
+      List<NotePassageChange> passages = NoteMcpTool.toPassageChanges(changes);
+      NotePassageChanges result = NotePassageEditor.apply(content, passages);
+      List<McpToolCallItem> items = new ArrayList<>();
+      for (int i = 0; i < passages.size(); i++) {
+        NotePassageChange change = passages.get(i);
+        boolean possible = !result.refusals().containsKey(i);
+        List<String> texts = possible ? NotePassageEditor.preview(content, change) : List.of(change.passage(), change.newText());
+        items.add(new McpToolCallItem(possible ? result.headings().get(i) : null,
+                                      texts.getFirst(),
+                                      texts.getLast(),
+                                      change.newParagraph(),
+                                      possible));
+      }
+      return items;
+    } catch (Exception e) {
+      throw new IllegalStateException("The changes couldn't be compared with the note", e);
     }
   }
 
