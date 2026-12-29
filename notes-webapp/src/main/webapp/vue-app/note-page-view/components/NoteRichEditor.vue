@@ -142,7 +142,8 @@ export default {
           format_tags: 'p;h1;h2;h3;eyebrow;eyebrowDot;badge',
           bodyClass: 'notesContent notesRichEditorContent',
           dialog_noConfirmCancel: true,
-          pasteFilter: 'p; a[!href]; strong; i', 
+          // pasted content keeps its layout, tables and styles: the server's sanitizer decides what is shown
+          pasteFilter: null,
           on: {
             instanceReady: function (evt) {
               // labels of the paragraph styles in the style list, read when it opens
