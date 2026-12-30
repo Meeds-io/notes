@@ -21,6 +21,8 @@ package io.meeds.notes.service;
 import java.util.*;
 
 import io.meeds.notes.model.TermsAndConditionPage;
+import io.meeds.notes.model.TermsAndConditionsState;
+import io.meeds.notes.storage.TermsAndConditionsStorage;
 import lombok.SneakyThrows;
 import org.apache.commons.collections.MapUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -94,6 +96,9 @@ public class TermsAndConditionsService {
   @Autowired
   private UserACL                  userACL;
 
+  @Autowired
+  private TermsAndConditionsStorage termsAndConditionsStorage;
+
   public TermsAndConditionPage saveTermsAndConditions(String content,
                                                       String lang,
                                                       Identity currentUserAclIdentity) throws IllegalAccessException {
@@ -130,6 +135,7 @@ public class TermsAndConditionsService {
       metadataService.createMetadataItem(metadataObject, TC_METADATA_KEY, settings, Long.parseLong(page.getId()));
       eventName = EVENT_NAME_ADDED;
     }
+    clearTermsAndConditionsState();
     if (published && eventName != null) {
       listenerService.broadcast(eventName, page.getId(), null);
     }
@@ -169,15 +175,40 @@ public class TermsAndConditionsService {
   }
 
   public boolean isTermsAcceptedForUser(String userId, String lang) {
-    TermsAndConditionPage terms = getTermsAndConditions(lang);
-    if (terms != null && terms.isPublished()) {
-      SettingValue<?> acceptedVersion = settingService.get(USER.id(userId), SETTINGS_APP_SCOPE, SETTINGS_KEY);
-      String acceptedVersionValue = acceptedVersion == null
-          || acceptedVersion.getValue() == null ? null : acceptedVersion.getValue().toString();
-
-      return acceptedVersionValue != null && acceptedVersionValue.equals(terms.getLatestPublishedVersionId());
+    TermsAndConditionsState keptTerms = termsAndConditionsStorage.getKeptTermsAndConditionsState();
+    if (keptTerms == null) {
+      return isAccepted(termsAndConditionsStorage.getTermsAndConditionsState(), userId, lang);
+    } else if (isAccepted(keptTerms, userId, lang)) {
+      return true;
     }
-    return true;
+    // A redirect to the terms page rests on what the database holds now. The
+    // kept state is forgotten, on every server, only when it differs
+    TermsAndConditionsState storedTerms = termsAndConditionsStorage.readTermsAndConditionsState();
+    if (!storedTerms.equals(keptTerms)) {
+      clearTermsAndConditionsState();
+    }
+    return isAccepted(storedTerms, userId, lang);
+  }
+
+  private boolean isAccepted(TermsAndConditionsState terms, String userId, String lang) {
+    // getTermsAndConditions gives no terms without a note and for the note's own
+    // language: there is nothing to accept there
+    if (!terms.noteExists() || Objects.equals(lang, terms.noteLang()) || !terms.published()) {
+      return true;
+    }
+    SettingValue<?> acceptedVersion = settingService.get(USER.id(userId), SETTINGS_APP_SCOPE, SETTINGS_KEY);
+    String acceptedVersionValue = acceptedVersion == null
+        || acceptedVersion.getValue() == null ? null : acceptedVersion.getValue().toString();
+
+    return acceptedVersionValue != null && acceptedVersionValue.equals(terms.latestPublishedVersionId());
+  }
+
+  /**
+   * To call once a change of the terms and conditions, or of their note, is
+   * stored, so that the next check of a user's acceptance reads them again
+   */
+  public void clearTermsAndConditionsState() {
+    termsAndConditionsStorage.clearTermsAndConditionsState();
   }
 
   @SneakyThrows
@@ -195,6 +226,7 @@ public class TermsAndConditionsService {
       page.setToBePublished(true);
       page = noteService.createNote(noteBook, noteBook.getWikiHome(), page);
       noteService.createVersionOfNote(page, username);
+      clearTermsAndConditionsState();
     }
     return getTermsAndConditions(lang);
   }
