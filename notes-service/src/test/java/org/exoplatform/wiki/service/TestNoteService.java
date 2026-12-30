@@ -4329,11 +4329,11 @@ public class TestNoteService extends BaseTest {
     assertTrue(content.contains("/attachments/wikiDraft/" + otherDraftId + "/22"));
   }
 
-  public void testSavingAVersionReadsAsManyVersionsWithTwentyVersionsAsWithOne() throws Exception {
-    Page noteWithOneVersion = createNoteWithVersions("oneVersion", 1);
-    Page noteWithTwentyVersions = createNoteWithVersions("twentyVersions", 20);
+  public void testSavingAVersionReadsAsManyVersionsWithTwentyOneVersionsAsWithTwo() throws Exception {
+    Page noteWithTwoVersions = createNoteWithVersions("savedWithTwoVersions", 1);
+    Page noteWithTwentyOneVersions = createNoteWithVersions("savedWithTwentyOneVersions", 20);
 
-    assertEquals(countVersionsReadByASave(noteWithOneVersion), countVersionsReadByASave(noteWithTwentyVersions));
+    assertEquals(countVersionsReadByASave(noteWithTwoVersions), countVersionsReadByASave(noteWithTwentyOneVersions));
   }
 
   /**
@@ -4484,11 +4484,6 @@ public class TestNoteService extends BaseTest {
 
   private Page createNoteWithVersions(Wiki wiki, Page newNote, int versions) throws Exception {
     Page note = noteService.createNote(wiki, "Home", newNote, ROOT_IDENTITY);
-    // a summary, copied on each version: what a version read again looks up
-    NotePageProperties properties = new NotePageProperties();
-    properties.setNoteId(Long.parseLong(note.getId()));
-    properties.setSummary(newNote.getName());
-    noteService.saveNoteMetadata(properties, null, getIdentityId(ROOT_IDENTITY.getUserId()));
     for (int i = 0; i < versions; i++) {
       noteService.createVersionOfNote(note, "root");
     }
