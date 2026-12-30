@@ -575,6 +575,16 @@ class NotePassageEditorTest {
     assertChanged("<p>@mary: send it.</p>", "<p>@john: send it.</p>", "@john", "@mary");
   }
 
+  /**
+   * A very long name written after « @ » is read without filling the stack.
+   * Mutant: the repetition not possessive.
+   */
+  @Test
+  void aVeryLongMentionIsRead() {
+    String mention = "@john" + ".doe".repeat(20_000);
+    assertRefused(NotePassageRefusal.NOT_FOUND, "<p>Ask " + mention + "</p>", "@john", "@mary");
+  }
+
   @Test
   void upperCaseTagsCommentsEmojiAndCodeAreRead() {
     assertChanged("<P>A <B>new</B><!-- x --> day \uD83D\uDE80</P>",

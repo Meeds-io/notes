@@ -59,7 +59,7 @@ public final class NotePassageEditor {
   private static final Set<String> PARAGRAPH_NAMES = Set.of("li", "p");
 
   /** The marks of a heading written in Markdown, which a model may add or drop. */
-  private static final Pattern     HEADING_MARKS   = Pattern.compile("^#{1,6} |[*`]");
+  private static final Pattern     HEADING_MARKS   = Pattern.compile("(?:^#{1,6} )|[*`]");
 
   private static final String      IMAGE           = "img";
 

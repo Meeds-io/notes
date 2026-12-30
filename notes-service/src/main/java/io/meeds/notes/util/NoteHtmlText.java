@@ -66,7 +66,7 @@ public final class NoteHtmlText {
   private static final Set<String> HIDDEN_NAMES = Set.of("content-link", "script", "style");
 
   /** A name written after « @ », a full stop or a hyphen within it included. */
-  private static final Pattern     MENTION     = Pattern.compile("@\\w+(?:[.:-]\\w+)*");
+  private static final Pattern     MENTION     = Pattern.compile("@\\w+(?:[.:-]\\w+)*+");
 
   /** A comment, a tag, a character reference or one character. */
   private static final Pattern     TOKEN       =
