@@ -1,5 +1,19 @@
 import { notesConstants } from './notesConstants.js';
 
+// The reads of a note by name that are in flight, by URL: the page and its side tree ask the same note while they
+// are built, one request answers both, each with its own object
+const noteReads = new Map();
+
+// a request still unanswered after this time is not shared with new readers
+const UNANSWERED_MILLISECONDS = 10000;
+
+// Sends a write. The reads in flight are forgotten when it is sent and when it is answered, so that no later
+// reader gets what the server held before it
+function write(url, options) {
+  noteReads.clear();
+  return fetch(url, options).finally(() => noteReads.clear());
+}
+
 export function getNote(noteBookType, noteBookOwner, noteId,source,lang) {
 let url = `${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/note/${noteBookType}/${noteBookOwner}/${noteId}`;
   if (source){
@@ -8,17 +22,30 @@ let url = `${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/note/${n
   if (lang){
     url=`${url}${getSeparator(url)}lang=${lang}`;
   }
-  return fetch(url, {
-    method: 'GET',
-    credentials: 'include',
-  }).then(resp => {
-    if (!resp || !resp.ok) {
-      throw new Error('Response code indicates a server error', resp);
-    } else {
-      return resp.json();
-    }
-  });
-} 
+  let read = noteReads.get(url);
+  if (!read || read.until <= Date.now()) {
+    const answer = fetch(url, {
+      method: 'GET',
+      credentials: 'include',
+    }).then(resp => {
+      if (!resp || !resp.ok) {
+        throw new Error('Response code indicates a server error', resp);
+      } else {
+        return resp.text();
+      }
+    });
+    read = {answer, until: Date.now() + UNANSWERED_MILLISECONDS};
+    noteReads.set(url, read);
+    const answered = () => {
+      if (noteReads.get(url) === read) {
+        noteReads.delete(url);
+      }
+    };
+    // registered before any reader's handler: a reader asking again once answered sends its own request
+    answer.then(answered, answered);
+  }
+  return read.answer.then(body => JSON.parse(body));
+}
 
 export function getDraftNoteById(noteId, lang) {
   let url = `${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/draftNote/${noteId}`;
@@ -113,7 +140,7 @@ export function getNoteTreeLevel(path) {
 }
 
 export function createNote(page) {
-  return fetch(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/note`, {
+  return write(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/note`, {
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json'
@@ -137,7 +164,7 @@ export function saveDraftNote(draftNote, parentPageId) {
   if (parentPageId) {
     draftNote.parentPageId = parentPageId;
   }
-  return fetch(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/saveDraft`, {
+  return write(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/saveDraft`, {
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json'
@@ -157,7 +184,7 @@ export function saveDraftNote(draftNote, parentPageId) {
 }
 
 export function updateNote(note) {
-  return fetch(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/note/${note.wikiType}/${note.wikiOwner}/${note.name}`, {
+  return write(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/note/${note.wikiType}/${note.wikiOwner}/${note.name}`, {
     headers: {
       'Content-Type': 'application/json'
     },
@@ -178,7 +205,7 @@ export function updateNote(note) {
 }
 
 export function updateNoteById(note) {
-  return fetch(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/note/${note.id}`, {
+  return write(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/note/${note.id}`, {
     method: 'PUT',
     credentials: 'include',
     headers: {
@@ -199,7 +226,7 @@ export function updateNoteById(note) {
 }
 
 export function restoreNoteVersion(note,version) {
-  return fetch(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/restore/${version}`, {
+  return write(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/restore/${version}`, {
     method: 'PUT',
     credentials: 'include',
     headers: {
@@ -220,7 +247,7 @@ export function restoreNoteVersion(note,version) {
 }
 
 export function deleteNotes(note) {
-  return fetch(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/note/${note.id}`, {
+  return write(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/note/${note.id}`, {
     credentials: 'include',
     method: 'DELETE',
   }).then((resp) => {
@@ -233,7 +260,7 @@ export function deleteNotes(note) {
 }
 
 export function deleteDraftNote(note) {
-  return fetch(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/draftNote/${note.id}`, {
+  return write(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/draftNote/${note.id}`, {
     credentials: 'include',
     method: 'DELETE',
   }).then((resp) => {
@@ -246,7 +273,7 @@ export function deleteDraftNote(note) {
 }
 
 export function moveNotes(note,destination) {
-  return fetch(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/note/move/${note.id}/${destination.id}`, {
+  return write(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/note/move/${note.id}/${destination.id}`, {
     credentials: 'include',
     method: 'PATCH',
   }).then((resp) => {
@@ -259,7 +286,7 @@ export function moveNotes(note,destination) {
 }
 
 export function importZipNotes(noteId,uploadId,overrideMode) {
-  return fetch(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/note/import/${noteId}/${uploadId}?conflict=${overrideMode}`, {
+  return write(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/note/import/${noteId}/${uploadId}?conflict=${overrideMode}`, {
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json'
@@ -381,7 +408,7 @@ export function getNoteLanguages(noteId, withDrafts) {
 }
 
 export function deleteNoteTranslation(noteId, translation) {
-  return fetch(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/note/translation/${noteId}/${translation}`, {
+  return write(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/note/translation/${noteId}/${translation}`, {
     credentials: 'include',
     method: 'DELETE',
   }).then((resp) => {
@@ -399,7 +426,7 @@ export function saveNoteMetadata(properties, lang) {
     formData.append('lang', lang);
   }
   const params = new URLSearchParams(formData).toString();
-  return fetch(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/metadata?${params}`, {
+  return write(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/metadata?${params}`, {
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json'
@@ -423,7 +450,7 @@ export function removeNoteFeaturedImage(noteId, isDraft, lang) {
   }
   formData.append('isDraft', isDraft);
   const params = new URLSearchParams(formData).toString();
-  return fetch(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/metadata/featured-image/${noteId}?${params}`, {
+  return write(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/metadata/featured-image/${noteId}?${params}`, {
     credentials: 'include',
     method: 'DELETE',
   }).then((resp) => {
@@ -464,7 +491,7 @@ export function markNoteAsViewed(noteId, lang){
 }
 
 export function updateNotesOrder(payload) {
-  return fetch(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/reorder`, {
+  return write(`${notesConstants.PORTAL}/${notesConstants.PORTAL_REST}/notes/reorder`, {
     headers: {
       'Content-Type': 'application/json'
     },
