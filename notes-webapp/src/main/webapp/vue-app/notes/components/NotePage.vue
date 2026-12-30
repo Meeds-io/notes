@@ -1242,7 +1242,6 @@ export default {
     },
     exportPDF(note) {
       this.hideElementsForSavingPDF = true;
-      this.closeMobileActionMenu();
       window.setTimeout(() => {
         const title = `${this.noteTitle}`;
         if (note.title !== title) {
