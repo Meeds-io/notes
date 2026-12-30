@@ -854,7 +854,7 @@ public class NoteMcpTool implements McpToolPlugin {
     }
     try {
       writeNote(note, null, result.content(), lang, currentUserAclIdentity);
-    } catch (RuntimeException e) {
+    } catch (Exception e) { // checked ones too: the text may be stored
       throw new IllegalStateException(NOTE_CHANGES_NOT_SAVED.formatted(noteId), e);
     }
     return new NoteChangesResultModel(numbers.size() - notMade.size(), changes.size() - numbers.size(), notMade, noteId, title);
