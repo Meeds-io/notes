@@ -277,7 +277,8 @@ public class WikiSpaceActivityPublisher extends PageWikiListener {
 
   @Override
   public void postDeletePage(String wikiType, String wikiOwner, String pageId, Page page) throws WikiException {
-    if (page.getActivityId() != null && StringUtils.isNotEmpty(page.getActivityId())) {
+    // The activity of a note can be deleted before the note
+    if (StringUtils.isNotEmpty(page.getActivityId()) && activityManager.isActivityExists(page.getActivityId())) {
       activityManager.deleteActivity(page.getActivityId());
     }
   }

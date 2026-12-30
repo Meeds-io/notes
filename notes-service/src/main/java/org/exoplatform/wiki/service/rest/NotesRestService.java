@@ -1287,10 +1287,16 @@ public class NotesRestService implements ResourceContainer {
         return Response.status(Response.Status.BAD_REQUEST).build();
       }
 
-      UploadResource uploadResource = uploadService.getUploadResource(uploadId);
+      UploadResource uploadResource = uploadService.getUploadResource(uploadId, identity.getUserId());
 
-      if (uploadResource != null) {
-        noteService.importNotes(uploadResource.getStoreLocation(), parent, conflict, identity);
+      if (uploadResource != null && uploadResource.getStatus() == UploadResource.UPLOADED_STATUS) {
+        try {
+          noteService.importNotes(uploadResource.getStoreLocation(), parent, conflict, identity);
+        } catch (IllegalAccessException e) {
+          // The caller sees the note: the refused import is a 403
+          LOG.debug("The import into the note {} is refused", noteId, e);
+          return Response.status(Response.Status.FORBIDDEN).build();
+        }
         return Response.ok().build();
       } else {
         return Response.status(Response.Status.NOT_FOUND).build();
