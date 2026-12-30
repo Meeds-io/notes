@@ -809,7 +809,21 @@ public class Utils {
    * @return the registered file, else null
    */
   public static File getRegisteredTempFile(String fileName, Set<Path> registeredFiles) {
-    Path file = registeredFiles == null ? null : getTempFolderFile(fileName);
+    return getRegisteredFile(fileName, System.getProperty(TEMP_DIRECTORY_PATH), registeredFiles);
+  }
+
+  /**
+   * Same as {@link #getRegisteredTempFile(String, Set)}, for a file of the given
+   * folder
+   *
+   * @param fileName file name found in a note content
+   * @param folderPath path of the folder holding the file
+   * @param registeredFiles real paths of the files of the running import or
+   *          export
+   * @return the registered file, else null
+   */
+  public static File getRegisteredFile(String fileName, String folderPath, Set<Path> registeredFiles) {
+    Path file = registeredFiles == null ? null : getFolderFile(fileName, folderPath);
     return file != null && registeredFiles.contains(file) ? file.toFile() : null;
   }
 
@@ -822,19 +836,23 @@ public class Utils {
    * @return the real path of the file, else null
    */
   public static Path getTempFolderFile(String fileName) {
+    return getFolderFile(fileName, System.getProperty(TEMP_DIRECTORY_PATH));
+  }
+
+  private static Path getFolderFile(String fileName, String folderPath) {
     if (isPlainFileName(fileName)) {
       try {
-        Path tempFolder = Paths.get(System.getProperty(TEMP_DIRECTORY_PATH)).toRealPath();
-        Path file = tempFolder.resolve(fileName).toRealPath();
-        if (file.startsWith(tempFolder) && Files.isRegularFile(file)) {
+        Path folder = Paths.get(folderPath).toRealPath();
+        Path file = folder.resolve(fileName).toRealPath();
+        if (file.startsWith(folder) && Files.isRegularFile(file)) {
           return file;
         }
       } catch (IOException | InvalidPathException e) {
-        LOG.debug("A note content file name does not name an existing file of the temporary folder");
+        LOG.debug("A note content file name does not name an existing file of the folder");
         return null;
       }
     }
-    LOG.debug("A note content file name does not name a file of the temporary folder");
+    LOG.debug("A note content file name does not name a file of the folder");
     return null;
   }
 
@@ -858,7 +876,7 @@ public class Utils {
 
       while ((entry = zipIn.getNextEntry()) != null) {
         Path entryPath = Paths.get(entry.getName()).normalize();
-        Path targetPath = destDirPath.resolve(entryPath);
+        Path targetPath = destDirPath.resolve(entryPath).normalize();
 
         if (!targetPath.toAbsolutePath().startsWith(destDirPath)) {
           throw new IOException("Potential Zip Slip detected: " + entry.getName());
