@@ -279,7 +279,8 @@ public class NoteMcpTool implements McpToolPlugin {
 
   private static final String     NOTE_CHANGES_NONE_MADE     = "Nothing was written, no change could be made. %s";
 
-  private static final String     NOTE_CHANGES_NOT_SAVED     = "The changes of the Note with id '%s' could not be saved";
+  private static final String     NOTE_CHANGES_NOT_SAVED     =
+                                                            "The save of the changes of the Note with id '%s' failed on the way: some or all of them may be saved. Read the note again before you propose them again";
 
   private static final String     NOTE_EDIT_DENIED     = "User isn't allowed to update the Note with id '%s'";
 

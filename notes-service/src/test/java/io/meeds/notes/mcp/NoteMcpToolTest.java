@@ -37,6 +37,7 @@ import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -1160,6 +1161,33 @@ public class NoteMcpToolTest {
                                            () -> tool.writeNoteChanges(NOTE_ID, changes, null, Set.of(1)));
     assertFalse(e.getMessage(), e.getMessage().contains("SQL"));
     assertFalse(e instanceof ToolRefusalException);
+  }
+
+  /**
+   * Once the text is stored, a later step that fails never tells that nothing
+   * was saved.
+   */
+  @Test
+  public void suggestNoteChangesShouldTellThatAFailedSaveMayBePartial() throws Exception { // NOSONAR
+    Page note = mockEditableNote("<p>One.</p>");
+    when(noteService.updateNote(note, PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE, currentIdentity)).thenReturn(note);
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "Two.", false, null));
+
+    doThrow(new IllegalStateException("SQL")).when(noteService).removeDraftOfNote(any(WikiPageParams.class), any());
+    assertSaveMayBePartial(changes);
+    verify(noteService).createVersionOfNote(note, USER, true);
+
+    note.setContent("<p>One.</p>");
+    doThrow(new IllegalStateException("SQL")).when(noteService).createVersionOfNote(note, USER, true);
+    assertSaveMayBePartial(changes);
+  }
+
+  private void assertSaveMayBePartial(List<NoteChangeModel> changes) {
+    IllegalStateException e = assertThrows(IllegalStateException.class,
+                                           () -> tool.writeNoteChanges(NOTE_ID, changes, null, Set.of(1)));
+    assertTrue(e.getMessage(), e.getMessage().contains("may be saved"));
+    assertTrue(e.getMessage(), e.getMessage().contains("Read the note again"));
+    assertFalse(e.getMessage(), e.getMessage().contains("SQL"));
   }
 
   /**
