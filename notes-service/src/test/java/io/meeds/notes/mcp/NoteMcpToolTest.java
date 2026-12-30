@@ -36,6 +36,8 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -44,9 +46,11 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -57,6 +61,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.MockitoJUnitRunner;
@@ -96,14 +101,21 @@ import org.exoplatform.wiki.service.WikiPageParams;
 import org.exoplatform.wiki.service.WikiService;
 import org.exoplatform.wiki.service.search.SearchResult;
 import org.exoplatform.wiki.service.search.WikiSearchData;
+import org.springframework.ai.util.JsonHelper;
+import org.springframework.core.ParameterizedTypeReference;
 
+import io.meeds.mcp.server.model.AcceptedItems;
 import io.meeds.mcp.server.model.ActingIdentity;
+import io.meeds.mcp.server.model.ToolRefusalException;
 import io.meeds.mcp.server.tool.model.ActivityModel;
 import io.meeds.mcp.server.tool.model.UserModel;
 import io.meeds.mcp.server.tool.util.ActivityToolUtils;
 import io.meeds.mcp.server.tool.util.UploadToolUtils;
 import io.meeds.mcp.server.tool.util.UserToolUtils;
 import io.meeds.mcp.server.util.McpToolUtils;
+import io.meeds.notes.mcp.model.NoteChangeModel;
+import io.meeds.notes.mcp.model.NoteChangeNotMadeModel;
+import io.meeds.notes.mcp.model.NoteChangesResultModel;
 import io.meeds.notes.mcp.model.NoteModel;
 import io.meeds.notes.mcp.model.NoteRecentCollectionModel;
 import io.meeds.notes.mcp.model.NoteRecentModel;
@@ -116,6 +128,7 @@ import io.meeds.notes.mcp.model.NoteVersionModel;
 import io.meeds.notes.model.NoteFeaturedImage;
 import io.meeds.notes.model.NotePageProperties;
 import io.meeds.notes.plugin.NotePublicationPlugin;
+import io.meeds.notes.util.NoteHtmlText;
 import io.meeds.portal.permlink.service.PermanentLinkService;
 import io.meeds.social.translation.service.TranslationService;
 
@@ -542,6 +555,71 @@ public class NoteMcpToolTest {
     }
   }
 
+  /**
+   * How often a passage quoted from the note get_note returns is found in the
+   * note as stored (EXO-98465), on invented notes the notes editor's CKEditor
+   * wrote: it stores accents, apostrophes and quotes as character references,
+   * which the sanitizer returns otherwise. Searched by its visible words, only
+   * the passage naming a role, returned as a link, is missing. The totals are
+   * those a model of the sanitizer gave; the failure message lists what the
+   * sanitizer itself gives.
+   */
+  @Test
+  public void passagesQuotedFromAReadNoteAreFoundInItsStoredTextByTheirVisibleWords() throws Exception { // NOSONAR
+    JsonNode notes;
+    try (InputStream json = getClass().getResourceAsStream("/quoted-passages/stored-notes.json")) {
+      notes = JSON.readTree(json);
+    }
+    when(identityManager.getIdentity(9L)).thenReturn(new org.exoplatform.social.core.identity.model.Identity("space", "x"));
+    int passages = 0;
+    int wordForWord = 0;
+    int decoded = 0;
+    List<String> missing = new ArrayList<>();
+    List<String> repeated = new ArrayList<>();
+    int found = 0;
+    StringBuilder report = new StringBuilder();
+    for (JsonNode stored : notes) {
+      String text = stored.get("stored").asString();
+      for (String passage : QuotedPassages.of(readStoredNote(text))) {
+        int exact = QuotedPassages.countWordForWord(text, passage);
+        int unescaped = QuotedPassages.countDecoded(text, passage);
+        int visible = QuotedPassages.countVisibleWords(text, passage);
+        passages++;
+        wordForWord += exact == 1 ? 1 : 0;
+        decoded += unescaped == 1 ? 1 : 0;
+        if (visible == 0) {
+          missing.add(passage);
+        }
+        // the reader the write uses, which leaves out a part of a word
+        int places = new NoteHtmlText(text).find(new NoteHtmlText(passage).getWords()).size();
+        found += places == 1 ? 1 : 0;
+        if (places > 1) {
+          repeated.add(passage);
+        }
+        report.append("%n%s: %d/%d/%d %s".formatted(stored.get("name").asString(), exact, unescaped, visible, passage));
+      }
+    }
+    assertEquals(report.toString(), List.of("Owner: <a data-role=\"member\">Members</a> of the space."), missing);
+    assertEquals(report.toString(), "41 and 66 of 72", "%d and %d of %d".formatted(wordForWord, decoded, passages));
+    assertEquals(report.toString(), List.of("10 January"), repeated);
+    assertEquals(report.toString(), 70, found);
+  }
+
+  /**
+   * @param stored a note's stored content
+   * @return the content get_note returns for it
+   */
+  private String readStoredNote(String stored) throws Exception { // NOSONAR
+    Page note = mockPage(String.valueOf(NOTE_ID), "Note");
+    when(note.getContent()).thenReturn(stored);
+    when(noteService.getNoteByIdAndLang(eq(NOTE_ID), eq(currentIdentity), eq(null), eq(null))).thenReturn(note);
+    when(noteService.canViewNote(note, USER)).thenReturn(true);
+    try (MockedStatic<LinkProvider> links = mockStatic(LinkProvider.class, CALLS_REAL_METHODS)) {
+      links.when(() -> LinkProvider.getGroupRoleLink(eq("member"), eq("9"), any())).thenReturn("<a data-role=\"member\">Members</a>");
+      return runWithConversationAndStaticMocks(() -> tool.getNote(NOTE_ID, null, null, null, null)).htmlContent();
+    }
+  }
+
   @Test
   public void getNoteShouldReturnEscapedContentWhenSanitizingFails() throws Exception { // NOSONAR
     Page note = mockPage(String.valueOf(NOTE_ID), "Note");
@@ -898,6 +976,252 @@ public class NoteMcpToolTest {
     verify(note, atLeastOnce()).setContent("<p>Content</p>");
     verify(noteService).createVersionOfNote(note, USER, true);
     verify(noteService).removeDraftOfNote(any(WikiPageParams.class), eq(null));
+  }
+
+  @Test
+  public void noteChangesShouldWriteTheAcceptedOnesInOneVersion() throws Exception { // NOSONAR
+    Page note = mockEditableNote("<p>Date: 10 January.</p><p>Budget: 40 euros.</p><p>Place: Paris.</p>");
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("Date: 10 January.", "Date: 17 January.", null, null),
+                                            new NoteChangeModel("Budget: 40 euros.", "Budget: 50 euros.", false, null),
+                                            new NoteChangeModel("Place: Rome.", "Place: Nice.", false, null),
+                                            new NoteChangeModel("Place: Paris.", "<b>Bring</b> your laptop.", true, null));
+
+    NoteChangesResultModel result = runWithStaticMocks(() -> tool.writeNoteChanges(NOTE_ID, changes, null, Set.of(4, 1, 3)));
+
+    verify(note).setContent("<p>Date: 17 January.</p><p>Budget: 40 euros.</p><p>Place: Paris.</p>\n<p><b>Bring</b> your laptop.</p>");
+    verify(note, never()).setTitle(any());
+    verify(noteService).createVersionOfNote(note, USER, true);
+    verify(noteService).removeDraftOfNote(any(WikiPageParams.class), eq(null));
+    assertEquals(2, result.written());
+    assertEquals(1, result.rejected());
+    assertEquals(List.of(3), result.notMade().stream().map(NoteChangeNotMadeModel::number).toList());
+  }
+
+  @Test
+  public void noteChangesShouldWriteNothingWithoutAChoice() throws Exception { // NOSONAR
+    mockEditableNote("<p>One.</p>");
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "Two.", false, null));
+    for (Set<Integer> accepted : Arrays.asList(null, Set.<Integer> of(), Set.of(0), Set.of(1, 2))) {
+      assertThrows(IllegalArgumentException.class, () -> tool.writeNoteChanges(NOTE_ID, changes, null, accepted));
+    }
+    assertThrows(IllegalArgumentException.class,
+                 () -> tool.writeNoteChanges(NOTE_ID, Collections.nCopies(11, changes.get(0)), null, Set.of(1)));
+    verify(noteService, never()).createVersionOfNote(any(), any(), anyBoolean());
+  }
+
+  /**
+   * A passage moved under another heading while the card waited is left as it
+   * is, and the others are written.
+   *
+   * @throws Exception when a stub fails
+   */
+  @Test
+  public void aPassageNowUnderAnotherHeadingIsLeft() throws Exception { // NOSONAR
+    mockEditableNote("<h2>Cost</h2><p>One.</p><h2>Place</h2><p>Two.</p>");
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "1.", false, "Cost"),
+                                            new NoteChangeModel("Two.", "2.", false, "Cost"));
+
+    NoteChangesResultModel result = runWithStaticMocks(() -> tool.writeNoteChanges(NOTE_ID, changes, null, Set.of(1, 2)));
+
+    assertEquals(1, result.written());
+    assertEquals(2, result.notMade().getFirst().number());
+    assertTrue(result.notMade().getFirst().reason().contains("under the heading 'Place'"));
+  }
+
+  @Test
+  public void noteChangesShouldWriteNoVersionWhenNoneCanBeMade() throws Exception { // NOSONAR
+    mockEditableNote("<p>One.</p>");
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("Two.", "Three.", false, null));
+    assertThrows(ToolRefusalException.class,
+                 () -> runWithStaticMocks(() -> tool.writeNoteChanges(NOTE_ID, changes, null, Set.of(1))));
+    verify(noteService, never()).updateNote(any(Page.class), any(PageUpdateType.class), any());
+    verify(noteService, never()).createVersionOfNote(any(), any(), anyBoolean());
+  }
+
+  @Test
+  public void noteChangesShouldBeRefusedToAUserWhoCannotEdit() throws Exception { // NOSONAR
+    Page note = mockEditableNote("<p>One.</p>");
+    when(noteService.canEditNote(note, USER)).thenReturn(false);
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "Two.", false, null));
+    assertThrows(IllegalAccessException.class, () -> tool.writeNoteChanges(NOTE_ID, changes, null, Set.of(1)));
+    verify(noteService, never()).createVersionOfNote(any(), any(), anyBoolean());
+  }
+
+  @Test
+  public void noteChangesShouldSanitizeTheNewTextAndKeepItsMentions() throws Exception { // NOSONAR
+    Page note = mockEditableNote("<p>Owner: @member:9 today.</p><p>Read it.</p>");
+    String role = "<a class=\"user-suggester group-role-mention\" data-identity-id=\"9\" data-role=\"member\">Members</a>";
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("Owner: " + role + " today.", "Owner: " + role + " and @john today.", false, null),
+                                            new NoteChangeModel("Read it.",
+                                                                "Read <a href=\"javascript:alert(1)\" onclick=\"x()\">this</a>.",
+                                                                false,
+                                                                null));
+
+    runWithStaticMocks(() -> tool.writeNoteChanges(NOTE_ID, changes, null, Set.of(1, 2)));
+
+    ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
+    verify(note).setContent(content.capture());
+    assertTrue(content.getValue(), content.getValue().startsWith("<p>Owner: @member:9 and @john today.</p><p>Read "));
+    assertFalse(content.getValue(), content.getValue().contains("javascript") || content.getValue().contains("onclick"));
+  }
+
+  @Test
+  public void noteChangesShouldBeWrittenInTheTranslationTheyQuote() throws Exception { // NOSONAR
+    Page note = mockEditableNote("<p>One.</p>");
+    Page frNote = mockPage(String.valueOf(NOTE_ID), "Note FR");
+    when(frNote.getLang()).thenReturn("fr");
+    when(frNote.getContent()).thenReturn("<p>Un.</p>");
+    when(noteService.getNoteByIdAndLang(eq(NOTE_ID), eq(currentIdentity), eq(null), eq("fr"))).thenReturn(frNote);
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("Un.", "Deux.", false, null));
+
+    NoteChangesResultModel result = runWithStaticMocks(() -> tool.writeNoteChanges(NOTE_ID, changes, "fr", Set.of(1)));
+
+    assertEquals(1, result.written());
+    // the default text is saved as it is, before the translation is written
+    InOrder order = inOrder(note, noteService);
+    order.verify(noteService).updateNote(note, PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE, currentIdentity);
+    order.verify(note).setTitle("Note FR");
+    order.verify(note).setContent("<p>Un.</p>");
+    order.verify(note).setLang("fr");
+    order.verify(note).setContent("<p>Deux.</p>");
+    order.verify(noteService).createVersionOfNote(note, USER, true);
+    order.verify(noteService).removeDraftOfNote(any(WikiPageParams.class), eq("fr"));
+    verify(note, times(2)).setContent(any());
+  }
+
+  @Test
+  public void noteChangesShouldNotBeWrittenInATranslationTheNoteDoesNotHave() throws Exception { // NOSONAR
+    Page note = mockEditableNote("<p>One.</p>");
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "Two.", false, null));
+    // the note service may answer with the default text, or nothing
+    for (Page answer : Arrays.asList(note, null)) {
+      when(noteService.getNoteByIdAndLang(eq(NOTE_ID), eq(currentIdentity), eq(null), eq("de"))).thenReturn(answer);
+      assertThrows(ObjectNotFoundException.class,
+                   () -> runWithStaticMocks(() -> tool.writeNoteChanges(NOTE_ID, changes, "de", Set.of(1))));
+    }
+    verify(noteService, never()).updateNote(any(Page.class), any(PageUpdateType.class), any());
+    verify(noteService, never()).createVersionOfNote(any(), any(), anyBoolean());
+  }
+
+  /**
+   * The accepted changes are the ones the server tells beside the call, and
+   * none is when it tells nothing.
+   */
+  @Test
+  public void suggestNoteChangesShouldWriteWhatTheServerSaysIsAccepted() throws Exception { // NOSONAR
+    String stored = "<p>One.</p><p>Two.</p>";
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "1.", false, null), new NoteChangeModel("Two.", "2.", false, null));
+    Page note = mockEditableNote(stored);
+
+    assertThrows(IllegalArgumentException.class, () -> tool.suggestNoteChanges(NOTE_ID, changes, null));
+    suggest(new AcceptedItems(false, List.of(3)), changes, IllegalArgumentException.class);
+    suggest(AcceptedItems.ALL, null, IllegalArgumentException.class);
+    verify(note, never()).setContent(any());
+
+    suggest(new AcceptedItems(false, List.of(2)), changes, null);
+    verify(note).setContent("<p>One.</p><p>2.</p>");
+    suggest(AcceptedItems.ALL, changes, null);
+    verify(note).setContent("<p>1.</p><p>2.</p>");
+  }
+
+  /**
+   * Bold typed with stars is written in bold, unless the passage shows such
+   * marks itself.
+   */
+  @Test
+  public void suggestNoteChangesShouldWriteStarsAsBold() throws Exception { // NOSONAR
+    Page note = mockEditableNote("<p>Due Monday.</p><p>Note: 5 * 3 boxes.</p>");
+    suggest(AcceptedItems.ALL,
+            List.of(new NoteChangeModel("Due Monday.", "Due **Friday**.", false, null),
+                    new NoteChangeModel("Note: 5 * 3 boxes.", "Note: 5 * 4 *big* boxes.", false, null)),
+            null);
+    ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
+    verify(note).setContent(content.capture());
+    assertEquals("<p>Due <strong>Friday</strong>.</p><p>Note: 5 * 4 *big* boxes.</p>", content.getValue());
+  }
+
+  /**
+   * The changes are read by the converter the server calls tools with, what a
+   * model leaves out included. Mutant: a field's name in JSON lost.
+   */
+  @Test
+  public void theChangesShouldBeReadAsTheServerReadsThem() {
+    Object read = new JsonHelper().fromJson("""
+        [{"passage": "One.", "new_text": "Two.", "new_paragraph": true, "heading": "Plan"}, {"passage": "Three.", "new_text": "Four."}]
+        """, new ParameterizedTypeReference<List<NoteChangeModel>>() { }.getType());
+    assertEquals(List.of(new NoteChangeModel("One.", "Two.", true, "Plan"), new NoteChangeModel("Three.", "Four.", null, null)), read);
+  }
+
+  @Test
+  public void suggestNoteChangesShouldNotTellTheMessageOfAFailedSave() throws Exception { // NOSONAR
+    Page note = mockEditableNote("<p>One.</p>");
+    when(noteService.updateNote(note, PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE, currentIdentity)).thenThrow(new IllegalStateException("SQL"));
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "Two.", false, null));
+    IllegalStateException e = assertThrows(IllegalStateException.class,
+                                           () -> tool.writeNoteChanges(NOTE_ID, changes, null, Set.of(1)));
+    assertFalse(e.getMessage(), e.getMessage().contains("SQL"));
+    assertFalse(e instanceof ToolRefusalException);
+  }
+
+  /**
+   * Once the text is stored, a later step that fails never tells that nothing
+   * was saved.
+   */
+  @Test
+  public void suggestNoteChangesShouldTellThatAFailedSaveMayBePartial() throws Exception { // NOSONAR
+    Page note = mockEditableNote("<p>One.</p>");
+    when(noteService.updateNote(note, PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE, currentIdentity)).thenReturn(note);
+    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "Two.", false, null));
+
+    doThrow(new IllegalStateException("SQL")).when(noteService).removeDraftOfNote(any(WikiPageParams.class), any());
+    assertSaveMayBePartial(changes);
+    verify(noteService).createVersionOfNote(note, USER, true);
+
+    note.setContent("<p>One.</p>");
+    doThrow(new IllegalStateException("SQL")).when(noteService).createVersionOfNote(note, USER, true);
+    assertSaveMayBePartial(changes);
+  }
+
+  private void assertSaveMayBePartial(List<NoteChangeModel> changes) {
+    IllegalStateException e = assertThrows(IllegalStateException.class,
+                                           () -> tool.writeNoteChanges(NOTE_ID, changes, null, Set.of(1)));
+    assertTrue(e.getMessage(), e.getMessage().contains("may be saved"));
+    assertTrue(e.getMessage(), e.getMessage().contains("Read the note again"));
+    assertFalse(e.getMessage(), e.getMessage().contains("SQL"));
+  }
+
+  /**
+   * Calls the tool as the server does, with the accepted changes beside.
+   *
+   * @param acceptedItems the accepted changes
+   * @param changes the changes proposed
+   * @param refusal the exception expected, null for none
+   */
+  private void suggest(AcceptedItems acceptedItems, List<NoteChangeModel> changes, Class<? extends Exception> refusal) {
+    McpToolUtils.callWithAcceptedItems(acceptedItems, () -> {
+      if (refusal == null) {
+        try {
+          return String.valueOf(tool.suggestNoteChanges(NOTE_ID, changes, null).written());
+        } catch (IllegalAccessException | ObjectNotFoundException e) {
+          throw new IllegalStateException(e);
+        }
+      }
+      return assertThrows(refusal, () -> tool.suggestNoteChanges(NOTE_ID, changes, null)).getMessage();
+    });
+  }
+
+  /**
+   * @param content the note's stored content
+   * @return a note the current user can edit
+   */
+  private Page mockEditableNote(String content) throws Exception { // NOSONAR
+    Page note = mockPage(String.valueOf(NOTE_ID), "Note");
+    lenient().when(note.getContent()).thenReturn(content);
+    lenient().when(noteService.getNoteByIdAndLang(eq(NOTE_ID), eq(currentIdentity), eq(null), eq(null))).thenReturn(note);
+    lenient().when(noteService.canViewNote(note, USER)).thenReturn(true);
+    lenient().when(noteService.canEditNote(note, USER)).thenReturn(true);
+    lenient().when(noteService.updateNote(note, PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE, currentIdentity)).thenReturn(note);
+    return note;
   }
 
   @Test
@@ -3338,6 +3662,7 @@ public class NoteMcpToolTest {
       mcp.when(() -> McpToolUtils.formatDate(any(Date.class))).thenReturn("2024-01-01T00:00:00Z");
       mcp.when(() -> McpToolUtils.markdownToHtml(anyString()))
          .thenAnswer(invocation -> "<p>" + invocation.getArgument(0) + "</p>");
+      mcp.when(() -> McpToolUtils.inlineMarkdownToHtml(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
 
       commons.when(CommonsUtils::getCurrentDomain).thenReturn("https://meeds.test");
 

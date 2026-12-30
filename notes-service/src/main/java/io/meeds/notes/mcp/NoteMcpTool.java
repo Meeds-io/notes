@@ -36,10 +36,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TimeZone;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -81,7 +83,9 @@ import org.exoplatform.wiki.service.WikiService;
 import org.exoplatform.wiki.service.search.SearchResult;
 import org.exoplatform.wiki.service.search.WikiSearchData;
 
+import io.meeds.mcp.server.model.AcceptedItems;
 import io.meeds.mcp.server.model.ActingIdentity;
+import io.meeds.mcp.server.model.ToolRefusalException;
 import io.meeds.mcp.server.plugin.McpToolPlugin;
 import io.meeds.mcp.server.tool.model.ActivityModel;
 import io.meeds.mcp.server.tool.model.UserModel;
@@ -90,6 +94,9 @@ import io.meeds.mcp.server.tool.util.UploadToolUtils;
 import io.meeds.mcp.server.tool.util.UserToolUtils;
 import io.meeds.mcp.server.util.McpToolUtils;
 import io.meeds.notes.mcp.model.NoteBreadcrumbModel;
+import io.meeds.notes.mcp.model.NoteChangeModel;
+import io.meeds.notes.mcp.model.NoteChangeNotMadeModel;
+import io.meeds.notes.mcp.model.NoteChangesResultModel;
 import io.meeds.notes.mcp.model.NoteModel;
 import io.meeds.notes.mcp.model.NoteRecentCollectionModel;
 import io.meeds.notes.mcp.model.NoteRecentModel;
@@ -102,8 +109,11 @@ import io.meeds.notes.mcp.model.NoteVersionCollectionModel;
 import io.meeds.notes.mcp.model.NoteVersionModel;
 import io.meeds.notes.model.NoteFeaturedImage;
 import io.meeds.notes.model.NotePageProperties;
+import io.meeds.notes.model.NotePassageChange;
+import io.meeds.notes.model.NotePassageChanges;
 import io.meeds.notes.plugin.NotePermanentLinkPlugin;
 import io.meeds.notes.plugin.NotePublicationPlugin;
+import io.meeds.notes.util.NotePassageEditor;
 import io.meeds.notes.util.PersonalNotesPath;
 import io.meeds.portal.permlink.model.PermanentLinkObject;
 import io.meeds.portal.permlink.service.PermanentLinkService;
@@ -250,6 +260,27 @@ public class NoteMcpTool implements McpToolPlugin {
   private static final int        MAX_ENTITY_LENGTH    = 33;
 
   private static final String     SPACES_PREFIX        = "/spaces/";
+
+  /** The most changes proposed in one call; past it, the whole note is rewritten. */
+  private static final int        MAX_NOTE_CHANGES           = 10;
+
+  /** The marks of a text written in Markdown within a line: stars, code, a link. */
+  private static final Pattern    INLINE_MARKDOWN            = Pattern.compile("[*`]|\\]\\(");
+
+  private static final String     NOTE_CHANGES_COUNT         = "Propose 1 to " + MAX_NOTE_CHANGES
+      + " changes in one call. Beyond that, propose the whole new content with update_note.";
+
+  private static final String     NOTE_CHANGES_NOT_CHOSEN    =
+                                                          "Nothing was written: the changes the user accepted are not known.";
+
+  static final String             NOTE_CHANGES_NO_TRANSLATION =
+                                                              "This note has no translation in '%s'. If you read its default text, call again "
+                                                                  + "without 'language'; use update_note only to create that translation.";
+
+  private static final String     NOTE_CHANGES_NONE_MADE     = "Nothing was written, no change could be made. %s";
+
+  private static final String     NOTE_CHANGES_NOT_SAVED     =
+                                                            "The save of the changes of the Note with id '%s' failed on the way: some or all of them may be saved. Read the note again before you propose them again";
 
   private static final String     NOTE_EDIT_DENIED     = "User isn't allowed to update the Note with id '%s'";
 
@@ -736,15 +767,192 @@ public class NoteMcpTool implements McpToolPlugin {
     Page note = getNoteById(noteId);
     Identity currentUserAclIdentity = getCurrentUserAclIdentity();
     if (!noteService.canEditNote(note, currentUserAclIdentity.getUserId())) {
-      throw new IllegalAccessException(NOTE_EDIT_DENIED);
+      throw new IllegalAccessException(NOTE_EDIT_DENIED.formatted(noteId));
     }
     String lang = resolveLanguage(noteId, language);
+    writeNote(note,
+              title,
+              StringUtils.isBlank(htmlContent) ? null : markdownToHtml(linksToMentions(htmlContent)),
+              lang,
+              currentUserAclIdentity);
+    return readNote(noteId, lang); // the version just written, not the default
+  }
+
+  /**
+   * Writes, as the current user, the changes the user accepted among the ones
+   * proposed in a note, or in one of its translations. Which ones are accepted
+   * comes from the server, beside the call: with no choice, nothing is written.
+   *
+   * @param noteId the note id
+   * @param changes the changes proposed, {@value #MAX_NOTE_CHANGES} at most
+   * @param language the translation to change, null or blank for the default
+   * @return what became of each change
+   * @throws IllegalAccessException when the user can't edit the note
+   * @throws ObjectNotFoundException when the note, or the translation, doesn't
+   *           exist
+   */
+  public NoteChangesResultModel suggestNoteChanges(long noteId,
+                                                   List<NoteChangeModel> changes,
+                                                   String language) throws IllegalAccessException, ObjectNotFoundException {
+    AcceptedItems acceptedItems = McpToolUtils.getCurrentAcceptedItems();
+    return writeNoteChanges(noteId,
+                            changes,
+                            language,
+                            acceptedItems == null ? Set.of() : Set.copyOf(acceptedItems.toNumbers(CollectionUtils.size(changes))));
+  }
+
+  /**
+   * Writes the accepted ones of the changes proposed in a note, or in one of
+   * its translations, as the current user: all together, in one new version. A
+   * change that can't be made surely is left out and told; when none can, no
+   * version is written.
+   *
+   * @param noteId the note id
+   * @param changes the changes proposed, {@value #MAX_NOTE_CHANGES} at most
+   * @param language the translation to change, null or blank for the default
+   * @param accepted the numbers of the accepted changes, from 1
+   * @return what became of each change
+   * @throws IllegalAccessException when the user can't edit the note
+   * @throws ObjectNotFoundException when the note, or the translation, doesn't
+   *           exist
+   */
+  @SneakyThrows
+  NoteChangesResultModel writeNoteChanges(long noteId,
+                                          List<NoteChangeModel> changes,
+                                          String language,
+                                          Set<Integer> accepted) throws IllegalAccessException, ObjectNotFoundException {
+    checkNoteChanges(changes);
+    if (CollectionUtils.isEmpty(accepted)
+               || accepted.stream().anyMatch(number -> number == null || number < 1 || number > changes.size())) {
+      // never read as « all »: a choice that got lost writes nothing
+      throw new IllegalArgumentException(NOTE_CHANGES_NOT_CHOSEN);
+    }
+    Page note = getNoteById(noteId);
+    Identity currentUserAclIdentity = getCurrentUserAclIdentity();
+    if (!noteService.canEditNote(note, currentUserAclIdentity.getUserId())) {
+      throw new IllegalAccessException(NOTE_EDIT_DENIED.formatted(noteId));
+    }
+    String lang = resolveLanguage(noteId, language);
+    Page version = lang == null ? note : noteService.getNoteByIdAndLang(noteId, currentUserAclIdentity, null, lang);
+    if (version == null || lang != null && !StringUtils.equalsIgnoreCase(version.getLang(), lang)) {
+      throw new ObjectNotFoundException(NOTE_CHANGES_NO_TRANSLATION.formatted(lang));
+    }
+    String title = version.getTitle();
+    List<Integer> numbers = accepted.stream().sorted().toList();
+    NotePassageChanges result = applyNoteChanges(version.getContent(),
+                                                 numbers.stream().map(number -> changes.get(number - 1)).toList());
+    List<NoteChangeNotMadeModel> notMade = result.refusals()
+                                                 .entrySet()
+                                                 .stream()
+                                                 .map(refusal -> new NoteChangeNotMadeModel(numbers.get(refusal.getKey()),
+                                                                                            result.getReason(refusal.getKey())))
+                                                 .toList();
+    if (notMade.size() == numbers.size()) {
+      throw new ToolRefusalException(NOTE_CHANGES_NONE_MADE.formatted(notMade.stream()
+                                                                            .map(change -> change.number() + ": " + change.reason())
+                                                                            .collect(Collectors.joining(" "))));
+    }
+    try {
+      writeNote(note, null, result.content(), lang, currentUserAclIdentity);
+    } catch (RuntimeException e) {
+      throw new IllegalStateException(NOTE_CHANGES_NOT_SAVED.formatted(noteId), e);
+    }
+    return new NoteChangesResultModel(numbers.size() - notMade.size(), changes.size() - numbers.size(), notMade, noteId, title);
+  }
+
+  /**
+   * Checks that a call proposes changes, and not too many.
+   *
+   * @param changes the changes proposed, may be null
+   * @throws IllegalArgumentException with what the model reads, when not
+   */
+  static void checkNoteChanges(List<NoteChangeModel> changes) {
+    if (CollectionUtils.isEmpty(changes) || changes.size() > MAX_NOTE_CHANGES || changes.stream().anyMatch(Objects::isNull)) {
+      throw new IllegalArgumentException(NOTE_CHANGES_COUNT);
+    }
+  }
+
+  /**
+   * Makes the changes a model proposed in a note's content, without saving it.
+   *
+   * @param content the content as stored
+   * @param changes the changes, as the model wrote them
+   * @return the new content, and why each other change is not made
+   * @throws Exception when a text can't be sanitized
+   */
+  static NotePassageChanges applyNoteChanges(String content, List<NoteChangeModel> changes) throws Exception { // NOSONAR what the sanitizer declares
+    return NotePassageEditor.apply(content, toPassageChanges(changes));
+  }
+
+  /**
+   * @param changes the changes as the model wrote them
+   * @return them in the form a note stores
+   * @throws Exception when one can't be sanitized
+   */
+  static List<NotePassageChange> toPassageChanges(List<NoteChangeModel> changes) throws Exception { // NOSONAR what the sanitizer declares
+    List<NotePassageChange> passageChanges = new ArrayList<>();
+    for (NoteChangeModel change : changes) {
+      passageChanges.add(new NotePassageChange(toStoredText(change.passage(), false),
+                                               toStoredText(change.newText(), !hasInlineMarkdown(change.passage())),
+                                               Boolean.TRUE.equals(change.newParagraph()),
+                                               toStoredText(change.heading(), false)));
+    }
+    return passageChanges;
+  }
+
+  /**
+   * Tells whether a passage holds what Markdown reads as formatting: the note
+   * then shows those marks, and the new text keeps its own as typed.
+   *
+   * @param passage the passage as the model quoted it, may be null
+   * @return true when it holds a star, a code mark or a Markdown link
+   */
+  private static boolean hasInlineMarkdown(String passage) {
+    return passage != null && INLINE_MARKDOWN.matcher(passage).find();
+  }
+
+  /**
+   * Turns a passage, or a new text, a model wrote into the form a note stores:
+   * its HTML sanitized, its mentions written {@code @username} or
+   * {@code @role:spaceIdentityId}.
+   *
+   * @param text the text as the model wrote it
+   * @param markdown whether its bold, italic, code and links may be written in
+   *          Markdown
+   * @return the same text, to be looked for or written in a note
+   * @throws Exception when it can't be sanitized
+   */
+  private static String toStoredText(String text, boolean markdown) throws Exception { // NOSONAR what the sanitizer declares
+    if (StringUtils.isBlank(text)) {
+      return "";
+    }
+    String html = linksToMentions(text);
+    return HTMLSanitizer.sanitize(markdown ? McpToolUtils.inlineMarkdownToHtml(html) : html).replace("&#64;", "@");
+  }
+
+  /**
+   * Writes a note's title and content, or one translation's, as a new version,
+   * and drops the draft it had in that language.
+   *
+   * @param note the note, as just read in its default language
+   * @param title the new title, blank to keep it
+   * @param content the new content as stored, null to keep it
+   * @param lang the translation to write, null for the default
+   * @param currentUserAclIdentity the user who writes it
+   * @throws Exception when it can't be saved
+   */
+  private void writeNote(Page note, // NOSONAR what the note service declares
+                         String title,
+                         String content,
+                         String lang,
+                         Identity currentUserAclIdentity) throws Exception {
+    long noteId = Long.parseLong(note.getId());
     if (lang == null) {
       if (StringUtils.isNotBlank(title)) {
         note.setTitle(title);
       }
-      if (StringUtils.isNotBlank(htmlContent)) {
-        note.setContent(markdownToHtml(linksToMentions(htmlContent)));
+      if (content != null) {
+        note.setContent(content);
       }
       note = noteService.updateNote(note, PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE, currentUserAclIdentity);
     } else {
@@ -771,14 +979,13 @@ public class NoteMcpTool implements McpToolPlugin {
       if (StringUtils.isNotBlank(title)) {
         note.setTitle(title);
       }
-      if (StringUtils.isNotBlank(htmlContent)) {
-        note.setContent(markdownToHtml(linksToMentions(htmlContent)));
+      if (content != null) {
+        note.setContent(content);
       }
     }
     noteService.createVersionOfNote(note, currentUserAclIdentity.getUserId(), true);
     WikiPageParams noteParams = new WikiPageParams(note.getWikiType(), note.getWikiOwner(), note.getName());
     noteService.removeDraftOfNote(noteParams, lang);
-    return readNote(noteId, lang); // the version just written, not the default
   }
 
   @SneakyThrows
@@ -786,7 +993,7 @@ public class NoteMcpTool implements McpToolPlugin {
     Page note = getNoteById(noteId);
     Identity currentUserAclIdentity = getCurrentUserAclIdentity();
     if (!noteService.canEditNote(note, currentUserAclIdentity.getUserId())) {
-      throw new IllegalAccessException(NOTE_EDIT_DENIED);
+      throw new IllegalAccessException(NOTE_EDIT_DENIED.formatted(noteId));
     }
     String activityId = publishNoteUsingPlugins(note, currentUserAclIdentity);
     if (activityId == null) {
@@ -815,7 +1022,7 @@ public class NoteMcpTool implements McpToolPlugin {
     Page note = getNoteById(noteId);
     Identity currentUserAclIdentity = getCurrentUserAclIdentity();
     if (!noteService.canEditNote(note, currentUserAclIdentity.getUserId())) {
-      throw new IllegalAccessException(NOTE_EDIT_DENIED);
+      throw new IllegalAccessException(NOTE_EDIT_DENIED.formatted(noteId));
     }
     if (!noteService.deleteNote(note.getWikiType(), note.getWikiOwner(), note.getName(), currentUserAclIdentity)) {
       throw new IllegalArgumentException(HOME_NOTE_DELETE_DENIED);
@@ -844,7 +1051,7 @@ public class NoteMcpTool implements McpToolPlugin {
     Identity currentUserAclIdentity = getCurrentUserAclIdentity();
     Page note = getNoteById(noteId);
     if (!noteService.canEditNote(note, currentUserAclIdentity.getUserId())) {
-      throw new IllegalAccessException(NOTE_EDIT_DENIED);
+      throw new IllegalAccessException(NOTE_EDIT_DENIED.formatted(noteId));
     }
     // the destination notebook is checked by the move itself
     Page targetNote = getNoteById(targetParentNoteId);
@@ -1907,7 +2114,7 @@ public class NoteMcpTool implements McpToolPlugin {
    * @return the matched stored code, or {@code lang} in the platform's locale
    *         form
    */
-  private static String matchStoredLanguage(String lang, List<String> storedLanguages) {
+  static String matchStoredLanguage(String lang, List<String> storedLanguages) {
     if (storedLanguages != null && storedLanguages.contains(lang)) {
       return lang;
     }

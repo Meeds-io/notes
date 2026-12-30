@@ -82,6 +82,29 @@ public class NoteToolDefinitionsTest {
   }
 
   /**
+   * The user accepts the changes of a note one by one: the definition names
+   * the list that holds them, whose items carry the names the tool reads.
+   * Mutants: the key dropped or misspelt, a property of a change renamed.
+   */
+  @Test
+  public void changesOfANoteAreAcceptedOneByOne() {
+    Map<String, SimpleToolDefinition> definitions = shippedTools();
+    SimpleToolDefinition definition = definitions.get(NoteChangesPrecheck.TOOL);
+
+    assertEquals("changes", definition.getItemsArgument());
+    assertTrue(definition.isRequireApproval());
+    definitions.forEach((name, other) -> assertTrue(name, NoteChangesPrecheck.TOOL.equals(name) || other.getItemsArgument() == null));
+    JsonNode properties = JsonMapper.builder()
+                                    .build()
+                                    .readTree(definition.getInputSchema())
+                                    .path("properties")
+                                    .path("changes")
+                                    .path("items")
+                                    .path("properties");
+    assertEquals(Set.of("passage", "new_text", "new_paragraph", "heading"), Set.copyOf(properties.propertyNames()));
+  }
+
+  /**
    * Turns a Java method name into the tool name mcp-server looks up.
    *
    * @param name the camelCase name

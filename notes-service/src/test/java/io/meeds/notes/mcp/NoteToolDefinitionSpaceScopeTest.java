@@ -69,6 +69,7 @@ public class NoteToolDefinitionSpaceScopeTest {
                                                                    "get_note_versions",
                                                                    "get_note_translations",
                                                                    "create_child_note",
+                                                                   "suggest_note_changes",
                                                                    "update_note",
                                                                    "publish_note",
                                                                    "delete_note",
@@ -81,6 +82,7 @@ public class NoteToolDefinitionSpaceScopeTest {
 
   private static final Set<String>         WRITES         = Set.of("create_space_note",
                                                                    "create_child_note",
+                                                                   "suggest_note_changes",
                                                                    "update_note",
                                                                    "publish_note",
                                                                    "delete_note",
@@ -109,6 +111,7 @@ public class NoteToolDefinitionSpaceScopeTest {
                                                                 Map.entry("remove_note_translation", "redactor"),
                                                                 Map.entry("restore_note_version", "redactor"),
                                                                 Map.entry("set_note_summary", "redactor"),
+                                                                Map.entry("suggest_note_changes", "redactor"),
                                                                 Map.entry("update_note", "redactor"));
 
   /**
@@ -197,6 +200,7 @@ public class NoteToolDefinitionSpaceScopeTest {
     assertEquals(List.of(), allowed(declared.get("delete_note")));
     assertEquals(List.of(), allowed(declared.get("publish_note")));
     assertEquals(List.of("title", "html_content", "language"), allowed(declared.get("update_note")));
+    assertEquals(List.of("changes", "language"), allowed(declared.get("suggest_note_changes")));
     assertEquals(List.of("target_parent_note_id"), allowed(declared.get("move_note")));
   }
 

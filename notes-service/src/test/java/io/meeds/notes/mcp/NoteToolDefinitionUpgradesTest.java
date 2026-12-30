@@ -42,7 +42,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Pins the description the notes tree and search tools ship, and the
+ * Pins the description the notes tree, search and change tools ship, and the
  * {@code ai-tool-definition-upgrades.json} that lets an instance which booted
  * once, and persisted the earlier text, take it.
  */
@@ -50,13 +50,17 @@ public class NoteToolDefinitionUpgradesTest {
 
   /**
    * The commits of {@code feature/rtd} that shipped each earlier definition of
-   * the two tools; their definitions are kept as test resources, under
+   * the three tools; their definitions are kept as test resources, under
    * {@code note-tool-definitions-history/<commit>.json}: 8a8b971e6 (moved from
    * the AI add-on), 21a3297c8 (parameters described), e1b33e780
-   * ({@code search_notes} sorted by update) and 97c4eb5dd (compact search hits,
-   * the base of EXO-97238).
+   * ({@code search_notes} sorted by update), 97c4eb5dd (compact search hits,
+   * the base of EXO-97238) and d2cf5e2ed ({@code update_note} by language).
    */
-  private static final List<String> SHIPPED_COMMITS = List.of("8a8b971e6", "21a3297c8", "e1b33e780", "97c4eb5dd");
+  private static final List<String> SHIPPED_COMMITS = List.of("8a8b971e6",
+                                                             "21a3297c8",
+                                                             "e1b33e780",
+                                                             "97c4eb5dd",
+                                                             "d2cf5e2ed");
 
   /**
    * The tree tool says it returns the dates of each note, that it reads the
@@ -121,7 +125,54 @@ public class NoteToolDefinitionUpgradesTest {
   }
 
   /**
-   * For each of the two reworded tools, the upgrade file lists exactly the
+   * The tool that rewrites a note sends a few changes to
+   * {@code suggest_note_changes}, only when the agent has it, and tells to load
+   * it: an agent reads this text before it can call the tool, often without
+   * having read the other one's. Both name the same limit.
+   * Mutants: the sentence dropped, its condition dropped, the loading dropped,
+   * another number than the schema's.
+   *
+   * @throws Exception when the shipped definitions can't be read
+   */
+  @Test
+  public void rewritingToolSendsAFewChangesToTheToolThatSuggestsThem() throws Exception {
+    String description = tools().get("update_note").getDescription();
+    int most = definition("suggest_note_changes").path("input_schema")
+                                                 .path("properties")
+                                                 .path("changes")
+                                                 .path("maxItems")
+                                                 .asInt();
+
+    assertTrue(description, description.contains("Never use it to change, correct or add only some words, dates, sentences "
+        + "or paragraphs: when suggest_note_changes is available to you, use it for up to " + most
+        + " such changes, loading it first if it is not in your tool list."));
+  }
+
+  /**
+   * The tool that suggests changes is preferred for a part of the text, and
+   * leaves a title, a translation, a full rewrite or more changes than it takes
+   * to {@code update_note}.
+   * Mutants: the preference dropped, one of the four cases dropped, another
+   * number than the schema's.
+   *
+   * @throws Exception when the shipped definitions can't be read
+   */
+  @Test
+  public void suggestingToolLeavesAFullRewriteToTheRewritingTool() throws Exception {
+    String description = tools().get("suggest_note_changes").getDescription();
+    int most = definition("suggest_note_changes").path("input_schema")
+                                                 .path("properties")
+                                                 .path("changes")
+                                                 .path("maxItems")
+                                                 .asInt();
+
+    assertTrue(description, description.contains("Always use it rather than update_note when only parts of the text change; "
+        + "use update_note for a new title, a new translation, a full rewrite or more than " + most + " changes."));
+    assertTrue(description, description.contains(" 1 to " + most + " precise changes"));
+  }
+
+  /**
+   * For each of the three reworded tools, the upgrade file lists exactly the
    * digests of the definitions shipped before, computed here from those
    * definitions, so a persisted copy of any of them is replaced, and never
    * the digest of the definition shipped now, which would make the next
@@ -148,7 +199,7 @@ public class NoteToolDefinitionUpgradesTest {
       }
     }
 
-    assertEquals(Set.of("get_space_note_tree", "search_notes"), replaced.keySet());
+    assertEquals(Set.of("get_space_note_tree", "search_notes", "update_note"), replaced.keySet());
     replaced.forEach((name, digests) -> {
       SimpleToolDefinition tool = tools.get(name);
       assertNotNull(name, tool);
