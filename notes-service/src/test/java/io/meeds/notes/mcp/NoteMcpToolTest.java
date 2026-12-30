@@ -1165,21 +1165,25 @@ public class NoteMcpToolTest {
 
   /**
    * Once the text is stored, a later step that fails never tells that nothing
-   * was saved.
+   * was saved. Mutant: only the unchecked exceptions caught.
    */
   @Test
-  public void suggestNoteChangesShouldTellThatAFailedSaveMayBePartial() throws Exception { // NOSONAR
+  public void suggestNoteChangesShouldTellThatASaveWithoutItsDraftRemovedMayBePartial() throws Exception { // NOSONAR
     Page note = mockEditableNote("<p>One.</p>");
     when(noteService.updateNote(note, PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE, currentIdentity)).thenReturn(note);
-    List<NoteChangeModel> changes = List.of(new NoteChangeModel("One.", "Two.", false, null));
-
-    doThrow(new IllegalStateException("SQL")).when(noteService).removeDraftOfNote(any(WikiPageParams.class), any());
-    assertSaveMayBePartial(changes);
+    // social throws this checked exception when the draft is already gone
+    doThrow(new ObjectNotFoundException("SQL")).when(noteService).removeDraftOfNote(any(WikiPageParams.class), any());
+    assertSaveMayBePartial(List.of(new NoteChangeModel("One.", "Two.", false, null)));
     verify(noteService).createVersionOfNote(note, USER, true);
+  }
 
-    note.setContent("<p>One.</p>");
+  @Test
+  public void suggestNoteChangesShouldTellThatASaveWithoutItsVersionMayBePartial() throws Exception { // NOSONAR
+    Page note = mockEditableNote("<p>One.</p>");
+    when(noteService.updateNote(note, PageUpdateType.EDIT_PAGE_CONTENT_AND_TITLE, currentIdentity)).thenReturn(note);
     doThrow(new IllegalStateException("SQL")).when(noteService).createVersionOfNote(note, USER, true);
-    assertSaveMayBePartial(changes);
+    assertSaveMayBePartial(List.of(new NoteChangeModel("One.", "Two.", false, null)));
+    verify(noteService, never()).removeDraftOfNote(any(WikiPageParams.class), any());
   }
 
   private void assertSaveMayBePartial(List<NoteChangeModel> changes) {
