@@ -61,6 +61,70 @@
         "idempotentHint": true,
         "openWorldHint": false
       }
+    },
+    {
+      "name": "update_note",
+      "title": "Update a note",
+      "description": "Update an existing note's title OR its content (one per call, not both). Replaces the previous value entirely; with a 'language' it creates or updates that translation instead of the default content.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "integer",
+            "description": "Id of the note (the numeric 'note_id' returned by get_note, search_notes, get_space_note_tree or a create_* tool). This is NOT a space id, a user id, or a note title. If you only know the note by title or subject, find its id with search_notes or get_space_note_tree first; if that fails, ask the user which note they mean rather than guessing."
+          },
+          "title": {
+            "type": "string",
+            "description": "New title of the note, plain text. Provide either 'title' or 'html_content' in one call, not both. Omit it when only the content changes."
+          },
+          "html_content": {
+            "type": "string",
+            "description": "New BODY of the note as HTML (markdown accepted); it REPLACES the whole existing body, so include everything the note must keep. Provide either 'html_content' or 'title' in one call, not both."
+          },
+          "language": {
+            "type": "string",
+            "description": "Optional language code (e.g. 'en', 'fr') of the translation to create or update; omit to update the note's default content. Use get_note_translations to see which languages exist."
+          }
+        },
+        "allOf": [
+          {
+            "required": [
+              "note_id"
+            ]
+          },
+          {
+            "oneOf": [
+              {
+                "required": [
+                  "title"
+                ],
+                "not": {
+                  "required": [
+                    "html_content"
+                  ]
+                }
+              },
+              {
+                "required": [
+                  "html_content"
+                ],
+                "not": {
+                  "required": [
+                    "title"
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "require_approval": true
     }
   ]
 }

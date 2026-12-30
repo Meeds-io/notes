@@ -15,6 +15,14 @@
         "f591af6e464d5b923c445a5c0665839a030a680d8b2cba6e75a34525fad6a54d",
         "90a060a4ff32bdfbbd064be870a7eba521bfb2f7cc6671156720dcc8f4b86628"
       ]
+    },
+    {
+      "name": "update_note",
+      "replaced_definitions": [
+        "d908b676afa2e2842447d64a7d8b8b5897160ca56fdb7d20a0bc2bf70366597a",
+        "90647019a8909ecc7ec0956dec6fed9257315ba1e49404a2386de9929289efa9",
+        "cb94111238f8d5dc19fd473f1dccce9981fda21c1780c2646b691be4fe26b558"
+      ]
     }
   ]
 }

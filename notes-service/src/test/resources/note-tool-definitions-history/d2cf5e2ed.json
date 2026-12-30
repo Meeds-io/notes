@@ -1,0 +1,52 @@
+{
+  "tools": [
+    {
+      "name": "update_note",
+      "title": "Update a note",
+      "description": "Update an existing note's title, its content, or both in the same call. Every value given replaces the previous one entirely; a parameter left out is kept unchanged. With a 'language' it creates or updates THAT translation and leaves the note's default content untouched — pass the translated title and the translated content together in that one call.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "integer",
+            "description": "Id of the note (the numeric 'note_id' returned by get_note, search_notes, get_space_note_tree or a create_* tool). This is NOT a space id, a user id, or a note title. If you only know the note by title or subject, find its id with search_notes or get_space_note_tree first; if that fails, ask the user which note they mean rather than guessing."
+          },
+          "title": {
+            "type": "string",
+            "description": "New title of the note, plain text. Omit it when only the content changes. With a 'language' this is the title of that translation, not of the default note."
+          },
+          "html_content": {
+            "type": "string",
+            "description": "New BODY of the note as HTML (markdown accepted); it REPLACES the whole existing body, so include everything the note must keep. With a 'language' this is the body of that translation, not of the default note."
+          },
+          "language": {
+            "type": "string",
+            "description": "Optional language code (e.g. 'en', 'fr') of the translation to create or update; omit to update the note's default content. The note's default content is never modified when a language is given. Use get_note_translations to see which languages exist."
+          }
+        },
+        "required": [
+          "note_id"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "title"
+            ]
+          },
+          {
+            "required": [
+              "html_content"
+            ]
+          }
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "require_approval": true
+    }
+  ]
+}

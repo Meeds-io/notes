@@ -1,0 +1,50 @@
+[
+  {
+    "name": "plain English",
+    "stored": "<h2>Planning</h2>\n\n<p>The launch is planned for 10 January. The team meets every Monday at ten.</p>\n\n<p>The press kit is ready. It holds 12 photos and 2 videos.</p>\n"
+  },
+  {
+    "name": "French, accents and apostrophes",
+    "stored": "<h2>R&eacute;union d&#39;&eacute;quipe</h2>\n\n<p>L&#39;&eacute;quipe se r&eacute;unit chaque lundi &agrave; 10 h. Le compte rendu est envoy&eacute; le jour m&ecirc;me.</p>\n\n<p>Budget : environ 40 000 &euro;. Aujourd&#39;hui, rien n&#39;est d&eacute;cid&eacute;.</p>\n\n<p>L&rsquo;accord a &eacute;t&eacute; sign&eacute; &agrave; &Eacute;vry. Le d&eacute;lai court jusqu&rsquo;au 17 janvier.</p>\n"
+  },
+  {
+    "name": "bold inside a sentence",
+    "stored": "<p>The launch is planned for <strong>10 January</strong>, not before. Please tell <em>every</em> partner.</p>\n\n<p>The <strong>budget</strong> is <u>40,000 euros</u>, travel included.</p>\n"
+  },
+  {
+    "name": "colour and size",
+    "stored": "<p>Status: <span style=\"color:#ff0000\">late</span> since Monday. The next step is <span style=\"font-size:16px\">the review</span>.</p>\n\n<p style=\"text-align:center\">Centred title of the page</p>\n"
+  },
+  {
+    "name": "links",
+    "stored": "<p>Read the <a href=\"https://example.org/plan?year=2027&amp;view=full\">full plan</a> first. Then answer the survey.</p>\n\n<p>Write to <a href=\"mailto:team@example.org\">the team</a> for any question.</p>\n\n<p>See <a href=\"/portal/g/x/notes/12\" target=\"_blank\">the other note</a> for details.</p>\n"
+  },
+  {
+    "name": "mentions",
+    "stored": "<p>@john sends the kit on Friday. Then @mary checks it.</p>\n\n<p>Owner: @member:9 of the space.</p>\n\n<p>Contact: help@example.org before noon.</p>\n"
+  },
+  {
+    "name": "lists",
+    "stored": "<ul>\n\t<li>Book the room</li>\n\t<li>Send the <strong>agenda</strong> to all</li>\n\t<li>Print 20 copies\n\t<ul>\n\t\t<li>10 in colour</li>\n\t\t<li>10 in black</li>\n\t</ul>\n\t</li>\n</ul>\n\n<ol>\n\t<li>Open the site</li>\n\t<li>Click &laquo; Publier &raquo;</li>\n</ol>\n"
+  },
+  {
+    "name": "table",
+    "stored": "<table class=\"table-simple\" style=\"width:100%\">\n\t<thead>\n\t\t<tr>\n\t\t\t<th scope=\"col\">Task</th>\n\t\t\t<th scope=\"col\">Owner</th>\n\t\t\t<th scope=\"col\">Date</th>\n\t\t</tr>\n\t</thead>\n\t<tbody>\n\t\t<tr>\n\t\t\t<td>Press kit</td>\n\t\t\t<td>Mary</td>\n\t\t\t<td>10 January</td>\n\t\t</tr>\n\t\t<tr>\n\t\t\t<td>R&amp;D review</td>\n\t\t\t<td>John</td>\n\t\t\t<td>10 January</td>\n\t\t</tr>\n\t\t<tr>\n\t\t\t<td>&nbsp;</td>\n\t\t\t<td>Paul</td>\n\t\t\t<td>To decide</td>\n\t\t</tr>\n\t</tbody>\n</table>\n"
+  },
+  {
+    "name": "images",
+    "stored": "<p>The new logo: <img alt=\"Logo\" src=\"/portal/rest/v1/social/attachments/wikiPage/12/34\" style=\"width:200px\" /> is final.</p>\n\n<figure class=\"image\"><img alt=\"Plan\" src=\"/portal/rest/v1/social/attachments/wikiPage/12/35\" />\n<figcaption>Plan of the hall</figcaption>\n</figure>\n"
+  },
+  {
+    "name": "non-breaking spaces",
+    "stored": "<p>Prix&nbsp;: 42&nbsp;500&nbsp;euros. Pr&ecirc;t&nbsp;?</p>\n\n<p>The budget is&nbsp;40,000 euros.&nbsp; It includes travel.</p>\n"
+  },
+  {
+    "name": "special characters",
+    "stored": "<p>If a &lt; b &amp; c &gt; d, stop. The rule is x = y + 1.</p>\n\n<p>He said &quot;yes&quot;. Then &quot;no&quot; &ndash; twice&hellip; &copy; 2027.</p>\n\n<p>Use the `run` command. It&#39;s quick.</p>\n"
+  },
+  {
+    "name": "code, quote and emoji",
+    "stored": "<blockquote>\n<p>Done is better than perfect.</p>\n</blockquote>\n\n<pre>\n<code class=\"language-java\">String s = &quot;a&quot;; // it&#39;s a test</code></pre>\n\n<p>Well done 🎉 to all. See you soon.</p>\n"
+  }
+]
