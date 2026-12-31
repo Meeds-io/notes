@@ -37,6 +37,7 @@ import jakarta.persistence.Table;
 @NamedQuery(name = "wikiPageVersion.getLatestPageVersionsByPageIdAndLang", query = "SELECT p FROM WikiPageVersionEntity p WHERE p.page.id = :pageId AND ((:lang IS NULL AND p.lang IS NULL) OR (:lang IS NOT NULL AND p.lang = :lang)) ORDER BY  p.versionNumber DESC")
 @NamedQuery(name = "wikiPageVersion.getPageAvailableTranslationLanguages", query = "SELECT DISTINCT p.lang FROM WikiPageVersionEntity p WHERE p.page.id = :pageId AND p.lang IS NOT NULL")
 @NamedQuery(name = "wikiPageVersion.findVersionsByPage", query = "SELECT p FROM WikiPageVersionEntity p WHERE p.page.id = :pageId")
+@NamedQuery(name = "wikiPageVersion.countVersionsByPage", query = "SELECT COUNT(p) FROM WikiPageVersionEntity p WHERE p.page.id = :pageId")
 public class PageVersionEntity extends BasePageEntity {
   @Id
   @PortableSequence(name = "SEQ_WIKI_PAGE_VERSIONS_VERS_ID")

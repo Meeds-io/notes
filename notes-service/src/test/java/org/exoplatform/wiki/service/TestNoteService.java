@@ -21,6 +21,7 @@ package org.exoplatform.wiki.service;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -51,6 +52,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -72,6 +74,8 @@ import io.meeds.notes.rest.model.NoteReorder;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.FixMethodOrder;
 import org.junit.runners.MethodSorters;
 import org.slf4j.LoggerFactory;
@@ -80,12 +84,15 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.commons.file.model.FileItem;
 import org.exoplatform.commons.file.services.FileService;
+import org.exoplatform.commons.persistence.impl.EntityManagerService;
 import org.exoplatform.portal.config.UserACL;
 import org.exoplatform.portal.config.model.PortalConfig;
 import org.exoplatform.portal.mop.page.PageContext;
 import org.exoplatform.portal.mop.page.PageKey;
 import org.exoplatform.portal.mop.page.PageState;
 import org.exoplatform.portal.mop.service.LayoutService;
+import org.exoplatform.services.cache.CacheService;
+import org.exoplatform.services.cache.ExoCache;
 import org.exoplatform.services.listener.Event;
 import org.exoplatform.services.listener.Listener;
 import org.exoplatform.commons.exception.ObjectNotFoundException;
@@ -110,6 +117,7 @@ import org.exoplatform.wiki.ext.impl.WikiSpaceActivityPublisher;
 import org.exoplatform.wiki.jpa.BaseTest;
 import org.exoplatform.wiki.jpa.dao.DraftPageDAO;
 import org.exoplatform.wiki.jpa.entity.DraftPageEntity;
+import org.exoplatform.wiki.jpa.entity.PageVersionEntity;
 import org.exoplatform.wiki.model.DraftPage;
 import org.exoplatform.wiki.model.NoteToExport;
 import org.exoplatform.wiki.model.Page;
@@ -122,6 +130,7 @@ import org.exoplatform.wiki.service.listener.PageWikiListener;
 import org.exoplatform.wiki.service.plugin.WikiDraftPageAttachmentPlugin;
 import org.exoplatform.wiki.service.plugin.WikiPageAttachmentPlugin;
 import org.exoplatform.wiki.storage.NoteDataStorage;
+import org.exoplatform.wiki.utils.Utils;
 
 import io.meeds.notes.model.NoteFeaturedImage;
 import io.meeds.notes.model.NotePageProperties;
@@ -4318,6 +4327,218 @@ public class TestNoteService extends BaseTest {
     assertTrue(content.contains("/attachments/wikiPage/" + created.getId() + "/11"));
     assertFalse(content.contains("/attachments/wikiDraft/" + draftId + "/"));
     assertTrue(content.contains("/attachments/wikiDraft/" + otherDraftId + "/22"));
+  }
+
+  public void testSavingAVersionReadsAsManyVersionsWithTwentyOneVersionsAsWithTwo() throws Exception {
+    Page noteWithTwoVersions = createNoteWithVersions("savedWithTwoVersions", 1);
+    Page noteWithTwentyOneVersions = createNoteWithVersions("savedWithTwentyOneVersions", 20);
+
+    assertEquals(countVersionsReadByASave(noteWithTwoVersions), countVersionsReadByASave(noteWithTwentyOneVersions));
+  }
+
+  /**
+   * The spy gives the saved version the id of its note, under which the images
+   * are attached, for the save to have images to remove.
+   */
+  public void testSavingAVersionRemovesOnlyTheImagesThatNoVersionOfTheNoteUses() throws Exception {
+    Page note = createNoteWithVersions("imagesOfVersions", 1);
+    String formerImage = attachImage(WikiPageAttachmentPlugin.OBJECT_TYPE, note.getId(), "root");
+    // an image that no version uses
+    attachImage(WikiPageAttachmentPlugin.OBJECT_TYPE, note.getId(), "root");
+    note.setContent(imageTag(note.getId(), formerImage));
+    noteService.createVersionOfNote(note, "root");
+    note.setContent("No image");
+    NoteDataStorage storage = getContainer().getComponentInstanceOfType(NoteDataStorage.class);
+    NoteDataStorage completingStorage = spy(storage);
+    doAnswer(invocation -> {
+      PageVersion version = (PageVersion) invocation.callRealMethod();
+      version.setParentPageId(version.getParent().getId());
+      return version;
+    }).when(completingStorage).addPageVersion(any(), anyString());
+    setNoteServiceStorage(completingStorage);
+    try {
+      noteService.createVersionOfNote(note, "root");
+    } finally {
+      setNoteServiceStorage(storage);
+    }
+
+    assertEquals(List.of(formerImage),
+                 getContainer().getComponentInstanceOfType(AttachmentService.class)
+                               .getAttachmentFileIds(WikiPageAttachmentPlugin.OBJECT_TYPE, note.getId()));
+  }
+
+  /**
+   * The publisher of the space's activity counts the versions of the note
+   * without reading them: an update reads as many of them on a note with 21
+   * former versions as on one with 2. Mutant: the versions read again to be
+   * counted.
+   */
+  public void testUpdatingAPublishedNoteReadsAsManyVersionsWithTwentyOneVersionsAsWithTwo() throws Exception {
+    startSessionAs("root");
+    Wiki spaceWiki = getOrCreateWiki(wikiService,
+                                     PortalConfig.GROUP_TYPE,
+                                     createCoverSpace("countedVersions", "root").getGroupId());
+    WikiSpaceActivityPublisher publisher = registerActivityPublisher();
+    try {
+      Page noteWithTwoVersions = createPublishedNoteWithVersions(spaceWiki, "twoVersions", 1);
+      Page noteWithTwentyOneVersions = createPublishedNoteWithVersions(spaceWiki, "twentyOneVersions", 20);
+
+      assertEquals(countVersionsReadByAnUpdate(noteWithTwoVersions), countVersionsReadByAnUpdate(noteWithTwentyOneVersions));
+    } finally {
+      unregisterActivityPublisher(publisher);
+    }
+  }
+
+  /**
+   * The activity of a space note carries the number of its versions, in every
+   * language, and the address that compares the next one, after an add, an
+   * update and a move: an add counts none, the first version being saved after.
+   * Mutants: one more or one less counted; the count kept to one language; the
+   * address given on an add; a missing note counted as having no version.
+   */
+  public void testTheActivityOfASpaceNoteCarriesItsNumberOfVersions() throws Exception {
+    startSessionAs("root");
+    String groupId = createCoverSpace("versionedActivity", "root").getGroupId();
+    Wiki spaceWiki = getOrCreateWiki(wikiService, PortalConfig.GROUP_TYPE, groupId);
+    WikiSpaceActivityPublisher publisher = registerActivityPublisher();
+    try {
+      Page newNote = new Page("versionedNote", "versionedNote");
+      newNote.setContent("versionedNote");
+      newNote.setToBePublished(true);
+      Page note = noteService.createNote(spaceWiki, "Home", newNote, ROOT_IDENTITY);
+      Page target = noteService.createNote(spaceWiki, "Home", new Page("versionedTarget", "versionedTarget"), ROOT_IDENTITY);
+
+      // add
+      Map<String, String> params = activityParams(note);
+      assertEquals("0", params.get(WikiSpaceActivityPublisher.WIKI_PAGE_VERSION));
+      assertNull(params.get(WikiSpaceActivityPublisher.VIEW_CHANGE_URL_KEY));
+
+      // update, with two versions, one of them a translation
+      note = noteService.getNoteById(note.getId());
+      note.setLang("fr");
+      noteService.createVersionOfNote(note, "root");
+      note = noteService.getNoteById(note.getId());
+      note.setContent("updated");
+      noteService.updateNote(note, PageUpdateType.EDIT_PAGE_CONTENT, ROOT_IDENTITY);
+      params = activityParams(note);
+      assertEquals("2", params.get(WikiSpaceActivityPublisher.WIKI_PAGE_VERSION));
+      assertTrue(params.get(WikiSpaceActivityPublisher.VIEW_CHANGE_URL_KEY).endsWith("&" + Utils.VER_NAME + "=3"));
+
+      // move, after one more version
+      noteService.createVersionOfNote(noteService.getNoteById(note.getId()), "root");
+      assertTrue(noteService.moveNote(new WikiPageParams(PortalConfig.GROUP_TYPE, groupId, note.getName()),
+                                      new WikiPageParams(PortalConfig.GROUP_TYPE, groupId, target.getName()),
+                                      ROOT_IDENTITY));
+      params = activityParams(note);
+      assertEquals("3", params.get(WikiSpaceActivityPublisher.WIKI_PAGE_VERSION));
+      assertTrue(params.get(WikiSpaceActivityPublisher.VIEW_CHANGE_URL_KEY).endsWith("&" + Utils.VER_NAME + "=4"));
+
+      Page missingNote = new Page("noSuchNote", "noSuchNote");
+      missingNote.setWikiType(PortalConfig.GROUP_TYPE);
+      missingNote.setWikiOwner(groupId);
+      assertThrows(WikiException.class, () -> noteService.countVersionsOfNote(missingNote));
+    } finally {
+      unregisterActivityPublisher(publisher);
+    }
+  }
+
+  // The publisher of the space activities, which the product registers in its "all" profile
+  private WikiSpaceActivityPublisher registerActivityPublisher() {
+    WikiSpaceActivityPublisher publisher = new WikiSpaceActivityPublisher(noteService,
+                                                                          identityManager,
+                                                                          getService(ActivityManager.class),
+                                                                          spaceService);
+    wikiService.addComponentPlugin(publisher);
+    return publisher;
+  }
+
+  private void unregisterActivityPublisher(WikiSpaceActivityPublisher publisher) throws ReflectiveOperationException {
+    Field field = wikiService.getClass().getDeclaredField("plugins");
+    field.setAccessible(true);
+    ((List<?>) field.get(wikiService)).remove(publisher);
+  }
+
+  private Map<String, String> activityParams(Page note) throws Exception {
+    restartTransaction();
+    String activityId = noteService.getNoteById(note.getId()).getActivityId();
+    assertNotNull(activityId);
+    return getService(ActivityManager.class).getActivity(activityId).getTemplateParams();
+  }
+
+  private Page createNoteWithVersions(String name, int versions) throws Exception {
+    Wiki portalWiki = getOrCreateWiki(wikiService, PortalConfig.PORTAL_TYPE, PORTAL_NAME);
+    return createNoteWithVersions(portalWiki, newNote(name), versions);
+  }
+
+  private Page createPublishedNoteWithVersions(Wiki wiki, String name, int versions) throws Exception {
+    Page newNote = newNote(name);
+    newNote.setToBePublished(true);
+    return createNoteWithVersions(wiki, newNote, versions);
+  }
+
+  private static Page newNote(String name) {
+    Page newNote = new Page(name, name);
+    newNote.setContent(name);
+    return newNote;
+  }
+
+  private Page createNoteWithVersions(Wiki wiki, Page newNote, int versions) throws Exception {
+    Page note = noteService.createNote(wiki, "Home", newNote, ROOT_IDENTITY);
+    for (int i = 0; i < versions; i++) {
+      noteService.createVersionOfNote(note, "root");
+    }
+    return note;
+  }
+
+  private long countVersionsReadByASave(Page note) throws Exception {
+    restartTransaction();
+    Page savedNote = noteService.getNoteById(note.getId());
+    return countVersionsRead(() -> {
+      noteService.createVersionOfNote(savedNote, "root");
+      return null;
+    });
+  }
+
+  private long countVersionsReadByAnUpdate(Page note) throws Exception {
+    restartTransaction();
+    Page savedNote = noteService.getNoteById(note.getId());
+    // published: the update runs the publisher of the space's activity
+    assertNotNull(savedNote.getActivityId());
+    savedNote.setContent(savedNote.getContent() + " updated");
+    return countVersionsRead(() -> noteService.updateNote(savedNote, PageUpdateType.EDIT_PAGE_CONTENT, ROOT_IDENTITY));
+  }
+
+  /**
+   * The versions read, not the statements: some of these depend on the ids that
+   * earlier tests used
+   */
+  private long countVersionsRead(Callable<?> save) throws Exception {
+    // cold caches: what the creation of the versions cached would hide a version
+    // that is read again
+    getContainer().getComponentInstanceOfType(CacheService.class).getAllCacheInstances().forEach(ExoCache::clearCache);
+    Statistics statistics = getContainer().getComponentInstanceOfType(EntityManagerService.class)
+                                          .getEntityManager()
+                                          .getEntityManagerFactory()
+                                          .unwrap(SessionFactory.class)
+                                          .getStatistics();
+    statistics.setStatisticsEnabled(true);
+    statistics.clear();
+    try {
+      save.call();
+      return statistics.getEntityStatistics(PageVersionEntity.class.getName()).getLoadCount();
+    } finally {
+      statistics.setStatisticsEnabled(false);
+    }
+  }
+
+  private void setNoteServiceStorage(NoteDataStorage storage) throws ReflectiveOperationException {
+    Field field = noteService.getClass().getDeclaredField("dataStorage");
+    field.setAccessible(true);
+    field.set(noteService, storage);
+  }
+
+  private static String imageTag(String noteId, String fileId) {
+    return "<img src=\"/portal/rest/v1/social/attachments/wikiPage/" + noteId + "/" + fileId + "\">";
   }
 
   private AttachmentService registerNoteAttachmentPlugins() {

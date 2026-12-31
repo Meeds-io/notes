@@ -1140,6 +1140,14 @@ public class NoteServiceImpl implements NoteService {
    * {@inheritDoc}
    */
   @Override
+  public long countVersionsOfNote(Page note) throws WikiException {
+    return dataStorage.countVersionsOfPage(note);
+  }
+
+  /**
+   * {@inheritDoc}
+   */
+  @Override
   public void createVersionOfNote(Page note, String userName, boolean broadcast) throws WikiException {
     DraftPage draftPage = dataStorage.getLatestDraftPageByTargetPageAndLang(Long.valueOf(note.getId()), note.getLang());
     PageVersion previousPageVersion = getPublishedVersionByPageIdAndLang(Long.parseLong(note.getId()), note.getLang());
@@ -3235,6 +3243,9 @@ public class NoteServiceImpl implements NoteService {
     List<String> existingFiles = attachmentService.getAttachmentFileIds(pageVersion.getAttachmentObjectType(),
                                                                         pageVersion.getParentPageId());
     List<String> removedFiles = existingFiles.stream().filter(item -> !fileIds.contains(item)).toList();
+    if (removedFiles.isEmpty()) {
+      return;
+    }
     // remove image if not exist in any other version of note
     List<String> versionsOfNoteContentList = dataStorage.getVersionsOfPage(pageVersion.getParent())
                                                         .stream()
