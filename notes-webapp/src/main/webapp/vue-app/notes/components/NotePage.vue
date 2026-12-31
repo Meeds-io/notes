@@ -464,6 +464,7 @@ export default {
       loadData: false,
       openTreeView: false,
       hideElementsForSavingPDF: false,
+      pdfNoteId: null,
       noteVersions: [],
       actualVersion: {},
       noteContent: '',
@@ -1217,8 +1218,30 @@ export default {
       this.$refs.DeleteNoteDialog.open();
     },
     createPDF(note) {
-      this.hideElementsForSavingPDF = true;
       this.closeMobileActionMenu();
+      const pending = this.pdfNoteId !== null;
+      this.pdfNoteId = note.id;
+      if (pending) {
+        return;
+      }
+      document.dispatchEvent(new CustomEvent('displayTopBarLoading'));
+      new Promise((resolve, reject) => window.require(['SHARED/html2canvas'], resolve, error => {
+        window.require.undef('SHARED/html2canvas');
+        reject(error);
+      }))
+        .then(() => {
+          if (this.note?.id === this.pdfNoteId) {
+            this.exportPDF(this.note);
+          }
+        })
+        .catch(e => this.displayExportError(e))
+        .finally(() => {
+          this.pdfNoteId = null;
+          document.dispatchEvent(new CustomEvent('hideTopBarLoading'));
+        });
+    },
+    exportPDF(note) {
+      this.hideElementsForSavingPDF = true;
       window.setTimeout(() => {
         const title = `${this.noteTitle}`;
         if (note.title !== title) {
@@ -1255,15 +1278,16 @@ export default {
             }
             const filename = `${note.title}.pdf`;
             pdf.save(filename);
-          }).catch(e => {
-            this.displayMessage({
-              type: 'error',
-              message: this.$t('notes.message.export.error')
-            });
-            console.error('Error when exporting note: ', e);
-          });
+          }).catch(e => this.displayExportError(e));
         });
       }, 400);
+    },
+    displayExportError(error) {
+      this.displayMessage({
+        type: 'error',
+        message: this.$t('notes.message.export.error')
+      });
+      console.error('Error when exporting note: ', error);
     },
     displayMessage(message) {
       this.$root.$emit('alert-message', message?.message, message?.type || 'success');
