@@ -38,10 +38,13 @@ export function getNotePage(name, lang) {
   });
 }
 
-export function saveNotePage(name, content, lang) {
+export function saveNotePage(name, content, lang, showAgain) {
   const formData = new FormData();
   if (lang) {
     formData.append('lang', lang);
+  }
+  if (showAgain) {
+    formData.append('showAgain', 'true');
   }
   formData.append('content', content || '');
   const params = new URLSearchParams(formData).toString();

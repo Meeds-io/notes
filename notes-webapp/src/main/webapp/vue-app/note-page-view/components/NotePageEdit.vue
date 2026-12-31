@@ -87,6 +87,7 @@
         {{ $t('notePageView.label.save') }}
       </v-btn>
     </div>
+    <show-hidden-application-dialog ref="showHiddenApplicationDialog" />
   </div>
 </template>
 <script>
@@ -210,10 +211,16 @@ export default {
     focus() {
       this.$refs.richEditor?.setFocus?.(true);
     },
-    save(emitEvent) {
+    async save(emitEvent) {
+      // Asked on the editor's own save only, not on the first save of an empty block
+      const showAgain = emitEvent ? await this.$root.askShowAgain(this.$refs.showHiddenApplicationDialog) : false;
+      if (showAgain === null) {
+        return;
+      }
       this.saving = true;
-      return this.$notePageViewService.saveNotePage(this.$root.name, this.pageContent, this.$root.language)
+      return this.$notePageViewService.saveNotePage(this.$root.name, this.pageContent, this.$root.language, showAgain)
         .then(() => {
+          this.$root.hiddenByUsers = this.$root.hiddenByUsers && !showAgain;
           this.$root.$emit('notes-refresh');
           if (emitEvent) {
             this.$emit('saved');

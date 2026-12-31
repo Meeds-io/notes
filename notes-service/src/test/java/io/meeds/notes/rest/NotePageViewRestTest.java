@@ -283,9 +283,26 @@ public class NotePageViewRestTest extends AbstractResourceTest { // NOSONAR
     return eTag.get(0).toString();
   }
 
+  public void testSaveNotePagePassesTheShowAgainChoice() throws Exception {
+    NotePageViewService service = org.mockito.Mockito.mock(NotePageViewService.class);
+    removeResource(NotePageViewRest.class);
+    registry(new NotePageViewRest(service));
+    org.exoplatform.services.security.Identity identity = registerInternalUser(USERNAME);
+
+    assertEquals(204, saveNotePage("blockName", "content", null, "&showAgain=true").getStatus());
+    org.mockito.Mockito.verify(service).saveNotePage("blockName", "content", "en", true, identity);
+
+    assertEquals(204, saveNotePage("blockName", "content2", null).getStatus());
+    org.mockito.Mockito.verify(service).saveNotePage("blockName", "content2", "en", false, identity);
+  }
+
   private ContainerResponse saveNotePage(String name, String content, String lang) {
+    return saveNotePage(name, content, lang, "");
+  }
+
+  private ContainerResponse saveNotePage(String name, String content, String lang, String extraParams) {
     try {
-      String urlParam = "content=" + content + "&lang=" + (lang == null ? "en" : lang);
+      String urlParam = "content=" + content + "&lang=" + (lang == null ? "en" : lang) + extraParams;
       MultivaluedMap<String, String> h = new MultivaluedMapImpl();
       h.putSingle("content-type", MediaType.APPLICATION_FORM_URLENCODED);
       h.putSingle("content-length", "" + urlParam.length());
